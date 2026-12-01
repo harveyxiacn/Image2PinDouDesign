@@ -26,3 +26,20 @@ vite-*.log
 # 抠图模型（安装时由 scripts/copy-bg-assets.mjs 下载，约 100MB）
 public/bg-model/
 public/.bg-model-tmp/
+
+# Tesseract OCR 与识别评测临时文件
+ph-ocr-*/
+pindou-eval-*.json
+pindou-hub/ph-ocr-*/
+pindou-hub/pindou-eval-*.json
+
+# 本地 IDE、AI 工具与分析临时目录
+.claude/
+.task-cloud/
+.vscode/
+.lody/
+analysis/
+
+# 拼豆仓本地编译缓存与数据库备份
+pindou-hub/node-compile-cache/
+pindou-hub/data/hub.db.bak-*

@@ -1,0 +1,67 @@
+# 更新日志（Changelog）
+
+本文件按照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范记录 **Pixel Beads Designer（拼豆图纸工坊）** 与 **拼豆仓（pindou-hub）** 的重要版本与迭代演进，版本号遵循 [语义化版本（SemVer）](https://semver.org/lang/zh-CN/)。
+
+---
+
+## [1.0.0] - 2026-12-01
+
+首个正式开源交付版本，涵盖纯客户端「拼豆图纸工坊」与局域网伴侣应用「拼豆仓（pindou-hub）」，并完善开源工程与 CI 基础设施。
+
+### Added（新增）
+
+- **291 色可视化选色器（`src/components/ColorPickerPopover.tsx`）**：画布编辑态新增可视化色板弹出选择器，支持关键词搜索（色号 / 中文名）及按「已用 / 全部 / A~M 色系」标签页快速筛选。
+- **矢量 SVG 图纸导出（`src/domain/exporters.ts`）**：支持一键导出纯矢量 SVG 拼豆图纸（`designToSvg` / `downloadSvg`），含四边坐标、5 格辅助线、分板粗线及色号统计图例，无弹窗拦截且支持任意倍率清晰打印。
+- **跨品牌色卡对照引擎（`src/domain/paletteBrands.ts`）**：支持 MARD（291 色）、Coco / 漫漫、Artkal S/C、Perler、Hama 之间的跨品牌定义与基于 CIEDE2000 的等效色号匹配（`findBrandEquivalent` / `mapMatrixToBrand`）。
+- **开源工程与 CI 基础设施**：
+  - 新增 MIT `LICENSE`、`CONTRIBUTING.md`、`SECURITY.md` 与 `CHANGELOG.md`。
+  - 完善 `.github/workflows/ci.yml`（Node 22 并行运行 `web-studio` 与 `pindou-hub` 的构建与测试）以及 Issue / PR 模板。
+  - 完善 `.gitignore`，隔离本地工具缓存（`.claude/`、`.vscode/`、`analysis/`、`pindou-hub/node-compile-cache/` 等）与数据库备份（`pindou-hub/data/hub.db.bak-*`）。
+- **编辑态常驻色号与高清 PNG 图纸导出**：编辑格子时支持常驻显示并自动放大至清晰可读；PNG 导出包含 5/10 格黑线、分板边界、四边坐标与用量图例。
+- **拼豆仓可选库存联动入口**：通过构建变量 `VITE_HUB_LINK=1` 开启“从拼豆仓导入库存”，支持读取 `pindou-hub` 导出的库存 CSV。
+
+### Changed（优化与变更）
+
+- **CIEDE2000 大图转换加速（`src/domain/color.ts`）**：`findNearestPaletteColor` 引入按色板隔离的 RGB 缓存与 ΔE\*76 Top-24 候选粗筛，再执行完整 CIEDE2000 精排，在保持感知匹配精度一致的前提下显著提升大图转换速度。
+- **按库存替换连通域保护（`src/domain/inventoryFit.ts`）**：缺色替换时优先处理较小独立连通块，避免拆散主体大片同色区域。
+- **平滑过滤尊重可用色号范围（`src/domain/conversion.ts`）**：中值平滑阶段严格限制在 `allowedColorCodes` 允许色卡集合内。
+
+---
+
+## [0.9.0] - 2026-11-16（开源前主要迭代里程碑）
+
+### Added（新增）
+
+- **自托管抠图模型与本地去背景引擎**：
+  - 安装脚本 `scripts/copy-bg-assets.mjs` 拉取固定版本 `@imgly/background-removal-data@1.7.0`（校验 SHA-256）至 `public/bg-model/`，运行时零第三方请求，支持 PWA 离线缓存。
+  - 新增本地 Lab 色彩空间抠图引擎（`src/domain/matting.ts`），支持纯色/双色/渐变背景快速去除、保守/标准/强力档位与点选擦除/保留修正。
+- **键盘、鼠标与触控全交互（`src/domain/viewGestures.ts`）**：支持 `Ctrl+V` 粘贴图片、单键工具切换（`V/B/G/I/E/M`）、`Ctrl+滚轮` 光标居中缩放（50%–400%）、双指缩放平移与重新生成时手工修改入撤销栈。
+- **拼豆仓（`pindou-hub`）增强**：
+  - 完善图例 OCR 离线识别与信任度分级、复核格子编辑器（画笔/橡皮/取色/拖动补格/撤销重做）。
+  - 新增入库计价（整数「分」分摊）、补货预告、卖家资料与在途订单管理、完工记录与作品集、分板打印与按库存换色。
+  - 新增同步数据库 `epoch` 校验、高水位游标恢复、分块上传与浏览器还原演练脚本（`scripts/run-restore-drill.ps1`）。
+
+### Security（安全加固）
+
+- **Hub 服务端安全边界加固（`pindou-hub/server/hub.mjs`）**：为 `/api/local-token` 增加本机回环 IP 与 `Host`/`Origin` 校验以防范 DNS Rebinding 与跨站读取；加入静态资源路径穿越防护、流式请求体上限控制及配对失败限流（连续 5 次失败锁定 1 分钟）。
+
+---
+
+## [0.8.0] - 2026-11-03（工作台重构与官方色卡校对）
+
+### Added（新增）
+
+- **三栏工作台与欢迎页架构**：新增 `WelcomeScreen`、`DesignGallery`、`BoardPicker` 与分标签页检查器（尺寸 / 颜色 / 效果 / 用豆），支持整窗文件拖拽投放与移动端底部导航。
+- **官方 MARD 零售套装与 291 色校对**：对照 `mard_color_sheet` 校对 221 标准色与 70 扩展色（共 291 色），提供 24 至 265 色官方零售套装与全部 291 色。
+- **完整图纸编辑器与按板制作助手**：新增油漆桶、矩形框选（复制/剪切/粘贴/填充/清空）、对称画笔/橡皮、整图换色、按板打卡制作进度持久化与 `.pindou.json` / 库存 CSV 导入导出。
+- **PWA 更新提示**：`vite-plugin-pwa` 切换为 `prompt` 模式，发现新版本时提示用户刷新。
+
+---
+
+## [0.7.0] - 2026-09-07（早期核心能力演进）
+
+### Added（新增）
+
+- **核心转换引擎**：手写 sRGB → CIE Lab → CIEDE2000（Sharma, Wu & Dalal 2005）色差公式与基准向量单元测试；Web Worker 离主线程转换管线。
+- **智能裁剪与算法优化**：焦点检测与黄金分割裁剪窗口、像素画基础周期/半周期网格恢复、边缘感知像素化（`sampleEdgeAware`）、孤豆清理、显著度感知限色及 Floyd-Steinberg / Bayer 有序抖动。
+- **精细角色图纸生成**：支持多档比例尺寸（最高 156 针，自定义最高 208 针）、独立图片配置与多方案副本比较。

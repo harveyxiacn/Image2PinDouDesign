@@ -1,20 +1,22 @@
-# 每次推送 / PR 自动跑类型检查、单元测试和生产构建（只检查，不部署）。
+# 每次推送或发起针对 main 分支的 PR 时，并行校验拼豆图纸工坊（web-studio）与拼豆仓（pindou-hub）。
 name: CI
 
 on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
 
 permissions:
   contents: read
 
 jobs:
-  test-and-build:
+  web-studio:
+    name: Web Studio (Node 22)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      # CI 只做检查不部署：跳过抠图模型的下载（约 285 MB），应用会按没有本地模型的情况构建
+      # 跳过约 100 MB 的本地抠图模型下载以加速 CI（与 --ignore-scripts 双重保障）
       BG_ASSETS_SKIP: "1"
     steps:
       - uses: actions/checkout@v4
@@ -22,6 +24,38 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - run: npm test
-      - run: npm run build
+      - name: Install dependencies (skip model download)
+        run: npm ci --ignore-scripts
+      - name: Run unit & component tests
+        run: npm test
+      - name: Type-check & build production bundle
+        run: npx tsc -b && npx vite build
+
+  pindou-hub:
+    name: Pindou Hub (Node 22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: pindou-hub
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: pindou-hub/package-lock.json
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Type-check & build web UI
+        run: npm run build
+      - name: Run server store tests
+        run: node --test server/store.test.mjs
+      - name: Run core hub unit tests
+        run: >-
+          npx vitest run --config web/vite.config.ts
+          src/test/hub-upgrades.test.ts
+          src/test/inventory.test.ts
+          src/test/build.test.ts
+          src/test/pricing.test.ts
+          src/test/purchase.test.ts
