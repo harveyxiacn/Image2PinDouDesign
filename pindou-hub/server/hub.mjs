@@ -10,9 +10,11 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { open, unlink } from "node:fs/promises";
 import { openStore } from "./store.mjs";
+import { runLocalBackup } from "./backup.mjs";
+import { cloudStatus, loadWebDavConfig, pullEncryptedBackup, pushEncryptedBackup } from "./cloud/webdav.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(here, "..");
@@ -22,7 +24,9 @@ const HOST = String(args.host ?? process.env.PINDOU_HOST ?? "0.0.0.0");
 const DATA_DIR = path.resolve(String(args.data ?? process.env.PINDOU_DATA ?? path.join(appRoot, "data")));
 const DIST_DIR = path.resolve(String(args.dist ?? path.join(appRoot, "dist")));
 const OLLAMA_URL = String(process.env.PINDOU_OLLAMA_URL ?? "http://127.0.0.1:11434").replace(/\/$/, "");
-const VISION_MODEL = String(process.env.PINDOU_VISION_MODEL ?? "qwen2.5vl:7b");
+const OPENAI_URL = String(process.env.PINDOU_OPENAI_URL ?? "").replace(/\/$/, "");
+const OPENAI_KEY = String(process.env.PINDOU_OPENAI_KEY ?? "");
+const VISION_MODEL = String(process.env.PINDOU_VISION_MODEL ?? (OPENAI_URL ? "gpt-4o-mini" : "qwen2.5vl:7b"));
 const MAX_BLOB = 30 * 1024 * 1024;
 const MAX_JSON = 20 * 1024 * 1024;
 const VERSION = "0.1.0";
@@ -218,7 +222,12 @@ function getBlob(req, res, id) {
 let aiCache = { at: 0, value: null };
 async function aiStatus() {
   if (Date.now() - aiCache.at < 30_000 && aiCache.value) return aiCache.value;
-  let value = { available: false, model: VISION_MODEL, url: OLLAMA_URL, reason: "" };
+  if (OPENAI_URL) {
+    const value = { available: true, provider: "openai", model: VISION_MODEL, url: OPENAI_URL, reason: "" };
+    aiCache = { at: Date.now(), value };
+    return value;
+  }
+  let value = { available: false, provider: "ollama", model: VISION_MODEL, url: OLLAMA_URL, reason: "" };
   try {
     const response = await fetch(`${OLLAMA_URL}/api/tags`, { signal: AbortSignal.timeout(1500) });
     const tags = await response.json();
@@ -226,7 +235,7 @@ async function aiStatus() {
     value = { ...value, available: names.some((n) => n === VISION_MODEL || n.startsWith(`${VISION_MODEL}:`)), models: names };
     if (!value.available) value.reason = `Ollama 已运行，但未安装 ${VISION_MODEL}（ollama pull ${VISION_MODEL}）`;
   } catch {
-    value.reason = "未检测到本机 Ollama（可选功能）";
+    value.reason = "未检测到本机 Ollama，也未配置 PINDOU_OPENAI_URL（可选功能）";
   }
   aiCache = { at: Date.now(), value };
   return value;
@@ -236,13 +245,50 @@ const VISION_PROMPT = `你是拼豆（perler/fuse bead）图纸读图助手。�
 任务：读出图纸中“每个色号需要多少颗”。如果图上有色号用量表/图例，逐项抄写；否则根据格子颜色和格内色号估算。
 只输出 JSON：{"counts": {"色号": 数量}, "grid": {"width": 列数或null, "height": 行数或null}, "source": "legend" 或 "estimate", "notes": "简短说明"}。`;
 
+function extractJsonText(raw) {
+  const text = String(raw ?? "").trim();
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
+  return fenced ? fenced[1].trim() : text;
+}
+
 async function aiVision(req, res) {
   const status = await aiStatus();
-  if (!status.available) { sendJson(res, 503, { error: status.reason || "本地视觉模型不可用" }); return; }
+  if (!status.available) { sendJson(res, 503, { error: status.reason || "视觉模型不可用" }); return; }
   const body = await readJson(req);
   const image = String(body.imageBase64 ?? "").replace(/^data:[^,]+,/, "");
   if (!image) { sendJson(res, 400, { error: "缺少图片" }); return; }
   const hint = typeof body.hint === "string" ? `\n已知线索：${body.hint.slice(0, 2000)}` : "";
+
+  if (status.provider === "openai") {
+    const endpoint = OPENAI_URL.endsWith("/chat/completions") ? OPENAI_URL : `${OPENAI_URL}/chat/completions`;
+    const headers = { "content-type": "application/json" };
+    if (OPENAI_KEY) headers.authorization = `Bearer ${OPENAI_KEY}`;
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers,
+      signal: AbortSignal.timeout(120_000),
+      body: JSON.stringify({
+        model: VISION_MODEL,
+        temperature: 0,
+        response_format: { type: "json_object" },
+        messages: [{
+          role: "user",
+          content: [
+            { type: "text", text: VISION_PROMPT + hint },
+            { type: "image_url", image_url: { url: `data:image/jpeg;base64,${image}` } }
+          ]
+        }]
+      })
+    });
+    if (!response.ok) { sendJson(res, 502, { error: `OpenAI Vision 返回 ${response.status}` }); return; }
+    const result = await response.json();
+    const content = result.choices?.[0]?.message?.content ?? "";
+    let parsed = null;
+    try { parsed = JSON.parse(extractJsonText(content)); } catch { parsed = null; }
+    sendJson(res, 200, { model: VISION_MODEL, provider: "openai", result: parsed, raw: parsed ? undefined : String(content).slice(0, 4000) });
+    return;
+  }
+
   const response = await fetch(`${OLLAMA_URL}/api/chat`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -258,8 +304,8 @@ async function aiVision(req, res) {
   if (!response.ok) { sendJson(res, 502, { error: `Ollama 返回 ${response.status}` }); return; }
   const result = await response.json();
   let parsed = null;
-  try { parsed = JSON.parse(result.message?.content ?? ""); } catch { parsed = null; }
-  sendJson(res, 200, { model: VISION_MODEL, result: parsed, raw: parsed ? undefined : String(result.message?.content ?? "").slice(0, 4000) });
+  try { parsed = JSON.parse(extractJsonText(result.message?.content ?? "")); } catch { parsed = null; }
+  sendJson(res, 200, { model: VISION_MODEL, provider: "ollama", result: parsed, raw: parsed ? undefined : String(result.message?.content ?? "").slice(0, 4000) });
 }
 
 // ---------- router ----------
@@ -298,7 +344,7 @@ async function handle(req, res) {
   if (!authorized(req)) { sendJson(res, 401, { error: "需要配对" }); return; }
 
   if (p === "/api/info") {
-    sendJson(res, 200, { name: config.name, version: VERSION, addresses: lanAddresses(), stats: store.stats(), ai: await aiStatus() });
+    sendJson(res, 200, { name: config.name, version: VERSION, addresses: lanAddresses(), stats: store.stats(), ai: await aiStatus(), cloud: cloudStatus() });
     return;
   }
   if (p === "/api/sync" && req.method === "POST") {
@@ -326,10 +372,89 @@ async function handle(req, res) {
     sendJson(res, 200, { app: "pindou-hub", version: VERSION, exportedAt: Date.now(), records: store.exportAll() });
     return;
   }
+  if (p === "/api/backup/bundle") {
+    const records = store.exportAll();
+    const blobIds = store.referencedBlobIds();
+    const blobs = {};
+    for (const id of blobIds) {
+      if (!BLOB_RE.test(id)) continue;
+      const file = path.join(BLOB_DIR, id);
+      if (existsSync(file)) {
+        try { blobs[id] = readFileSync(file).toString("base64"); } catch { /* 忽略单文件异常 */ }
+      }
+    }
+    res.setHeader("content-disposition", `attachment; filename="pindou-hub-full-backup-${new Date().toISOString().slice(0, 10)}.json"`);
+    sendJson(res, 200, { app: "pindou-hub", version: VERSION, kind: "full-bundle", exportedAt: Date.now(), records, blobs });
+    return;
+  }
   if (p === "/api/ai/status") { sendJson(res, 200, await aiStatus()); return; }
   if (p === "/api/ai/vision" && req.method === "POST") { await aiVision(req, res); return; }
+  if (p === "/api/gc-blobs" && req.method === "POST") {
+    const graceMs = Math.max(0, Number(url.searchParams.get("graceMs") ?? 24 * 3600 * 1000) || 0);
+    sendJson(res, 200, gcOrphanBlobs(graceMs));
+    return;
+  }
+  if (p === "/api/cloud/status" && req.method === "GET") {
+    sendJson(res, 200, cloudStatus());
+    return;
+  }
+  if (p === "/api/cloud/push" && req.method === "POST") {
+    const cfg = loadWebDavConfig();
+    if (!cfg.configured) {
+      sendJson(res, 400, { error: "未配置 WebDAV（请设置 PINDOU_WEBDAV_URL / PINDOU_WEBDAV_USER / PINDOU_WEBDAV_PASS）" });
+      return;
+    }
+    const records = store.exportAll();
+    const payload = { app: "pindou-hub", version: VERSION, exportedAt: Date.now(), records };
+    const result = await pushEncryptedBackup(cfg, payload);
+    sendJson(res, 200, { ...result, records: records.length });
+    return;
+  }
+  if (p === "/api/cloud/pull" && req.method === "POST") {
+    const cfg = loadWebDavConfig();
+    if (!cfg.configured) {
+      sendJson(res, 400, { error: "未配置 WebDAV（请设置 PINDOU_WEBDAV_URL / PINDOU_WEBDAV_USER / PINDOU_WEBDAV_PASS）" });
+      return;
+    }
+    const payload = await pullEncryptedBackup(cfg);
+    if (!payload || !Array.isArray(payload.records)) {
+      sendJson(res, 400, { error: "云端备份内容格式无效（缺少 records 数组）" });
+      return;
+    }
+    const accepted = store.applyChanges(payload.records, "cloud-webdav");
+    sendJson(res, 200, { ok: true, total: payload.records.length, accepted, exportedAt: payload.exportedAt ?? null });
+    return;
+  }
+  if (p === "/api/backup/local" && req.method === "POST") {
+    sendJson(res, 200, runLocalBackup(DATA_DIR, 7));
+    return;
+  }
 
   sendJson(res, 404, { error: "unknown endpoint" });
+}
+
+function gcOrphanBlobs(graceMs = 24 * 3600 * 1000) {
+  const referenced = new Set(store.referencedBlobIds());
+  const cutoff = Date.now() - Math.max(0, graceMs);
+  let scanned = 0;
+  let removed = 0;
+  let freedBytes = 0;
+  try {
+    for (const name of readdirSync(BLOB_DIR)) {
+      if (!BLOB_RE.test(name)) continue;
+      scanned += 1;
+      if (referenced.has(name)) continue;
+      const full = path.join(BLOB_DIR, name);
+      try {
+        const st = statSync(full);
+        if (st.mtimeMs > cutoff) continue;
+        unlinkSync(full);
+        removed += 1;
+        freedBytes += st.size;
+      } catch { /* 忽略并发删除或权限异常 */ }
+    }
+  } catch { /* 忽略目录不可读 */ }
+  return { scanned, removed, freedBytes };
 }
 
 const server = http.createServer((req, res) => {
@@ -350,6 +475,13 @@ server.listen(PORT, HOST, () => {
     ""
   ];
   console.log(lines.join("\n"));
+  // 启动后延迟执行一次孤儿图片回收，并每 12 小时定期清理（带 24h 安全宽限期）。
+  setTimeout(() => { gcOrphanBlobs(); }, 30_000).unref();
+  setInterval(() => { gcOrphanBlobs(); }, 12 * 3600 * 1000).unref();
+  // 每 24 小时自动执行一次本地 hub.db 轮转备份（保留最新 7 份）。
+  setInterval(() => {
+    try { runLocalBackup(DATA_DIR, 7); } catch { /* 忽略定时备份异常，避免中断服务 */ }
+  }, 24 * 3600 * 1000).unref();
 });
 
 function shutdown() {
