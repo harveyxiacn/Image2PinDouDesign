@@ -36,6 +36,19 @@ export const RATE_MONTHS = 6;
 /** 消耗记录少于这个次数（按“一次完成图纸”计）就不估速度。 */
 export const MIN_CONSUME_EVENTS = 3;
 
+/** 运输需 3–5 天。耗尽时间只看已入库余量，在途单独列出供跟进。 */
+export function deliveryAlerts(stock: Counts, rates: ConsumeRates, transit: Counts) {
+  if (rates.thin) return [];
+  return Object.entries(rates.perMonth).flatMap(([code, monthly]) => {
+    if (!(monthly > 0)) return [];
+    const daily = monthly / 30;
+    const onHand = Math.max(0, stock[code] ?? 0);
+    const daysLeft = onHand / daily;
+    if (daysLeft > 5) return [];
+    return [{ code, onHand, daily, daysLeft, urgent: daysLeft < 3, incoming: transit[code] ?? 0 }];
+  }).sort((a, b) => a.daysLeft - b.daysLeft || compareCodes(a.code, b.code));
+}
+
 export type ConsumeRates = {
   /** 每个色号每月平均消耗（颗）；记录太少时为空对象 */
   perMonth: Counts;
@@ -56,14 +69,15 @@ export function consumeRates(txns: Txn[], now = Date.now()): ConsumeRates {
   // 已被“放回库存”冲掉的消耗（图纸重新打开）不算日常用量
   const refunded = refundedIds(txns);
   const rows = txns.filter((t) => !t.deleted && t.kind === "consume" && t.delta < 0 && t.at <= now && !refunded.has(t.id));
-  const events = new Set(rows.map((t) => t.batchId ?? t.patternId ?? t.id)).size;
+  const recent = rows.filter((t) => now - t.at < RATE_MONTHS * MONTH_MS);
+  const events = new Set(recent.map((t) => t.batchId ?? t.patternId ?? t.id)).size;
   if (!rows.length) return { perMonth: {}, months: 0, events: 0, thin: true };
-  const first = Math.min(...rows.map((t) => t.at));
-  const months = Math.min(RATE_MONTHS, Math.max(1, Math.ceil((now - first) / MONTH_MS)));
+  const first = rows.reduce((earliest, t) => Math.min(earliest, t.at), now);
+  const months = Math.min(RATE_MONTHS, 1 + Math.floor((now - first) / MONTH_MS));
   if (events < MIN_CONSUME_EVENTS) return { perMonth: {}, months, events, thin: true };
   const weightSum = (months * (months + 1)) / 2;
   const sums: Counts = {};
-  for (const t of rows) {
+  for (const t of recent) {
     const i = Math.floor((now - t.at) / MONTH_MS);
     if (i >= months) continue;
     sums[t.code] = (sums[t.code] ?? 0) + -t.delta * (months - i);

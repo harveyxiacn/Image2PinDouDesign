@@ -148,7 +148,7 @@ img { display: block; max-width: 100%; }
   .page-head { margin-bottom: 16px; }
   h1 { font-size: var(--t-h2); }
   .tabbar {
-    position: fixed; inset: auto 0 0 0; z-index: 30; display: grid; grid-template-columns: repeat(5, 1fr);
+    position: fixed; inset: auto 0 0 0; z-index: 30; display: grid; grid-template-columns: repeat(6, 1fr);
     padding: 6px 6px calc(6px + var(--safe-bottom)); background: color-mix(in srgb, var(--paper-raised) 92%, transparent);
     backdrop-filter: blur(12px); border-top: 1px solid var(--rule);
   }

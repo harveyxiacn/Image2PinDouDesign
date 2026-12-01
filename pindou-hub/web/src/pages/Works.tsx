@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import { useData } from "../lib/db";
 import { collectWorks, durationLabel, filterOptions, filterWorks, groupByMonth, workTotals, type WorkItem } from "../lib/worklog";
+import { estimatePatternCost, totalCompletedCost, unitPriceByCode } from "../lib/patternCost";
 import { Icon, fmt, useBlobUrl } from "../components/ui";
 import "./Works.css";
 
@@ -28,6 +29,22 @@ export default function Works() {
   const [tag, setTag] = useState<string | undefined>();
   const all = useMemo(() => collectWorks(patterns, txns), [patterns, txns]);
   const totals = useMemo(() => workTotals(all, Date.now()), [all]);
+  const byId = useMemo(() => new Map(patterns.map((p) => [p.id, p])), [patterns]);
+  const hasPricing = useMemo(() => unitPriceByCode(txns).fallbackPrice !== null, [txns]);
+  const completedCost = useMemo(() => totalCompletedCost(patterns, txns), [patterns, txns]);
+  const costByWorkKey = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!hasPricing) return map;
+    for (const it of all) {
+      const p = byId.get(it.patternId);
+      if (!p) continue;
+      const est = estimatePatternCost(p.counts, txns, it.copies);
+      if (est.estimatedTotal !== null && est.estimatedTotal > 0) {
+        map.set(it.key, est.estimatedTotal);
+      }
+    }
+    return map;
+  }, [all, byId, txns, hasPricing]);
   const options = useMemo(() => filterOptions(all, year), [all, year]);
   const shown = useMemo(() => filterWorks(all, { year, month: year != null ? month : undefined, tag }), [all, year, month, tag]);
   const groups = useMemo(() => groupByMonth(shown), [shown]);
@@ -43,6 +60,13 @@ export default function Works() {
         <div className="panel panel-pad"><span className="meta">作品</span><b className="num" data-works-total-pieces>{fmt(totals.pieces)}</b><span className="meta">件</span></div>
         <div className="panel panel-pad"><span className="meta">用掉豆子</span><b className="num" data-works-total-beads>{fmt(totals.beads)}</b><span className="meta">颗</span></div>
         <div className="panel panel-pad"><span className="meta">今年</span><b className="num" data-works-total-year>{fmt(totals.thisYear)}</b><span className="meta">件{totals.thisYear ? ` · ${fmt(totals.thisYearBeads)} 颗` : ""}</span></div>
+        {hasPricing ? (
+          <div className="panel panel-pad" data-works-total-cost>
+            <span className="meta">累计材料成本</span>
+            <b className="num">≈ ¥{completedCost.totalCost.toFixed(2)}</b>
+            <span className="meta">按入库加权均价估算</span>
+          </div>
+        ) : null}
       </section>
 
       {!all.length ? (
@@ -87,6 +111,9 @@ export default function Works() {
                       <span className="wk-name">{it.name}</span>
                       <span className="meta" title={it.estimated ? "没有记完成日期，按扣库存的时间估的" : undefined}>{dateLabel(it)}</span>
                       <span className="meta">{it.width && it.height ? `${it.width}×${it.height} · ` : ""}{fmt(it.beads)} 颗{it.copies > 1 ? ` · ${it.copies} 份` : ""}</span>
+                      {costByWorkKey.has(it.key) ? (
+                        <span className="wk-cost-row"><span className="chip wk-cost num" data-work-cost>¥{costByWorkKey.get(it.key)!.toFixed(2)}</span></span>
+                      ) : null}
                       {it.rating || it.tag || it.durationMs ? (
                         <span className="meta wk-extra">{it.rating ? <span className="wk-rating" aria-label={`${it.rating} 星`}>{"★".repeat(it.rating)}</span> : null}{it.tag ? ` ${it.tag}` : ""}{it.durationMs ? ` · ${durationLabel(it.durationMs)}` : ""}</span>
                       ) : null}

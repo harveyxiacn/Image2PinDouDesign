@@ -4,13 +4,15 @@
 // 用法（在 pindou-hub 目录）：node scripts/eval-recognition.mjs [目录] [--only 关键字] [--truth 路径] [--out 路径] [--no-ocr] [--summarize 旧结果.json]
 //       [--lowres F]  把每张图按面积平均缩到 F 倍（如 0.5 / 0.33）再以 JPEG 质量 60 重新编码，模拟“上传的是低清图”
 //       [--enhance off|auto|force]  高清化模式（默认 auto）
+//       环境变量 PH_RING_DUMP=目录  把检测到白圈的图画成字符画写到该目录（调试）；PH_NO_RING=1  关闭“去掉白色外圈”（只检测；rec.ring.applied=false）。rec.total 始终是带圈口径，rec.ring.totalAfter 是去圈后
 // 图片和 truth 都不进仓库；本脚本经 vite 的 ssrLoadModule 直接加载 TS 源码（走同一套 @engine 别名）。
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HUB = resolve(HERE, "..");
@@ -107,7 +109,7 @@ function summarizeOne(results, mods, title) {
 
 function table(results) {
   const pad = (s, n) => { s = String(s); let w = 0; for (const ch of s) w += ch.charCodeAt(0) > 255 ? 2 : 1; return s + " ".repeat(Math.max(0, n - w)); };
-  const head = ["图", "尺寸(检测/真值)", "表头", "图纸", "总数(终/真)", "码对/码数", "格内命名/簇", "方法", "置信", "ms"];
+  const head = ["图", "尺寸(检测/真值)", "表头", "图纸", "总数(终/真)", "码对/码数", "格内命名/簇", "方法", "置信", "ms", "白圈"];
   const rows = results.map((r) => {
     const t = r.truth;
     return [
@@ -120,7 +122,8 @@ function table(results) {
       r.metrics.cellNamedTotal ? `${r.metrics.cellNamed}/${r.metrics.cellNamedTotal}+${r.metrics.cellFake} c${r.clusterCount} ${r.cellStats ?? ""}` : "-",
       r.method,
       r.confidence?.toFixed(2),
-      r.ms
+      r.ms,
+      r.ring ? `${r.ring.applied ? "去" : "可去"}${r.ring.total} ${Object.entries(r.ring.removed).map(([c, n]) => `${c}×${n}`).join(",")}` : "-"
     ];
   });
   const widths = head.map((h, i) => Math.max(...[h, ...rows.map((x) => x[i])].map((s) => [...String(s)].reduce((a, ch) => a + (ch.charCodeAt(0) > 255 ? 2 : 1), 0))));
@@ -161,7 +164,7 @@ export async function evaluate(mods, { dir, truth, only, ocr = true, lowres = 0,
       const ac = new AbortController();
       const timer = setTimeout(() => ac.abort(), PER_IMAGE_TIMEOUT_MS);
       let res;
-      try { res = await mods.analyzePattern(src, { ocr, enhance, ocrSource: src === full ? undefined : full, signal: ac.signal }); }
+      try { res = await mods.analyzePattern(src, { ocr, enhance, dropWhiteRing: !process.env.PH_NO_RING, ocrSource: src === full ? undefined : full, signal: ac.signal }); }
       finally { clearTimeout(timer); }
       rec.ms = Math.round(performance.now() - t0);
       rec.cols = res.grid?.grid.cols ?? null;
@@ -171,8 +174,29 @@ export async function evaluate(mods, { dir, truth, only, ocr = true, lowres = 0,
       rec.header = res.header;
       rec.method = res.method;
       rec.confidence = res.confidence;
-      rec.counts = res.counts;
-      rec.total = sumOf(res.counts);
+      // 白色外圈：rec.counts / total 保持“带圈”口径（与 truth 和旧评测可比），去圈后的数字放在 rec.ring*
+      const wr = res.whiteRing;
+      if (process.env.PH_EVAL_MATRIX) {
+        rec.matrix = res.grid?.matrix ?? null;
+        rec.matrixHash = rec.matrix ? createHash("sha256").update(JSON.stringify(rec.matrix)).digest("hex") : null;
+        rec.gridGeometry = res.grid?.grid ?? null;
+        rec.gridInput = [src.width, src.height];
+        rec.removedRingCells = wr?.applied ? wr.cells : [];
+        rec.effectiveCounts = res.counts;
+      }
+      rec.counts = wr?.applied ? Object.fromEntries(Object.entries(res.counts).map(([k, v]) => [k, v + (wr.countsDelta[k] ?? 0)]).concat(Object.entries(wr.countsDelta).filter(([k]) => !(k in res.counts)))) : res.counts;
+      rec.total = sumOf(rec.counts);
+      rec.ring = wr ? { applied: wr.applied, total: wr.total, removed: wr.removed, darkBefore: Number(wr.darkShareBefore.toFixed(3)), darkAfter: Number(wr.darkShareAfter.toFixed(3)), totalAfter: sumOf(res.counts), h2After: res.counts.H2 ?? 0, gridScore: Number((res.grid?.grid.score ?? 0).toFixed(2)), flatFrac: Number((res.grid?.flatFrac ?? 0).toFixed(2)) } : null;
+      if (process.env.PH_RING_DUMP && wr && res.grid) {
+        // 调试：把矩阵画成字符（# = 深色 H7/H16/H6，W = 白色系，x = 被去掉的白圈格，其余按出现顺序用字母），写到 PH_RING_DUMP 目录
+        const gone = new Set(wr.cells.map(([y, x]) => `${y},${x}`));
+        const sym = { H7: "#", H16: "#", H6: "#", H2: "W", H1: "w", H12: "v", H18: "u" };
+        let next = 97;
+        const rowsTxt = res.grid.matrix.map((row, y) => row.map((c, x) => (gone.has(`${y},${x}`) ? "x" : c === null ? "." : (sym[c] ??= String.fromCharCode(next < 123 ? next++ : 63)))).join(""));
+        const { mkdirSync } = await import("node:fs");
+        mkdirSync(process.env.PH_RING_DUMP, { recursive: true });
+        writeFileSync(join(process.env.PH_RING_DUMP, basename(rec.name).replace(/\.[^.]+$/, "") + ".txt"), rowsTxt.join("\n") + "\n" + JSON.stringify(sym));
+      }
       rec.legendTotal = res.legend ? sumOf(res.legend.counts) : null;
       rec.statedTotal = res.legend?.statedTotal ?? null;
       rec.sizeCheck = mods.checkSize ? mods.checkSize(res)?.reason ?? null : null;
@@ -210,11 +234,14 @@ async function loadViaVite() {
   const { createServer } = await import(pathToFileUrl(join(HUB, "node_modules/vite/dist/node/index.js")));
   const server = await createServer({
     configFile: join(HUB, "web/vite.config.ts"), root: join(HUB, "web"), appType: "custom", logLevel: "error",
-    server: { middlewareMode: true, hmr: false, watch: null },
-    optimizeDeps: { noDiscovery: true, include: [] }
+    ...(process.env.PH_EVAL_CACHE ? { cacheDir: resolve(process.env.PH_EVAL_CACHE) } : {}),
+    server: { middlewareMode: true, ws: false, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true, include: [] },
+    resolve: { dedupe: ["react", "tesseract.js", "jpeg-js", "@capacitor/core"] }
   });
   const ld = (p) => server.ssrLoadModule(p);
-  const [assistant, ocr, fx, legend, sizecheck] = await Promise.all([ld("/src/lib/recognize/assistant.ts"), ld("/src/lib/recognize/ocr.ts"), ld("/src/test/fixtures.ts"), ld("/src/lib/recognize/legend.ts"), ld("/src/lib/recognize/sizecheck.ts")]);
+  const source = process.env.PH_EVAL_LIB ? "/@fs/" + resolve(process.env.PH_EVAL_LIB).replaceAll("\\", "/") : "/src/lib";
+  const [assistant, ocr, fx, legend, sizecheck] = await Promise.all([ld(source + "/recognize/assistant.ts"), ld(source + "/recognize/ocr.ts"), ld("/src/test/fixtures.ts"), ld(source + "/recognize/legend.ts"), ld(source + "/recognize/sizecheck.ts")]);
   return {
     server,
     mods: {
@@ -226,7 +253,13 @@ async function loadViaVite() {
 }
 function pathToFileUrl(p) { return new URL(`file:///${p.replaceAll("\\", "/").replace(/^\//, "")}`).href; }
 
+// OCR 配置与浏览器默认一致（语言 eng，小图放大 2 倍）；PH_OCR_LANG / PH_OCR_SCALE 可覆盖（评测对照用）
+process.env.PH_OCR_SCALE ??= "auto";
 async function main() {
+  if (process.argv.includes("--help") || process.argv.includes("-h")) {
+    console.log("用法（在 pindou-hub 目录）：node scripts/eval-recognition.mjs [目录] [--only 关键字] [--truth 路径] [--out 路径] [--no-ocr] [--summarize 旧结果.json] [--lowres F] [--enhance off|auto|force]\n环境变量：PH_OCR_LANG=eng|eng+chi_sim（默认 eng）  PH_OCR_SCALE=auto|1（默认 auto：长边<1600 放大 2 倍，同浏览器）  PH_NO_RING=1  PH_RING_DUMP=目录");
+    return;
+  }
   const args = process.argv.slice(2);
   const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null; };
   const dir = resolve(args.find((a, i) => !a.startsWith("--") && !["--only", "--truth", "--out", "--summarize", "--lowres", "--enhance"].includes(args[i - 1])) ?? join(HUB, "拼豆图"));
@@ -250,14 +283,18 @@ async function main() {
         if (opt("--only") && !rel.includes(opt("--only"))) continue;
         const tmp = join(tmpdir(), `pindou-eval-one-${process.pid}.json`);
         const run = (extra) => spawnSync(process.execPath, [fileURLToPath(import.meta.url), dir, "--single", "--only", rel, "--truth", truthPath, "--out", tmp, ...(opt("--lowres") ? ["--lowres", opt("--lowres")] : []), ...(opt("--enhance") ? ["--enhance", opt("--enhance")] : []), ...extra], { encoding: "utf8", timeout: 120_000 });
-        let r = run([]);
         let one = null;
-        try { one = JSON.parse(readFileSync(tmp, "utf8")).find((x) => x.name === rel) ?? null; } catch { one = null; }
-        if (!one) {
-          // 崩溃：用不带 OCR 的结果兜底，并标注
-          r = run(["--no-ocr"]);
+        try {
+          let r = run([]);
           try { one = JSON.parse(readFileSync(tmp, "utf8")).find((x) => x.name === rel) ?? null; } catch { one = null; }
-          if (one) { one.steps = [`warn OCR 崩溃（子进程退出码 ${r.status ?? "?"}），已退回无 OCR 的结果`, ...(one.steps ?? [])]; one.ocrCrashed = true; }
+          if (!one) {
+            // 崩溃：用不带 OCR 的结果兜底，并标注
+            r = run(["--no-ocr"]);
+            try { one = JSON.parse(readFileSync(tmp, "utf8")).find((x) => x.name === rel) ?? null; } catch { one = null; }
+            if (one) { one.steps = [`warn OCR 崩溃（子进程退出码 ${r.status ?? "?"}），已退回无 OCR 的结果`, ...(one.steps ?? [])]; one.ocrCrashed = true; }
+          }
+        } finally {
+          try { unlinkSync(tmp); } catch { /* 忽略 */ }
         }
         if (!one) one = { name: rel, file: rel, ms: 0, method: "error", confidence: 0, error: "子进程失败", truth: findTruth(truth, rel), metrics: {} };
         results.push(one);

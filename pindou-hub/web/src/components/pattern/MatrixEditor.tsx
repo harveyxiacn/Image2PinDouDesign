@@ -8,6 +8,7 @@ import type { Matrix } from "../../lib/matrix";
 import type { Counts } from "../../lib/model";
 import { ALL_CODES, colorOf, managedCodes, normalizeKitId } from "../../lib/palette";
 import { useData } from "../../lib/db";
+import { dropWhiteRing } from "../../lib/whiteRing";
 import { stockByCode } from "../../lib/inventory";
 import { fmt, toast } from "../ui";
 import MatrixView, { type MatrixTool } from "./MatrixView";
@@ -73,6 +74,15 @@ export default function MatrixEditor({ matrix: matrixProp, counts: countsProp, w
     toast(`已${to ? `把 ${source} 换成 ${to}` : `删除 ${source}`}（${fmt(out.changes.length)} 格），可撤销`);
     setSource(to);
   };
+  // 去掉白色外圈：作为一次编辑进历史，可撤销；用量按去掉的格数同步扣减
+  const ring = useMemo(() => dropWhiteRing(st.matrix), [st.matrix]);
+  const applyRing = () => {
+    if (!ring.total) return;
+    const nextCounts = { ...st.counts };
+    for (const [c, n] of Object.entries(ring.removed)) { const v = (nextCounts[c] ?? 0) - n; if (v > 0) nextCounts[c] = v; else delete nextCounts[c]; }
+    apply({ matrix: ring.matrix, counts: nextCounts });
+    toast(`已去掉白色外圈（${fmt(ring.total)} 格：${Object.entries(ring.removed).map(([c, n]) => `${c} ${fmt(n)}`).join("、")}），可撤销`);
+  };
   const recalc = () => {
     const next = countMatrixColors(st.matrix);
     if (countsEqual(st.counts, next)) { toast("用量已经和格子一致"); return; }
@@ -106,7 +116,7 @@ export default function MatrixEditor({ matrix: matrixProp, counts: countsProp, w
     return () => window.removeEventListener("keydown", h);
   }, []);
 
-  const KEYS: Record<MatrixTool, string> = { eraser: "E", brush: "B", pick: "I", pan: "H" };
+  const KEYS: Record<MatrixTool, string> = { eraser: "E", "rect-erase": "R", brush: "B", pick: "I", pan: "H" };
   const toolBtn = (t: MatrixTool, label: string) => (
     <button type="button" aria-pressed={tool === t} onClick={() => setTool(t)} title={`${label}（${KEYS[t]}）`} aria-keyshortcuts={KEYS[t]}>{label}</button>
   );
@@ -116,6 +126,7 @@ export default function MatrixEditor({ matrix: matrixProp, counts: countsProp, w
       <div className="me-bar" role="toolbar" aria-label="格子编辑工具">
         <div className="seg" role="group" aria-label="工具">
           {toolBtn("eraser", "橡皮")}
+          {toolBtn("rect-erase", "框选擦除")}
           {toolBtn("brush", "画笔")}
           {toolBtn("pick", "取色")}
           {toolBtn("pan", "移动")}
@@ -154,6 +165,7 @@ export default function MatrixEditor({ matrix: matrixProp, counts: countsProp, w
 
       <p className="meta" aria-live="polite">
         {tool === "eraser" ? "橡皮：点一格或按住拖动，去掉识别多出来的假豆子。"
+          : tool === "rect-erase" ? "框选擦除：按住拖动拉出矩形框，松手一键清空整片水印或多余格子。"
           : tool === "brush" ? (brush ? `画笔：点或拖动，把格子改成 ${brush}。` : "画笔：先在上面选一个色号。")
           : tool === "pick" ? "取色：点图上的豆子，设为“原色”和画笔色。"
           : "移动：单指拖动平移，双指缩放。"}
@@ -176,6 +188,15 @@ export default function MatrixEditor({ matrix: matrixProp, counts: countsProp, w
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => replaceAll(null)} disabled={!source}>删除该色</button>
         </div>
         <button type="button" className="btn btn-sm btn-ghost" onClick={recalc}>按格子重算用量</button>
+      </div>
+      <div className="me-whole" data-white-ring-row>
+        <div className="row">
+          <button type="button" className="btn btn-sm" data-white-ring-apply onClick={applyRing} disabled={!ring.total}
+            title="去掉人物外面紧贴黑色轮廓的一圈白豆">去掉白色外圈{ring.total ? `（${fmt(ring.total)} 格）` : ""}</button>
+          <span className="meta">{ring.total
+            ? `${Object.entries(ring.removed).map(([c, n]) => `${c} ${fmt(n)} 格`).join("、")}，去掉后外圈是黑色轮廓。`
+            : "没有可去的：外面没有紧贴深色轮廓的白色一圈。"}</span>
+        </div>
       </div>
 
       <div className="me-foot">

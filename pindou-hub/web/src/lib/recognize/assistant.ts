@@ -2,13 +2,29 @@
 import { ciede2000, rgbToLab } from "@engine/color";
 import { MARD_PALETTE } from "@engine/palette";
 import { detectGrid, readGrid } from "./grid";
+import { dropDetachedWhiteIslands, isNearWhiteCode } from "./blankwhite";
+import { stripBackgroundWatermarks } from "./watermarkFilter";
+import { detectWhiteRing, setWhiteRing } from "../whiteRing";
 import { refineLattice } from "./lattice";
 import { trimRulerBands } from "./ruler";
+import { checkCellFills } from "./cellFillCheck";
+import { applyCellReview } from "./applyCellReview";
+import { reviewLightCells } from "./lightCellReview";
+import { reviewPrintedCells } from "./printedCellReview";
+import { extendGridToRulers, hasMatchingGridRulers } from "./rulerGeometry";
 import { assignBelowBands, cellCodeCandidates, chipStack, findChips, findStatedTotal, parseChipTexts, parseHeaderText, parseLegendWords } from "./legend";
 import type { HeaderInfo } from "./legend";
+import { verifyBelowDigits } from "./belowDigitEvidence";
 import { fitEntriesToTotal, readChipLegend } from "./legendchips";
+import type { ChipLegendResult } from "./legendchips";
+import { refineSeparatedLegendPanels } from "./compactlegend";
+import { readCompactFieldHeader } from "./compactFieldHeader";
+import { hasDenseSideLegend, readDenseSideLegend } from "./historicalLegend";
+import { hasIncompleteRoundedLegend, preserveRoundedLegendCounts } from "./rulerSwatchLegend";
+import { reviewPrintedFooter } from "./reviewPrintedFooter";
 import { fitLegendToTotal, reconcileCounts } from "./reconcile";
 import type { ReconcileResult } from "./reconcile";
+import { consistencyOf } from "./consistency";
 import { capOverallConfidence, comparableLegendDiffCount, countsNear, materialLegendDiffCount } from "./trust";
 import { enhanceImage, summarizeEnhance, assessQuality } from "../enhance";
 import type { EnhanceResult } from "../enhance";
@@ -25,7 +41,21 @@ function throwIfAborted(signal?: AbortSignal) {
   if (signal?.aborted) throw new DOMException("已取消", "AbortError");
 }
 
+/** 自洽度低于这个数就在步骤里提醒对照原图核对（数据：absErr=0 的读法多数是 1.0；错得离谱的多在 0.6 以下） */
+export const LOW_CONSISTENCY = 0.6;
+
+/** 读一遍，并算出自洽度（抬头尺寸 / 标注总数 / 图例 / 格内色号是否互相对得上）；偏低时提醒核对。 */
 export async function analyzePattern(src: PixelSource, options: AnalyzeOptions = {}): Promise<AnalyzeResult> {
+  const res = await analyzeOnce(src, options);
+  const rep = consistencyOf(res);
+  res.consistency = { score: rep.score, failed: rep.failed };
+  if (rep.score != null && rep.score < LOW_CONSISTENCY && res.isChart !== false && res.method !== "none") {
+    res.steps.push({ id: "consistency", label: "自洽度偏低", status: "warn", detail: `读到的信息互相对不上（${rep.failed.join("、")}），建议对照原图核对` });
+  }
+  return res;
+}
+
+async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Promise<AnalyzeResult> {
   const steps: AssistantStep[] = [];
   const step = (id: string, label: string, status: StepStatus, detail: string) => {
     const s = { id, label, status, detail };
@@ -104,12 +134,14 @@ export async function analyzePattern(src: PixelSource, options: AnalyzeOptions =
       const f0 = base.width / src.width;
       const gBase = grid0 && grid0.cols >= 8 && grid0.rows >= 8 && grid0.score >= 0.45
         ? { ...grid0, x0: grid0.x0 * f0, y0: grid0.y0 * f0, pitchX: grid0.pitchX * f0, pitchY: grid0.pitchY * f0 } : null;
-      if (options.enhanced) enhanced = options.enhanced;
-      else {
+      {
+        // 界面可能已在 Worker 里预先高清化好（options.enhanced）：同样要过“值不值得放大”这道门，否则格子本来够大的图会被放大后图例 / 抬头 OCR 反而掉点（评测实测）
         const q = assessQuality(base, gBase);
         // 格子 8–14 像素但边缘锐利的图（多数网上流传的图纸）放大没有收益，实测反而让图例 OCR 掉点：只在很低清 / 明显糊或方块时才放大
         const worth = q.level === "very-low" || (q.level !== "good" && (q.blur > 0.5 || q.blockiness > 0.55));
-        if (enhMode === "force" || worth) {
+        if (options.enhanced && (enhMode === "force" || worth)) {
+          enhanced = options.enhanced;
+        } else if (enhMode === "force" || worth) {
           enhanced = await enhanceImage(base, { grid: gBase, signal, scale: enhMode === "force" && q.level === "good" ? 2 : "auto" });
         } else {
           enhanced = { image: base, scale: 1, method: "none", quality: q, ms: Math.round(performance.now() - t0), detail: "图片已足够清晰，未放大" };
@@ -149,20 +181,46 @@ export async function analyzePattern(src: PixelSource, options: AnalyzeOptions =
   // 1) 网格
   throwIfAborted(signal);
   let grid: GridDetection | null = grid0;
+  let rulerTrim = 0;
+  const removeRulers = (candidate: GridDetection) => {
+    const bands = trimRulerBands(src, candidate);
+    const edges = trimRulers(src, bands.grid, options.treatBackgroundAsEmpty ?? true);
+    return { grid: edges.grid, trimmed: bands.trimmed + edges.trimmed };
+  };
+  let rulerAnchored = false;
+  let rulerRecovered = false;
   if (hasHint) {
     try { grid = detectGrid(src, options.region ?? null, hint); } catch { grid = grid0; }
     if (rf > 1 && (!grid || grid.score < 0.5)) grid = grid0;
   }
+  if (hasHint && !options.region && grid && grid0 && grid0.score >= 0.45) {
+    // 尺寸提示不能决定原点。用不带提示的网格和相对两侧标尺验证边界。
+    const automatic = removeRulers(grid0);
+    const candidate = extendGridToRulers(src, automatic.grid);
+    // A fitted rectangle starting on the top-left ruler intersection includes
+    // one coordinate band on both axes. A one-axis disagreement is ambiguous.
+    const startsOnRulers = Math.abs((candidate.x0 - grid.x0) / grid.pitchX - 1) < 0.15
+      && Math.abs((candidate.y0 - grid.y0) / grid.pitchY - 1) < 0.15;
+    if (startsOnRulers && (!hint.cols || candidate.cols === Math.round(hint.cols)) && (!hint.rows || candidate.rows === Math.round(hint.rows))
+      && hasMatchingGridRulers(src, candidate)) {
+      grid = candidate;
+      rulerTrim = automatic.trimmed;
+      rulerAnchored = true;
+    }
+  }
   // 过小 / 置信太低的“网格”多半是插画里的巧合周期，没有尺寸先验时不采信
   if (grid && !hasHint && (grid.cols < 8 || grid.rows < 8 || grid.score < 0.45)) grid = null;
   grid = applyForce(grid, src, options);
-  let rulerTrim = 0;
-  if (grid && !(hint.cols && hint.rows && grid.cols === hint.cols && grid.rows === hint.rows)) {
+  if (grid && !rulerAnchored && !(hint.cols && hint.rows && grid.cols === hint.cols && grid.rows === hint.rows)) {
     // 标尺行列带着网格线时会被当成格子：按“整行 / 整列同色且只出现在最外圈”剥掉
-    const t0 = trimRulerBands(src, grid);
-    const t = trimRulers(src, t0.grid, options.treatBackgroundAsEmpty ?? true);
+    const t = removeRulers(grid);
     grid = t.grid;
-    rulerTrim = t0.trimmed + t.trimmed;
+    rulerTrim = t.trimmed;
+    if (!hasHint && !options.region) {
+      const extended = extendGridToRulers(src, grid);
+      rulerRecovered = extended.rows !== grid.rows || extended.cols !== grid.cols;
+      grid = extended;
+    }
   }
   if (grid) {
     const forced = options.forceCols || options.forceRows ? "（已按手动行列调整）" : "";
@@ -273,6 +331,7 @@ export async function analyzePattern(src: PixelSource, options: AnalyzeOptions =
   let cellCodesRead = false;
   let cellCodeStats: AnalyzeResult["cellCodeStats"];
   let cellCoverage = 0;
+  let nearInfo = null as import("./glyph").NearInfo | null;
   if (grid && reading && options.ocr !== false && options.cellCodes !== false) {
     throwIfAborted(signal);
     if (!reading.inkChart || !reading.clusters) {
@@ -280,12 +339,21 @@ export async function analyzePattern(src: PixelSource, options: AnalyzeOptions =
     } else {
       const t1 = performance.now();
       try {
-        const r = await withDeadline(signal, CELL_BUDGET_MS, (sig) => readCellCodes(src, hiSrc, grid!, reading!, sig, legend && legend.items.length >= 3 ? { allowed: legendCodeList(legend), legendColors: legend.colors ?? null, legendCounts: legend.counts } : {}));
+        const existingCodes = legend ? legendCodeList(legend) : [];
+        const compact = legend as ChipLegendResult | null;
+        const alternatives = compact?.compact ? compactLegendAlternatives(compact) : new Map<string, string[]>();
+        const allowed = [...new Set([...existingCodes, ...[...alternatives.values()].flat()])];
+        const r = await withDeadline(signal, CELL_BUDGET_MS, (sig) => readCellCodes(src, hiSrc, grid!, reading!, sig, legend && legend.items.length >= 3 ? { allowed, legendColors: legend.colors ?? null, legendCounts: legend.counts, onNearInfo: (info) => { nearInfo = info; } } : {}));
         // 有可信图例（≥3 色）时，图例就是这张图的色号全集：格内 OCR 读出图例之外的色号（如把 “A1” 读成 “P11”）一律不采用，
         // 否则会把一整簇颜色改名，再被“补全图例”当成漏读色号重复计数。
         if (legend && legend.items.length >= 3) {
-          const allowed = new Set(legendCodeList(legend));
-          for (const [id, code] of Object.entries(r.votes)) if (!allowed.has(code)) delete r.votes[Number(id)];
+          for (const [id, code] of Object.entries(r.votes)) if (!allowed.includes(code)) delete r.votes[Number(id)];
+        }
+        if (compact && alternatives.size) {
+          reconcileCompactLegendCodes(compact, reading, alternatives, r.votes);
+          const confirmed = new Set(legendCodeList(compact));
+          for (const [id, code] of Object.entries(r.votes)) if (!confirmed.has(code)) delete r.votes[Number(id)];
+          for (const [id, code] of Object.entries(r.cellCodes ?? {})) if (code && !confirmed.has(code)) delete r.cellCodes![Number(id)];
         }
         const nVotes = Object.keys(r.votes).length;
         const nRead = Math.max(0, nVotes - r.recovered - r.merged);
@@ -341,6 +409,28 @@ export async function analyzePattern(src: PixelSource, options: AnalyzeOptions =
     step("cellcode", "读取格内色号", "skip", "已跳过格内色号识别");
   }
 
+  // 3b') 近白色号：按格子底色改正了格数 / 发现图例里没有的色号 → 说明白，并处理“图例色号在格子里一格也找不到”的 OCR 误读
+  if (nearInfo && reading && (nearInfo.changed > 0 || nearInfo.glyphFailed)) {
+    const ni: import("./glyph").NearInfo = nearInfo;
+    const foundCodes = Object.keys(ni.found);
+    if (legend && foundCodes.length) {
+      // 图例里某个近白色号在格子里一格也没有、而格子里按底色 / 字形稳定读出了图例里没有的近白色号：图例那个色号是 OCR 误读（H9 读成 H8）
+      for (const x of foundCodes) {
+        if (legend.counts[x] !== undefined || (reading.counts[x] ?? 0) < 12) continue;
+        const y = Object.keys(legend.counts).find((k) => isNearWhiteCode(k) && !(reading!.counts[k] > 0) && k !== x);
+        if (!y) continue;
+        legend.counts[x] = legend.counts[y]; delete legend.counts[y];
+        for (const it of legend.items) if (it.code === y) it.code = x;
+        for (const p of legend.palette ?? []) if (p.code === y) p.code = x;
+        if (legend.colors && legend.colors[y]) { legend.colors[x] = legend.colors[y]; delete legend.colors[y]; }
+        step("legend-near", "校正图例色号", "warn", `图例里的 ${y} 在格子里一格也找不到，而格子里有 ${fmt(reading.counts[x])} 个底色与 ${x} 吻合的格子；${y} 多半是 ${x} 被 OCR 读错，已按 ${x} 处理`);
+      }
+    }
+    step("near-white", "近白色号", "warn", ni.glyphFailed
+      ? `近白色号的格内字太小、读不清，只能靠格子底色区分${ni.changed ? `（改正了 ${ni.changed} 格）` : ""}${foundCodes.length ? `，其中 ${foundCodes.join("、")} 图例里没有` : ""}；白 / 象牙白 / 浅灰这几种很容易互相串，建议对照原图核对`
+      : `近白色号（白 / 象牙白 / 浅灰）靠格子底色逐格校正了 ${fmt(ni.changed)} 格${foundCodes.length ? `，其中新发现图例里没有的 ${foundCodes.join("、")}` : ""}；字形相近的色号容易串，建议核对`);
+  }
+
   // 3c) 智能去背景后的核对：背景到底是“空”还是“某色豆子”（整片 H2 的图），由图例 / 抬头总数裁决
   if (reading && (reading.backgroundCells ?? 0) > 0) {
     const sumBefore = sum(reading.counts);
@@ -348,15 +438,56 @@ export async function analyzePattern(src: PixelSource, options: AnalyzeOptions =
     step("background", "智能去背景", "ok", `去掉 ${fmt(bgN)} 个与边缘相连的背景格，主体 ${fmt(sumBefore)} 颗`);
     const assigned = decideBackground(reading, legend && legend.items.length >= 2 ? legend : null, header?.total ?? legend?.statedTotal ?? null);
     if (assigned) step("background-code", "背景算作豆子", "warn", `${assigned.why}；背景不是空的，已把 ${fmt(bgN)} 个背景格算作 ${assigned.code} 豆子`);
+    if (!assigned && legend) {
+      const wm = stripBackgroundWatermarks(reading, legend);
+      if (wm.removedCells > 0) {
+        step("watermark", "过滤背景水印", "ok", `已自动忽略背景上 ${fmt(wm.removedCells)} 格非图例悬浮水印（${wm.removedCodes.slice(0, 6).join("、")}）`);
+      }
+    }
+
   }
 
   // OCR 数字常见混淆（3↔8、末尾多读一位等）：与网格统计差得远、但改一位后吻合的，采用改后的值
   if (legend && reading) {
+    if (rulerRecovered && cellCodesRead && (legend as ChipLegendResult).compact) {
+      const changed = refineSeparatedLegendPanels(src, reading, legend);
+      if (changed) step("legend-panels", "核对分版格子", "ok", `按分隔留白和格子底色校正了 ${fmt(changed)} 格`);
+    }
+    const completed = header && completeMissingLegendChip(legend as ChipLegendResult, reading, header);
+    if (completed) step("legend-chip", "补读图例色块", "ok", `按印刷色数、总数和格子填色核对，补全 ${completed}`);
     const fixed = reconcileLegend(legend, reading, header?.total ?? legend.statedTotal ?? null);
+    delete (legend as Partial<ChipLegendResult>).belowDigits;
     legendPatchy += fixed;
     if (fixed > 0) step("legend-fix", "校正图例数字", "warn", `按网格统计校正了 ${fixed} 个疑似 OCR 误读的数量`);
   }
 
+  // 白底图纸上水印 / Logo 压出来的孤零零的“白豆”：与图案完全断开的近白小孤岛当作空格
+  const stray = !reading || reading.backgroundAssigned ? [] : dropDetachedWhiteIslands(reading, { legendCounts: legend && legend.items.length >= 2 ? legend.counts : null });
+  if (stray.length) {
+    const by: Record<string, number> = {};
+    for (const [, , c] of stray) by[c] = (by[c] ?? 0) + 1;
+    step("blank-white", "清掉空白处的白格", "warn", `${stray.length} 个浅白色格子（${Object.entries(by).map(([c, n]) => `${c}×${n}`).join("、")}）孤零零地落在空白区域里、没有和图案相连，多半是水印 / Logo 压出来的，已当作空格`);
+  }
+  // A single strip of tiny swatches with text to their right may lose whole entries.
+  // Re-read the side labels after grid OCR so the independently measured grid remains intact.
+  if (ocrOn && options.legendOcr !== false && options.headerOcr !== false && reading?.inkChart
+    && legend && legendPatchy > 0 && legendRawSum > 0
+    && Math.abs(legendRawSum - sum(reading.counts)) > 0.1 * sum(reading.counts)
+    && hasDenseSideLegend(src, reading.grid)) {
+    const grid = reading.grid;
+    const fields = await withDeadline(signal, 5000, sig => readCompactFieldHeader(src, grid, sig, sum(reading.counts)))
+      .catch(err => { if (signal?.aborted) throw err; return null; });
+    if (fields) {
+      const dense = readDenseSideLegend(src, grid, fields.total, fields.colors, reading.counts);
+      if (dense) {
+        legend = dense;
+        legendPatchy = 0;
+        legendRawSum = fields.total;
+        header = { cols: grid.cols, rows: grid.rows, ...fields };
+        step("compact-legend", "复读横排图例", "ok", `逐项核对色块右侧文字，与抬头的 ${fields.colors} 色、${fmt(fields.total)} 颗吻合`);
+      }
+    }
+  }
   // 4) 汇总
   const diff: AnalyzeResult["diff"] = [];
   let counts: Counts = {};
@@ -370,8 +501,12 @@ export async function analyzePattern(src: PixelSource, options: AnalyzeOptions =
     const added: string[] = [];
     const merged: string[] = [];
     counts = { ...legendUsed.counts }; // 图例是作者写的数字，优先采用
+    const expectedTotal = header?.total ?? legendUsed.statedTotal;
+    const legendHasTotal = expectedTotal !== null && sum(legendUsed.counts) === expectedTotal;
+    const missingHeaderColors = header?.colors != null && header.colors > legendUsed.items.length;
     for (const [code, n] of Object.entries(reading.counts)) {
       if (code in legendUsed.counts) continue;
+      if (legendHasTotal && !missingHeaderColors) continue;
       // 网格里多出一个图例没有的色号、而图例里恰好有一个色号在网格上是 0 颗且数量几乎相同：
       // 这是同一簇颜色被叫错了名字（颜色/格内 OCR 误判），不是漏读，不能两边都算。
       const twin = Object.entries(legendUsed.counts).find(([lc, ln]) => !(reading.counts[lc] > 0) && Math.abs(ln - n) <= Math.max(2, 0.03 * ln));
@@ -420,7 +555,7 @@ export async function analyzePattern(src: PixelSource, options: AnalyzeOptions =
       const inPal = (c: string) => legendUsed.palette!.some((p) => p.code === c);
       const extras = added.filter((c) => !inPal(c));
       const sumExtra = extras.reduce((t, c) => t + (counts[c] ?? 0), 0);
-      if (extras.length && legendUsed.palette.length === legendUsed.items.length + added.filter(inPal).length && sumExtra <= 0.07 * lt) {
+      if (extras.length && !missingHeaderColors && legendUsed.palette.length === legendUsed.items.length + added.filter(inPal).length && sumExtra <= 0.07 * lt) {
         for (const c of extras) { delete counts[c]; added.splice(added.indexOf(c), 1); }
         step("legend-extra", "忽略图例外的色号", "warn", `图例色块已全部读到，网格里多出的 ${extras.join("、")} 不在图例色板里（共 ${fmt(sumExtra)} 颗，多为图外装饰 / 水印 / 渐变色），不计入`);
       }
@@ -443,13 +578,16 @@ export async function analyzePattern(src: PixelSource, options: AnalyzeOptions =
       // 两边总数对不上：谁更可信？有总数（抬头 / 图上标注）就看谁更接近；没有就看网格是否“可信”
       // （规整、平涂、平均色差小）——小图里图例数字 OCR 常读错位，而网格计数是确定性的
       const target = header?.total ?? legendUsed.statedTotal ?? null;
-      const useGrid = target ? Math.abs(gt - target) < Math.abs(lt - target) : !legendClean && (gridTrusted || (codesStrong && patchy) || patchRatio >= 0.6);
+      const usualUseGrid = target ? Math.abs(gt - target) < Math.abs(lt - target) : !legendClean && (gridTrusted || (codesStrong && patchy) || patchRatio >= 0.6);
+      const incompleteSwatches = !target && !usualUseGrid && hasIncompleteRoundedLegend(src, reading, legendUsed, counts);
+      const useGrid = usualUseGrid || incompleteSwatches;
       if (useGrid) {
-        counts = { ...reading.counts };
-        method = agreement >= 0.5 ? "legend+grid" : "grid";
+        counts = incompleteSwatches ? preserveRoundedLegendCounts(src, reading, legendUsed) : { ...reading.counts };
+        const preserved = incompleteSwatches && Object.entries(counts).some(([code, n]) => n !== reading.counts[code]);
+        method = agreement >= 0.5 || preserved ? "legend+grid" : "grid";
         confidence = 0.55 + 0.2 * agreement + (target ? 0.1 : 0);
         step("compare", "图例与网格对照", "warn",
-          `图例合计 ${fmt(lt)} 颗，网格数出 ${fmt(gt)} 颗，差异较大（${mismatch} 个色号有差异，其中 ${comparable} 个双方都有数）；${target ? `按抬头 / 图上总数 ${fmt(target)} 判断` : "网格规整、颜色吻合度高"}，图例数字多半是识别错位，采用网格统计`);
+          `图例合计 ${fmt(lt)} 颗，网格数出 ${fmt(gt)} 颗，差异较大（${mismatch} 个色号有差异，其中 ${comparable} 个双方都有数）；${target ? `按抬头 / 图上总数 ${fmt(target)} 判断` : incompleteSwatches ? "色块下方的用量明显漏读，格子已印满" : "网格规整、颜色吻合度高"}，采用网格统计${preserved ? "，并逐项复核保留部分图例用量" : ""}`);
       } else {
         method = "legend";
         confidence = 0.5 + 0.25 * agreement;
@@ -513,7 +651,47 @@ export async function analyzePattern(src: PixelSource, options: AnalyzeOptions =
       : `最终用量 ${fmt(sum(counts))} 颗，抬头写的是 ${fmt(header.total)} 颗，有出入`);
     confidence = Math.max(0, Math.min(1, confidence + (ok ? 0.05 : -0.1)));
   }
+  if ((rulerRecovered || rulerAnchored) && reading?.inkChart && legend) {
+    const corrected = checkCellFills(src, reading, legend, counts);
+    if (corrected) step("cell-fill", "复核格子底色", "ok", `按印刷底色和图例用量复核了 ${corrected} 格`);
+    const light = applyCellReview(src, reading, counts, reviewLightCells(src, reading, legend, counts));
+    if (light) step("light-cells", "复核浅色与空格", "ok", `按格内字形和纸面墨迹修正了 ${light} 格`);
+    const printed = applyCellReview(src, reading, counts, reviewPrintedCells(src, reading, legend, counts));
+    if (printed) step("printed-cells", "复核印刷字形", "ok", `对照同图的底色与字形，修正了 ${printed} 格`);
+    if (light || printed) {
+      for (const d of diff) d.grid = reading.counts[d.code] ?? 0;
+    }
+  }
   // 与下方图例逐色核对
+  const footer = ocrOn && reading && !options.region
+    ? reviewPrintedFooter(src, reading, counts, header?.total ?? legend?.statedTotal ?? null, legend?.counts ?? {})
+    : null;
+  if (footer) {
+    counts = footer.counts;
+    const replaced = new Set(footer.applied.map(c => c.code));
+    const verified = footer.applied.filter(c => c.value > 0);
+    const byCode = { ...legend?.counts };
+    for (const c of replaced) delete byCode[c];
+    for (const c of verified) byCode[c.code] = c.value;
+    const colors = { ...legend?.colors };
+    for (const code of replaced) delete colors[code];
+    for (const {code} of verified) colors[code] = footer.colors.get(code)!;
+    legend = {
+      ...legend, statedTotal: legend?.statedTotal ?? null, rawText: legend?.rawText ?? "",
+      counts: byCode, colors,
+      palette: [...(legend?.palette ?? []).filter(c => !replaced.has(c.code)),
+        ...verified.map(c => ({code: c.code, count: c.value, rgb: colors[c.code]}))],
+      items: [...(legend?.items ?? []).filter(c => !replaced.has(c.code)),
+        ...verified.map(c => ({ code: c.code, count: c.value, source: "页脚印刷用量" }))]
+    };
+    for (const code of replaced) {
+      const existing = diff.find(d => d.code === code);
+      if (existing) existing.legend = byCode[code] ?? 0;
+      else diff.push({code, legend: byCode[code] ?? 0, grid: reading?.counts[code] ?? 0});
+    }
+    method = "legend+grid";
+    step("printed-footer", "复核页脚用量", "ok", `对照印刷色号、数量和网格底色，更新 ${verified.length} 个色号的用量。`);
+  }
   const checks: NonNullable<AnalyzeResult["checks"]> = [];
   {
     const lc = legend && legend.items.length >= 2 ? legend.counts : null;
@@ -524,7 +702,8 @@ export async function analyzePattern(src: PixelSource, options: AnalyzeOptions =
       const r = rc[code] ?? 0;
       let status: "ok" | "short" | "over" | "no-legend" = "no-legend";
       if (l !== null) status = countsNear(l, r) ? "ok" : r < l ? "short" : "over";
-      const pv = recon?.prov[code];
+      const pv = footer?.applied.some(c => c.code === code && c.value > 0)
+        ? { source: "legend" as const, confidence: .85, uncertain: false } : recon?.prov[code];
       checks.push({ code, legend: l, read: r, status, ...(pv ? { source: pv.source, confidence: pv.confidence, uncertain: pv.uncertain } : {}) });
     }
     if (lc) {
@@ -572,12 +751,20 @@ export async function analyzePattern(src: PixelSource, options: AnalyzeOptions =
     legendUsed: !!legendUsed,
     reading: !!reading
   });
-  if (reading && cellCoverage >= 0.9 && method !== "legend") method = "cell";
+  if (reading && cellCoverage >= 0.9 && method !== "legend" && !footer) method = "cell";
   if (method === "cell") for (const c of checks) if (c.source === "grid") c.source = "cell";
-  return {
+  const built: AnalyzeResult = {
     steps, legend, grid: reading, counts, method, confidence, colorMatch, cellCoverage, diff, source, cellCodesRead, cellCodeStats, enhance: enhanceSummary(),
     isChart: true, checks, header: header ?? undefined, paletteWarning: paletteWarning ?? undefined
   };
+  // 5) 去掉人物外面那一圈白豆（放在所有核对之后：图例 / 总数的核对按“带圈”的数字做完，再把圈从各处一并扣掉，不会冒出“图例与网格不符”）
+  const ring = reading && !reading.backgroundAssigned ? detectWhiteRing(built) : null;
+  if (!ring) return built;
+  built.whiteRing = ring;
+  if (options.dropWhiteRing === false) return built;
+  const applied = setWhiteRing(built, true);
+  options.onProgress?.(applied.steps[applied.steps.length - 1]);
+  return applied;
 }
 
 // ── helpers ──
@@ -585,6 +772,103 @@ export async function analyzePattern(src: PixelSource, options: AnalyzeOptions =
 /** 图例里所有色号（读到数量的 + 只有色块的）。 */
 function legendCodeList(legend: LegendReading): string[] {
   return [...new Set([...legend.items.map((i) => i.code), ...(legend.palette ?? []).map((p) => p.code)])];
+}
+
+function compactLegendAlternatives(legend: ChipLegendResult): Map<string, string[]> {
+  const used = new Set(legendCodeList(legend));
+  const alternatives = new Map<string, string[]>();
+  for (const item of legend.palette ?? []) {
+    const entry = legend.entries.find((e) => e.code === item.code);
+    if (!entry || (entry.codeSupport ?? 0) >= 2) continue;
+    const lab = rgbToLab(item.rgb);
+    const near = MARD_PALETTE.map((p) => ({ code: p.code, dE: ciede2000(lab, p.lab) }))
+      .filter((p) => p.dE <= 9 && !used.has(p.code))
+      .sort((a, b) => a.dE - b.dE).slice(0, 4);
+    if (near.length) alternatives.set(item.code, near.map((p) => p.code));
+  }
+  return alternatives;
+}
+
+function completeMissingLegendChip(legend: ChipLegendResult, reading: GridReading, header: HeaderInfo): string | null {
+  const { total, colors } = header;
+  if (!total || !colors || legend.chipCount !== colors || legend.items.length + 1 !== colors || !legend.palette || !legend.colors) return null;
+  // 图上写明色数，且缺少的一块与一个网格用量及其实际填色一致。
+  const missing = legend.unread?.filter((item) => {
+    const cluster = (reading.clusters ?? []).filter((c) => c.code === item.code && !c.empty).sort((a, b) => b.count - a.count)[0];
+    return !(item.code in legend.counts) && item.dE <= 5 && (reading.counts[item.code] ?? 0) >= 4
+      && cluster && ciede2000(rgbToLab(cluster.rgb), rgbToLab(item.rgb)) <= 5;
+  });
+  if (missing?.length !== 1) return null;
+  const chip = missing[0], addition = reading.counts[chip.code];
+  const grid = reading.counts;
+  if (Object.keys(grid).some((code) => code !== chip.code && !(code in legend.counts))) return null;
+  const disagreed = legend.items.filter((item) => grid[item.code] !== item.count);
+  if (disagreed.length > 2 || disagreed.some((item) => !(grid[item.code] > 0))) return null;
+  const counts = { ...legend.counts, [chip.code]: addition };
+  const major = disagreed.filter((item) => Math.abs(grid[item.code] - item.count) > 0.35 * grid[item.code] && (item.votes ?? 0) < 2);
+  if (major.length > 1) return null;
+  for (const item of major) counts[item.code] = grid[item.code];
+  const residual = total - sum(counts);
+  if (residual) {
+    const bounded = disagreed.filter((item) => !major.includes(item)
+      && Math.abs(residual) <= Math.ceil(0.03 * item.count)
+      && (grid[item.code] - item.count) * residual > 0
+      && Math.abs(grid[item.code] - item.count) >= Math.abs(residual));
+    if (bounded.length !== 1 || Math.abs(residual) > Math.ceil(0.005 * total)) return null;
+    counts[bounded[0].code] += residual;
+  }
+  for (const item of disagreed) {
+    if (counts[item.code] === item.count) continue;
+    item.count = counts[item.code];
+    item.votes = 0;
+    const swatch = legend.palette.find((entry) => entry.code === item.code);
+    if (swatch) swatch.count = item.count;
+  }
+  legend.counts = counts;
+  legend.items.push({ code: chip.code, count: addition, source: "色块颜色+网格数量" });
+  legend.colors[chip.code] = chip.rgb;
+  legend.palette.push({ code: chip.code, count: addition, rgb: chip.rgb, guessed: true });
+  return chip.code;
+}
+
+function reconcileCompactLegendCodes(legend: ChipLegendResult, reading: GridReading, alternatives: Map<string, string[]>, votes: Record<number, string>): void {
+  const palette = new Map(MARD_PALETTE.map((p) => [p.code, p.lab]));
+  for (const item of legend.palette ?? []) {
+    const candidates = alternatives.get(item.code);
+    if (!candidates) continue;
+    const lab = rgbToLab(item.rgb);
+    const clusters = (reading.clusters ?? []).filter((c) => c.colorCode === item.code && !c.empty && ciede2000(lab, rgbToLab(c.rgb)) <= 7);
+    const present = clusters.reduce((n, c) => n + c.count, 0);
+    if (present < 12) continue;
+    const ranked = candidates.map((code) => ({ code, count: clusters.reduce((n, c) => votes[c.id] === code ? n + c.count : n, 0) }))
+      .sort((a, b) => b.count - a.count);
+    const best = ranked[0];
+    let code = best.count >= 0.5 * present ? best.code : null;
+    if (!code) {
+      // 格子和图例里的实际填色都明显偏向同系列的另一个色号，且不存在竞争候选。
+      const currentLab = palette.get(item.code)!;
+      const match = candidates.filter((c) => c.replace(/\d+$/, "") === item.code.replace(/\d+$/, "")).filter((c) => {
+        const candidate = palette.get(c)!;
+        const chipDistance = ciede2000(lab, candidate);
+        if (chipDistance > 3 || chipDistance + 1 > ciede2000(lab, currentLab)) return false;
+        const support = clusters.reduce((n, cluster) => {
+          const gridLab = rgbToLab(cluster.rgb);
+          const distance = ciede2000(gridLab, candidate);
+          return distance <= 3 && distance + 1 <= ciede2000(gridLab, currentLab) ? n + cluster.count : n;
+        }, 0);
+        return support >= 0.75 * present;
+      });
+      if (match.length === 1) code = match[0];
+    }
+    if (!code || legend.palette?.some((p) => p.code === code)) continue;
+    const previous = item.code;
+    item.code = code;
+    const count = legend.items.find((it) => it.code === previous);
+    if (count) { count.code = code; legend.counts[code] = legend.counts[previous]; delete legend.counts[previous]; }
+    if (legend.colors) { legend.colors[code] = item.rgb; delete legend.colors[previous]; }
+    const entry = legend.entries.find((e) => e.code === previous);
+    if (entry) entry.code = code;
+  }
 }
 
 /** 色块基本找全了（≥ 3 个）时，格子只在图例色板里匹配。 */
@@ -1009,6 +1293,22 @@ function reconcileLegend(legend: LegendReading, reading: GridReading, statedTota
       fixed += 1;
     }
   }
+  // For separate quantity labels, compare the disputed digit with the same font elsewhere
+  // in the legend. Only accept it if the entire resulting histogram matches the grid.
+  const belowDigits = (legend as Partial<ChipLegendResult>).belowDigits;
+  if (belowDigits && !statedTotal && reading.inkChart && Object.keys(grid).length === legend.items.length) {
+    const disputed = legend.items.filter(item => item.count !== grid[item.code]);
+    if (disputed.length === 1) {
+      const item = disputed[0], candidate = grid[item.code];
+      if (candidate && verifyBelowDigits(belowDigits, legend.counts, item.code, candidate)) {
+        item.count = candidate;
+        legend.counts[item.code] = candidate;
+        const chip = legend.palette?.find(entry => entry.code === item.code);
+        if (chip) chip.count = candidate;
+        fixed++;
+      }
+    }
+  }
   return fixed;
 }
 
@@ -1044,7 +1344,7 @@ function pickCells(reading: GridReading, clusterId: number, n: number, used: Set
  */
 async function readCellCodes(
   src: PixelSource, hi: PixelSource, grid: GridDetection, reading: GridReading, signal: AbortSignal,
-  gopts: { allowed?: string[] | null; legendColors?: Record<string, { r: number; g: number; b: number }> | null; legendCounts?: Record<string, number> | null } = {}
+  gopts: { allowed?: string[] | null; legendColors?: Record<string, { r: number; g: number; b: number }> | null; legendCounts?: Record<string, number> | null; onNearInfo?: (info: import("./glyph").NearInfo) => void } = {}
 ): Promise<{ votes: Record<number, string>; total: number; recovered: number; glyph: number; merged: number; cellCodes?: Record<number, string> }> {
   const { ocrWords } = await import("./ocr");
   const f = hi.width / src.width;
@@ -1304,7 +1604,26 @@ async function readHeader(src: PixelSource, hi: PixelSource, signal: AbortSignal
   // 兜底：整块稀疏文字
   const side = Math.max(img.width, img.height);
   const res = await ocrWords(img, signal, { scale: side < 1600 ? 2 : 1, psm: "11" });
-  return parseHeaderText(res.text + "\n" + wordsToLines(res.words));
+  const sparse = parseHeaderText(wordsToLines(res.words));
+  if (sparse.cols && sparse.rows && sparse.total === null) {
+    // 用尺寸定位同一行的小字，避开标题、二维码和其它行的水印。
+    const anchor = res.words.find((w) => /\d{2,3}[xX×*]\d{2,3}/.test(w.text));
+    if (anchor) {
+      const h = anchor.bbox.y1 - anchor.bbox.y0;
+      const cy = (anchor.bbox.y0 + anchor.bbox.y1) / 2;
+      const row = res.words.filter((w) => Math.abs((w.bbox.y0 + w.bbox.y1) / 2 - cy) < h).sort((a, b) => a.bbox.x0 - b.bbox.x0);
+      let right = anchor.bbox.x1;
+      for (const w of row) {
+        if (w.bbox.x0 > right + 9 * h) break;
+        right = Math.max(right, w.bbox.x1);
+      }
+      const line = cropSource(img, { x: Math.max(0, Math.floor(anchor.bbox.x0 - 4 * h)), y: Math.max(0, Math.floor(cy - h)), width: Math.ceil(right - Math.max(0, Math.floor(anchor.bbox.x0 - 4 * h)) + 2 * h), height: Math.ceil(2 * h) });
+      const reread = await ocrWords(line, signal, { scale: Math.min(5, 44 / Math.max(8, h)), psm: "7" });
+      const local = parseHeaderText(reread.text);
+      if (local.cols === sparse.cols && local.rows === sparse.rows) return { ...sparse, colors: local.colors ?? sparse.colors, total: local.total };
+    }
+  }
+  return sparse.total || sparse.cols || sparse.colors ? sparse : parseHeaderText(res.text);
 }
 
 /** 按横向投影把一块区域拆成文字行（与底色不同的像素行），返回各行外接矩形（含上下 3px 边距）。 */
@@ -1444,6 +1763,15 @@ export function decideBackground(reading: GridReading, legend: LegendReading | n
   const subjOk = !!total && Math.abs(subj - total) / total <= 0.015 && Math.abs(subj + n - total) / total > 0.015;
   if ((reading.backgroundInkFrac ?? 0) >= 0.9 && !subjOk) {
     pick = { code: "H2", why: `背景格里每格都印着色号（铺满整张图的 H2 白豆）` };
+    // 墨迹只能说明格内印了字。完整图例与主体逐色吻合时，用它区分近白色号。
+    if (legend && sum(legend.counts) === subj + n && (total == null || total === subj + n)) {
+      const codes = new Set([...Object.keys(legend.counts), ...Object.keys(reading.counts)]);
+      const differing = [...codes].filter((code) => (legend.counts[code] ?? 0) !== (reading.counts[code] ?? 0));
+      const code = differing[0];
+      if (differing.length === 1 && isNearWhiteCode(code)) {
+        pick = { code, why: `图例仅 ${code} 少 ${fmt(n)} 颗，恰好等于有字的背景格数` };
+      }
+    }
   } else if (legend) {
     let bestGain = 0;
     for (const [code, l] of Object.entries(legend.counts)) {

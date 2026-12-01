@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LastOrder, Pattern, Txn } from "../lib/model";
-import { MONTH_MS, consumeRates, forecastCopyText, forecastNeeds, roundToPacks } from "../lib/forecast";
+import { MONTH_MS, consumeRates, deliveryAlerts, forecastCopyText, forecastNeeds, roundToPacks } from "../lib/forecast";
 import { packBeads } from "../lib/purchase";
 import { applyReceipt, cancelOrder, makeOrder } from "../lib/orders";
 
@@ -22,6 +22,24 @@ function use(code: string, qty: number, agoDays: number, batch = `b${seq++}`): T
 }
 
 describe("consumeRates", () => {
+  it("uses on-hand days for 3–5 day delivery, leaving incoming stock separate", () => {
+    const rates = { thin: false, events: 3, months: 1, perMonth: { A1: 300, A2: 300, A3: 300, A4: 300 } };
+    const stock = { A1: 50, A2: 30, A3: 29, A4: 51, A5: 1 };
+    const alerts = deliveryAlerts(stock, rates, { A3: 1000 });
+    expect(alerts.map(r => [r.code, r.daysLeft, r.urgent, r.incoming])).toEqual([
+      ["A3", 2.9, true, 1000], ["A2", 3, false, 0], ["A1", 5, false, 0]
+    ]);
+    expect(deliveryAlerts(stock, { ...rates, thin: true }, {})).toEqual([]);
+  });
+  it("requires three events inside the six-window horizon", () => {
+    const r = consumeRates([use("A1", 10, 1), use("A1", 10, 180), use("A1", 10, 181)], NOW);
+    expect(r).toMatchObject({ events: 1, thin: true, perMonth: {} });
+  });
+  it("includes an event exactly at the start of the preceding window", () => {
+    const r = consumeRates([use("A1", 60, 30), use("B1", 1, 2), use("B1", 1, 1)], NOW);
+    expect(r.months).toBe(2);
+    expect(r.perMonth.A1).toBe(20);
+  });
   it("is thin with fewer than 3 consume events and gives no rate", () => {
     const r = consumeRates([use("A1", 100, 5), use("A1", 100, 6)], NOW);
     expect(r.thin).toBe(true);

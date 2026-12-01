@@ -99,6 +99,8 @@ export type Txn = {
   code: string;
   delta: number;
   kind: TxnKind;
+  /** 盘点检查点（仅 kind=stocktake）：记录盘点时的绝对实盘数量，多设备并发盘点时以最新检查点为基准防差值叠加。 */
+  absoluteQty?: number;
   patternId?: string;
   /** 同一次入库/消耗的批次号，用于在记录里成组显示与整批撤销 */
   batchId?: string;
@@ -114,6 +116,14 @@ export type Txn = {
 };
 
 export type ImageMeta = {
+  /** 逐项核对原图后保存的纸面用量。原图相同的图纸共用这份记录。 */
+  legendReview?: {
+    complete: boolean;
+    counts: Counts;
+    recognitionCounts: Counts;
+    note: string;
+    reviewedAt: string;
+  };
   id: string; // SHA-256 hex
   name: string;
   mime: string;
@@ -141,6 +151,10 @@ export type SharedPrefs = {
   minStock: Counts;
   /** 用户自定义的每个色号包装规格（颗/包），覆盖 packSize */
   packSizes: Counts;
+  /** 采购清单的取整方式：auto（缺省）= 按卖家实际在卖的单色补充包（4000 / 1200 颗）自动搭配；fixed = 按 packSize 固定规格。旧版本忽略。 */
+  packMode?: "auto" | "fixed";
+  /** “接下来拼”队列：图纸 id，按想拼的先后排序；见 lib/buildQueue.ts。旧版本忽略。 */
+  buildQueue?: string[];
   /** 用户点过“录入现有库存”或“跳过”的时间；用来区分“未录入库存”和“库存真的为 0” */
   inventoryStartedAt?: number;
   /** 最近一次“复制采购清单/文本”时保存的下单快照；入库时可按它核对，随偏好同步 */

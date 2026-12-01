@@ -49,7 +49,7 @@ export function ForecastPanel() {
 
   return (
     <div ref={ref} className="ins-wide" data-forecast-panel>
-      <InsightPanel id="ins-forecast" title="补货预告" takeaway={takeaway}
+      <InsightPanel id="ins-forecast" title="中长期备料预算" takeaway={takeaway}
         aside={<div className="ins-seg" role="group" aria-label="预留多久的用量" data-forecast-horizon>{HORIZONS.map((h) => <button key={h} type="button" className="btn btn-sm" data-horizon={h} aria-pressed={horizon === h} onClick={() => setHorizon(h)}>{h} 个月</button>)}</div>}>
         {!result.inventoryReady ? (
           <InsightEmpty title="库存还没录入" text="先录入现有豆子，才能算出哪些色号会不够。" href="#/inventory" action="去录入库存" />

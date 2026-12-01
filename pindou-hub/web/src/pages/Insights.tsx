@@ -6,6 +6,7 @@ import { stockByCode, isActive } from "../lib/inventory";
 import { demandRanking, familyBreakdown, monthlyActivity, readiness, recognitionQuality, stockHealth } from "../lib/insights";
 import { InsightEmpty, InsightPanel } from "../components/insights/Panel";
 import { ForecastPanel } from "../components/insights/ForecastPanel";
+import { DeliveryAlerts } from "../components/insights/DeliveryAlerts";
 import { NextUpPanel } from "../components/insights/NextUpPanel";
 import { ReadyList } from "../components/insights/ReadyList";
 import { DemandBars } from "../components/insights/DemandBars";
@@ -30,12 +31,15 @@ export default function Insights() {
   const demandNeed = useMemo(() => Object.fromEntries(ranking.map((r) => [r.code, r.demand])), [ranking]);
   const health = useMemo(() => stockHealth(stock, demandNeed, prefs), [stock, demandNeed, prefs]);
   const activity = useMemo(() => monthlyActivity(txns, { months: range, patterns }), [txns, range, patterns]);
+  const hasActivity = activity.hasTxns || activity.months.some((m) => m.completed > 0);
   const quality = useMemo(() => recognitionQuality(patterns), [patterns]);
 
   const readyCount = ready.filter((r) => r.complete).length;
   const nearCount = ready.filter((r) => !r.complete && r.missingColors <= 2).length;
   const gapTotal = top.reduce((s, r) => s + r.gap, 0);
   const worst = top[0];
+  const onHand = Object.values(stock).reduce((sum, n) => sum + Math.max(0, n), 0);
+  const planned = ranking.reduce((sum, r) => sum + r.demand, 0);
   const topFam = [...families].sort((a, b) => b.gap - a.gap)[0];
 
   if (!patterns.length && !txns.length) {
@@ -53,7 +57,8 @@ export default function Insights() {
   return (
     <div className="ins">
       <div className="page-head">
-        <div><h1>数据洞察</h1><p>{active.length} 张计划中的图纸 · 损耗按 {Math.round(loss * 100)}% 计 · <a href="#/">基础总览在这里</a></p></div>
+        <div><h1>数据洞察</h1><p>仓库现货 {inventoryReady ? `${fmt(onHand)} 颗` : "尚未登记"} · {active.length} 张计划预计消耗 {fmt(planned)} 颗（未加损耗）</p>
+          <p>备料按 {Math.round(loss * 100)}% 损耗计算 · <a href="#/">查看总览</a></p></div>
       </div>
 
       <div className="ins-grid">
@@ -66,6 +71,7 @@ export default function Insights() {
 
         <NextUpPanel />
 
+        <div className="ins-wide"><DeliveryAlerts /></div>
         <ForecastPanel />
 
         <InsightPanel id="ins-short" title="最缺的颜色"
@@ -84,9 +90,9 @@ export default function Insights() {
         </InsightPanel>
 
         <InsightPanel id="ins-trend" title="进出趋势"
-          takeaway={!activity.hasTxns ? "还没有出入库记录。" : `最近 ${range} 个月入库 ${fmt(activity.months.reduce((s, m) => s + m.purchased, 0))} 颗，消耗 ${fmt(activity.months.reduce((s, m) => s + m.consumed, 0))} 颗${activity.hasPrice ? `，花费 ¥${activity.totalSpent.toLocaleString("zh-CN", { maximumFractionDigits: 0 })}` : ""}。`}
+          takeaway={!hasActivity ? `最近 ${range} 个月没有出入库或完工记录。` : `最近 ${range} 个月入库 ${fmt(activity.months.reduce((s, m) => s + m.purchased, 0))} 颗，消耗 ${fmt(activity.months.reduce((s, m) => s + m.consumed, 0))} 颗${activity.hasPrice ? `，已记录花费 ¥${activity.totalSpent.toLocaleString("zh-CN", { maximumFractionDigits: 2 })}` : ""}。`}
           aside={<div className="ins-seg" role="group" aria-label="时间范围">{([6, 12] as const).map((n) => <button key={n} type="button" className="btn btn-sm" aria-pressed={range === n} onClick={() => setRange(n)}>{n} 个月</button>)}</div>}>
-          {activity.hasTxns ? <><TrendChart months={activity.months} hasPrice={activity.hasPrice} /><p className="meta" data-trend-caption style={{ marginTop: 8 }}>{activity.estimatedCompleted ? `“完成图纸”按你标记完成时记下的日期统计；其中 ${activity.estimatedCompleted} 张是旧记录，没有完成日期，暂按扣库存的日期估算。在图纸详情里补一条完工记录就会变准。` : "“完成图纸”按你标记完成时记下的完成日期统计。"} <a href="#/works">看作品集</a></p></> : <InsightEmpty title="还没有出入库记录" text="入库、完成图纸后，这里会按月显示进出。" href="#/history" action="看记录" />}
+          {hasActivity ? <><TrendChart months={activity.months} hasPrice={activity.hasPrice} /><p className="meta" data-trend-caption style={{ marginTop: 8 }}>{activity.estimatedCompleted ? `“完成图纸”按你标记完成时记下的日期统计；其中 ${activity.estimatedCompleted} 张是旧记录，没有完成日期，暂按扣库存的日期估算。在图纸详情里补一条完工记录就会变准。` : "“完成图纸”按你标记完成时记下的完成日期统计。"} <a href="#/works">看作品集</a></p></> : <InsightEmpty title="所选时段没有记录" text="入库、完成图纸后，这里会按月显示进出。" href="#/history" action="看记录" />}
         </InsightPanel>
 
         <InsightPanel id="ins-quality" title="识别质量"

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareCodes, consumeTxns, demandByCode, needAfterStock, readiness, shoppingList, stockByCode, stocktakeTxn, withLoss } from "../lib/inventory";
+import { compareCodes, consumeTxns, demandByCode, needAfterStock, readiness, shoppingList, stockByCode, stocktakeTxn, stockWithTransit, withLoss } from "../lib/inventory";
 import { DEFAULT_PREFS, type Pattern, type Txn } from "../lib/model";
 import { sha256Fallback } from "../lib/images";
 
@@ -11,6 +11,14 @@ function pattern(counts: Record<string, number>, extra: Partial<Pattern> = {}): 
 }
 
 describe("inventory ledger", () => {
+  it("respects transit and per-colour packs without inflating shelf stock", () => {
+    const stock = { A1: -5, B1: 1 };
+    const prefs = { ...DEFAULT_PREFS, lowStock: 10, lossRate: 0, packSize: 500, packSizes: { A1: 20, B1: 12 } };
+    const available = stockWithTransit(stock, { A1: 80 }, true);
+    expect(stockWithTransit(stock, { A1: 80 }, false)).toBe(stock);
+    expect(stock.A1).toBe(-5);
+    expect(shoppingList(available, { A1: 105 }, prefs).map(r => [r.code, r.buy])).toEqual([["A1", 40], ["B1", 12]]);
+  });
   it("sums deltas and ignores tombstones", () => {
     const stock = stockByCode([txn("A1", 1000), txn("A1", -120), txn("H7", 500), txn("H7", 500, { deleted: true })]);
     expect(stock).toEqual({ A1: 880, H7: 500 });
@@ -26,8 +34,8 @@ describe("inventory ledger", () => {
     expect(demand).toEqual({ A1: 200, H7: 40, B3: 10 });
   });
 
-  it("shopping list applies loss rate and rounds to pack size", () => {
-    const prefs = { ...DEFAULT_PREFS, lossRate: 0.1, packSize: 1000, lowStock: 0 };
+  it("shopping list applies loss rate and rounds to pack size (fixed mode)", () => {
+    const prefs = { ...DEFAULT_PREFS, lossRate: 0.1, packSize: 1000, lowStock: 0, packMode: "fixed" as const };
     const rows = shoppingList({ A1: 100 }, { A1: 1000, H7: 50 }, prefs, false);
     const a1 = rows.find((r) => r.code === "A1")!;
     expect(a1.needWithLoss).toBe(1100);
@@ -37,7 +45,7 @@ describe("inventory ledger", () => {
   });
 
   it("shopping list adds low-stock refills after planned use", () => {
-    const prefs = { ...DEFAULT_PREFS, lossRate: 0, packSize: 500, lowStock: 200 };
+    const prefs = { ...DEFAULT_PREFS, lossRate: 0, packSize: 500, lowStock: 200, packMode: "fixed" as const };
     const rows = shoppingList({ A1: 300, B3: 5000 }, { A1: 200 }, prefs, true);
     expect(rows).toEqual([expect.objectContaining({ code: "A1", reason: "low", buy: 500 })]);
   });
@@ -58,7 +66,7 @@ describe("inventory ledger", () => {
   });
 
   it("reminds about a colour that was consumed down to exactly zero", () => {
-    const prefs = { ...DEFAULT_PREFS, lossRate: 0, packSize: 500, lowStock: 200 };
+    const prefs = { ...DEFAULT_PREFS, lossRate: 0, packSize: 500, lowStock: 200, packMode: "fixed" as const };
     const stock = stockByCode([txn("A1", 1000), txn("A1", -1000)]);
     expect(stock).toEqual({ A1: 0 });
     expect(shoppingList(stock, {}, prefs, true)).toEqual([expect.objectContaining({ code: "A1", reason: "low", buy: 500 })]);

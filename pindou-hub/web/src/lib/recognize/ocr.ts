@@ -26,6 +26,18 @@ const slots: Slot[] = Array.from({ length: POOL }, () => ({ p: null, busy: false
 const waiters: Array<() => void> = [];
 let cache = new Map<string, OcrResult>();
 
+/** 调试开关（评测用）：localStorage "pindou.ocrCfg" = "语言|缩放"，如 "eng|1"、"eng+chi_sim|auto"。默认 = 评测与用户同一配置 */
+// 默认只用英文模型：图例/抬头/格内色号都是字母数字。实测（55 张，Node 与真实浏览器一致）eng+chi_sim 会把 丧尸暴龙兽 等图的图例读错（absErr 合计 111→1003）且慢一倍；缩放（1 / 小图 2 倍）对结果无影响。
+export const DEFAULT_OCR_LANG = "eng";
+function ocrCfg(): { lang: string; scale: "1" | "auto" } {
+  let lang = DEFAULT_OCR_LANG, scale: "1" | "auto" = "auto";
+  try {
+    const v = localStorage.getItem("pindou.ocrCfg");
+    if (v) { const [l, s] = v.split("|"); if (l) lang = l; if (s === "1" || s === "auto") scale = s; }
+  } catch { /* 无 localStorage */ }
+  return { lang, scale };
+}
+
 function ocrBase(): string {
   // 应用以相对 base './' 部署（Hub 托管或 Android http://localhost），资源相对 document.baseURI
   return new URL("./", document.baseURI).href + "ocr/";
@@ -40,7 +52,7 @@ function makeWorker(slot: Slot): Promise<any> {
       const createWorker = (mod as any).createWorker ?? (mod as any).default?.createWorker;
       // 同时加载中文：中文图例的色名、数量单位（颗/粒）和抬头（尺寸/色/总计）都能读到。
       // 离线语言包由 scripts/copy-ocr-assets.mjs 复制到 public/ocr。
-      return createWorker("eng+chi_sim", 1, {
+      return createWorker(ocrCfg().lang, 1, {
         workerPath: base + "worker.min.js",
         corePath: base,
         langPath: base,
@@ -168,7 +180,7 @@ async function ocrWordsRaw(
   if (be) return be.recognize(source, signal, opts);
   const maxSide = Math.max(source.width, source.height);
   // 小图放大 2 倍，图例小字更容易识别；过大的图不再放大
-  const scale = opts.scale ?? (maxSide < 1600 ? 2 : 1);
+  const scale = opts.scale ?? (ocrCfg().scale === "auto" && maxSide < 1600 ? 2 : 1);
   const outW = source.width * scale, outH = source.height * scale;
   if (outW < 4 || outH < 4 || outW > 16000 || outH > 32000) throw new Error(`图像尺寸不适合识别 ${Math.round(outW)}x${Math.round(outH)}`);
   const { canvas } = toCanvas(source, scale);

@@ -1,4 +1,4 @@
-.wk-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.wk-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 16px; }
 .wk-totals .panel { display: flex; flex-direction: column; gap: 2px; }
 .wk-totals b { font-size: var(--t-h2, 26px); line-height: 1.15; overflow-wrap: anywhere; }
 @media (max-width: 480px) { .wk-totals { gap: 8px; } .wk-totals .panel-pad { padding: 12px; } .wk-totals b { font-size: 22px; } }
@@ -15,4 +15,6 @@
 .wk-cover.photo img { object-fit: cover; }
 .wk-name { font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .wk-rating { color: var(--iron); letter-spacing: 1px; }
+.wk-cost-row { display: flex; margin-top: 2px; }
+.wk-cost { font-size: 12px; padding: 1px 7px; }
 @media (max-width: 380px) { .wk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } }

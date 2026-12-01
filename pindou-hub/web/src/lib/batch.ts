@@ -123,6 +123,11 @@ export function reviewReasonsFor(result: AnalyzeResult): string[] {
     reasons.push(`${mm} 个色号图例与网格有差异${cmp && cmp !== mm ? `（其中 ${cmp} 个双方都有数）` : ""}`);
   }
   const cap = gridCapacity(result);
+  if (cap && result.method === "grid" && !result.cellCodesRead &&
+      Math.max(result.source.width, result.source.height) <= 512 &&
+      Math.min(result.source.width / cap.cols, result.source.height / cap.rows) <= 10) {
+    reasons.push("图片较小且格子密集，用量仅按网格估算，建议用原图核对");
+  }
   if (cap && cap.total > cap.capacity) reasons.push(`网格 ${cap.cols}×${cap.rows} 最多 ${cap.capacity} 格，却数出 ${cap.total} 颗`);
   const bad = headerChecks(result).filter((c) => c.ok === false);
   if (bad.length) reasons.push(`与图上标注不符：${bad.map((c) => c.label).join("、")}`);

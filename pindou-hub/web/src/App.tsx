@@ -16,6 +16,7 @@ const Shopping = lazy(() => import("./pages/Shopping"));
 const Purchase = lazy(() => import("./pages/Purchase"));
 const Insights = lazy(() => import("./pages/Insights"));
 const Works = lazy(() => import("./pages/Works"));
+const Queue = lazy(() => import("./pages/Queue"));
 const Build = lazy(() => import("./pages/Build"));
 const PrintPattern = lazy(() => import("./pages/PrintPattern"));
 const History = lazy(() => import("./pages/History"));
@@ -28,6 +29,7 @@ const NAV: NavItem[] = [
   { href: "#/gallery", label: "图库", icon: "gallery", match: (p) => p.startsWith("/gallery") || p.startsWith("/pattern") },
   { href: "#/inventory", label: "豆盒库存", icon: "box", match: (p) => p.startsWith("/inventory") },
   { href: "#/shopping", label: "采购清单", icon: "cart", match: (p) => p.startsWith("/shopping") },
+  { href: "#/queue", label: "接下来拼", icon: "wand", match: (p) => p.startsWith("/queue") },
   { href: "#/purchase", label: "采购方案", icon: "sparkle", match: (p) => p.startsWith("/purchase") },
   { href: "#/insights", label: "数据洞察", icon: "chart", match: (p) => p.startsWith("/insights") },
   { href: "#/works", label: "作品集", icon: "check", match: (p) => p.startsWith("/works") },
@@ -35,9 +37,9 @@ const NAV: NavItem[] = [
   { href: "#/settings", label: "同步与设置", icon: "sync", match: (p) => p.startsWith("/settings") }
 ];
 
-/** 手机底栏「更多」收纳的页面（桌面侧栏里都有）。采购清单原本是底栏一级入口，所以排第一。 */
+/** 手机底栏「更多」收纳的页面（采购清单已提升至底栏一级入口）。 */
 const MORE: { href: string; desc: string }[] = [
-  { href: "#/shopping", desc: "按计划拼的图纸，算出要买哪些色、多少颗" },
+  { href: "#/queue", desc: "挑好接下来想拼的图纸，看够不够拼、要不要补货" },
   { href: "#/purchase", desc: "对比不同买法，看哪种更省" },
   { href: "#/insights", desc: "用量、花费与库存趋势" },
   { href: "#/works", desc: "做完的作品、照片和完成日期" },
@@ -71,6 +73,7 @@ function Page() {
     case "purchase": return <Purchase />;
     case "insights": return <Insights />;
     case "works": return <Works />;
+    case "queue": return <Queue />;
     case "history": return <History />;
     case "build": return <Build id={id ?? ""} />;
     case "verify": return <Verify />;
@@ -82,7 +85,7 @@ function Page() {
 
 const TITLES: Record<string, string> = {
   "": "总览", add: "添加图纸", gallery: "图库", pattern: "图纸详情", inventory: "豆盒库存",
-  shopping: "采购清单", purchase: "采购方案", insights: "数据洞察", works: "作品集", history: "记录", build: "拼装模式", print: "打印分板图纸", verify: "快速核对", settings: "同步与设置"
+  shopping: "采购清单", purchase: "采购方案", insights: "数据洞察", works: "作品集", queue: "接下来拼", history: "记录", build: "拼装模式", print: "打印分板图纸", verify: "快速核对", settings: "同步与设置"
 };
 
 /** 路由切换：更新标签页标题，并把焦点移到新页面的 h1（键盘/读屏用户知道已到新页面）。首次载入不抢焦点。 */
@@ -226,6 +229,7 @@ export default function App() {
         <a href="#/gallery" aria-current={NAV[1].match(path) ? "page" : undefined}><Icon name="gallery" />图库</a>
         <a href="#/add" className="tab-add" aria-label="添加图纸"><span className="plus"><Icon name="plus" /></span></a>
         <a href="#/inventory" aria-current={NAV[2].match(path) ? "page" : undefined}><Icon name="box" />库存</a>
+        <a href="#/shopping" aria-current={NAV[3].match(path) ? "page" : undefined}><Icon name="cart" />采购</a>
         <button type="button" className="tab-more" aria-haspopup="dialog" aria-current={moreMatch(path) ? "page" : undefined} onClick={() => setMore(true)}><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="18.5" cy="12" r="1.7" /></svg>更多</button>
       </nav>
       {more ? (

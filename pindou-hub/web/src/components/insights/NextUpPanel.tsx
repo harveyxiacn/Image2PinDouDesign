@@ -6,6 +6,7 @@ import { NEXT_UP_RULE, canMakeTogether, type NextUpRow } from "../../lib/nextUp"
 import { Thumb } from "../pattern/PatternCard";
 import { InsightEmpty, InsightPanel } from "./Panel";
 import { useNextUp } from "./NextUpData";
+import { AddToQueueButton } from "../queue/AddToQueueButton";
 import "./NextUp.css";
 
 const SHOW = 5;
@@ -32,10 +33,12 @@ function NextUpItem({ row, previewId, imageId, first }: { row: NextUpRow; previe
         <span className="nu-body">
           <span className="nu-name">{row.name}{row.copies > 1 ? <span className="meta"> ×{row.copies}</span> : null}{first ? <span className="chip chip-leaf nu-best">最推荐</span> : null}</span>
           <span className="nu-why" data-nextup-why>{row.why}</span>
+          <span className="meta">预计用 {fmt(row.needed)} 颗（含损耗） · {row.group === "planned" ? "已列入计划" : "选做后消耗"}</span>
         </span>
       </a>
       {row.surplusTop.length || row.pushLow.length ? <NextUpChips row={row} /> : null}
       <a className={`btn nu-go${first ? " btn-primary" : ""}`} href={href} data-nextup-go aria-label={`就拼这张：${row.name}`}>就拼这张</a>
+      <AddToQueueButton id={row.id} compact />
     </li>
   );
 }

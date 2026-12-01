@@ -3,7 +3,11 @@ import { useMemo, useState } from "react";
 import { Bead, Icon, fmt, fmtTime, navigate, DiffNumber } from "../components/ui";
 import { useData } from "../lib/db";
 import { useSyncState } from "../lib/sync";
-import { demandByCode, isActive, readiness, shoppingList, stockByCode } from "../lib/inventory";
+import { demandByCode, isActive, readiness, shoppingList, stockByCode, stockWithTransit } from "../lib/inventory";
+import { packCountOfRow } from "../lib/packRounding";
+import { price1200Of } from "../lib/forecast";
+import { currentSeller, withPrice1200 } from "../lib/sellers";
+import { useTransit } from "../components/orders/store";
 import { levelOf, groupLedger, collectionsByTag } from "../lib/stockview";
 import { METHOD_LABEL, totalOf } from "../lib/model";
 import { BatchEntry } from "../components/stock/BatchEntry";
@@ -34,12 +38,18 @@ export default function Dashboard() {
   const inventoryReady = !!data.prefs.inventoryStartedAt || data.txns.some((t) => !t.deleted);
   const stock = useMemo(() => stockByCode(data.txns), [data.txns]);
   const active = useMemo(() => data.patterns.filter(isActive), [data.patterns]);
-  const buy = useMemo(() => shoppingList(stock, demandByCode(data.patterns, isActive), data.prefs, true), [stock, data.patterns, data.prefs]);
   const demand = useMemo(() => demandByCode(data.patterns, isActive), [data.patterns]);
+  const { transit, transitTotal, subtract } = useTransit();
+  // 和采购清单同一个卖家、同一个 1200 颗单价、同一套取整，这里的包数 / 颗数才会和清单页一致
+  const seller = useMemo(() => withPrice1200(currentSeller(data.prefs), price1200Of(data.prefs)), [data.prefs]);
+  const buy = useMemo(() => shoppingList(stockWithTransit(stock, transit, subtract), demand, data.prefs, true, seller), [stock, transit, subtract, demand, data.prefs, seller]);
   const collections = useMemo(() => collectionsByTag(data.patterns, stock), [data.patterns, stock]);
   const buyTotal = buy.reduce((a, r) => a + r.buy, 0);
   const demandTotal = Object.values(demand).reduce((a, n) => a + Math.max(0, n), 0);
   const shortCount = buy.filter((r) => r.reason === "shortfall").length;
+  // 包是买的单位：自动搭配的色号取搭配里的真实包数（4000 / 1200），固定规格的按自己的包装颗数折成包；“实际缺”是扣完库存后的净缺口（整包前）
+  const buyPacks = buy.reduce((a, r) => a + packCountOfRow(r, data.prefs), 0);
+  const netShort = buy.reduce((a, r) => a + r.shortfall, 0);
   const low = useMemo(() => Object.keys(stock).map((code) => ({ code, have: stock[code], floor: data.prefs.minStock[code] ?? data.prefs.lowStock }))
     .filter((c) => c.have > 0 && levelOf(c.have, c.floor) === "low").sort((a, b) => a.have / (a.floor || 1) - b.have / (b.floor || 1)), [stock, data.prefs]);
   const totalBeads = Object.values(stock).reduce((a, v) => a + Math.max(0, v), 0);
@@ -138,7 +148,8 @@ export default function Dashboard() {
           {active.length > 6 ? <div style={{ padding: "8px 16px" }}><a className="meta" href="#/gallery?status=planned">还有 {active.length - 6} 张计划拼的图纸</a></div> : null}
         </div>
         <div className="dash-hero-buy pegboard">
-          <span className="label">{inventoryReady ? "还要买" : "计划需要"}</span>
+          <span className="label">{inventoryReady ? "建议采购（按整包）" : "计划需要"}</span>
+          {inventoryReady && transitTotal > 0 && <span className="meta">{subtract ? "已计入在途订单" : "未计入在途订单"}</span>}
           {!inventoryReady ? (
             <>
               <div className="big"><DiffNumber value={demandTotal} /><span className="meta"> 颗</span></div>
@@ -147,14 +158,15 @@ export default function Dashboard() {
             </>
           ) : buyTotal > 0 ? (
             <>
-              <div className="big"><DiffNumber value={buyTotal} /><span className="meta"> 颗</span></div>
+              <div className="big" data-dash-buy-packs={buyPacks}><DiffNumber value={buyPacks} /><span className="meta"> 包</span></div>
               <div className="meta">{buy.length} 个色号{shortCount ? `，其中 ${shortCount} 色缺货` : "，都是补货提醒"}</div>
+              <div className="meta dash-buy-beads" data-dash-buy-beads>{netShort > 0 ? <>实际缺 <b className="num">{fmt(netShort)}</b> 颗，按整包买共 <b className="num">{fmt(buyTotal)}</b> 颗</> : <>按整包买共 <b className="num">{fmt(buyTotal)}</b> 颗</>}</div>
               <button className="btn btn-iron" onClick={() => navigate("/shopping")}><Icon name="cart" />去采购</button>
             </>
           ) : (
             <>
               <div className="big" style={{ color: "var(--leaf)" }}>0</div>
-              <div className="meta">{active.length ? "库存够做全部计划" : "暂时不用买"}</div>
+              <div className="meta">当前无需追加采购</div>
               <a className="btn" href="#/shopping">看采购清单</a>
             </>
           )}
@@ -162,9 +174,10 @@ export default function Dashboard() {
       </section>
 
       <div className="dash-strip" aria-label="库存概况">
-        <div><span className="label">豆子总数</span><b>{inventoryReady ? <DiffNumber value={totalBeads} /> : "—"}</b></div>
+        <div><span className="label">仓库现货（颗）</span><b>{inventoryReady ? <DiffNumber value={totalBeads} /> : "—"}</b></div>
+        <div><span className="label">计划待消耗（颗）</span><b>{fmt(demandTotal)}</b></div>
         <div><span className="label">有货色号</span><b>{inventoryReady ? inStock : "—"}</b></div>
-        <div><span className="label">快用完</span><b style={{ color: low.length ? "var(--amber)" : undefined }}>{low.length}</b></div>
+        <div><span className="label">低于库存线（色）</span><b style={{ color: low.length ? "var(--amber)" : undefined }}>{low.length}</b></div>
       </div>
 
       <NextUpCard />
@@ -184,7 +197,7 @@ export default function Dashboard() {
 
       <div className="grid-2" style={{ alignItems: "start", marginTop: 16 }}>
         <section className="panel">
-          <div className="panel-head"><h3>快用完了</h3><a className="meta" href="#/inventory">豆盒库存</a></div>
+          <div className="panel-head"><h3>低于库存线</h3><a className="meta" href="#/inventory">豆盒库存</a></div>
           {low.length ? (
             <div className="dash-low">
               {low.slice(0, 16).map((c) => <button key={c.code} onClick={() => setOpen(c.code)} aria-label={`${c.code} 剩 ${c.have} 颗`}><Bead code={c.code} size={22} /><span className="code" style={{ fontWeight: 600 }}>{c.code}</span><span className="q">{fmt(c.have)}</span></button>)}

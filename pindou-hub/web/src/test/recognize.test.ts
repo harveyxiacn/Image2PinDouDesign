@@ -195,6 +195,12 @@ describe("智能去背景（边缘泛洪）", () => {
     r3.backgroundInkFrac = 1;
     expect(decideBackground(r3, null, null)?.code).toBe("H2");
     expect(r3.counts.H2).toBe(bgN);
+    const r4 = readGrid(chart.src, g, { allowedCodes: [...TEST_CODES, "H1"], legendCodes: null });
+    r4.backgroundInkFrac = 1;
+    const exact = { ...legend(0), counts: { ...r4.counts, H1: (r4.counts.H1 ?? 0) + bgN } };
+    expect(decideBackground(r4, exact as never, COLS * ROWS)?.code).toBe("H1");
+    expect(r4.counts).toEqual(exact.counts);
+    expect(r4.matrix[0][0]).toBe("H1");
   });
 });
 
@@ -374,6 +380,8 @@ describe("色号归一化 / 抬头 / 表格图例 / 棋盘格 / 非图纸", () =
     expect(parseHeaderText("总计 7024 颗 | 规格 116×88")).toMatchObject({ cols: 116, rows: 88, total: 7024 });
     expect(parseHeaderText("规格: 54x76 · 总用豆数: 2285 · 总色卡数: 10")).toEqual({ cols: 54, rows: 76, colors: 10, total: 2285 });
     expect(parseHeaderText("总豆数 2,904颗").total).toBe(2904);
+    expect(parseHeaderText("豆画/Mard (3282)")).toEqual({ cols: null, rows: null, colors: null, total: 3282 });
+    expect(parseHeaderText("RT:27x38 mard · 16\nRT:27x38")).toEqual({ cols: 27, rows: 38, colors: 16, total: null });
     expect(parseHeaderText("今天天气不错").cols).toBeNull();
   });
 

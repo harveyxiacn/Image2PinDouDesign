@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { Icon, fmt, fmtTime, toast } from "../components/ui";
-import { exportRecords, putRecords, saveDevice, useData } from "../lib/db";
+import { exportRecords, getSnapshot, putRecords, saveDevice, useData } from "../lib/db";
 import { hubInfo, localPairInfo, pairWithHub, syncNow, unpair, useSyncState } from "../lib/sync";
 import { PALETTE_KITS, normalizeKitId } from "../lib/palette";
 import type { CollectionName } from "../lib/model";
@@ -148,11 +148,12 @@ function PrefsSection() {
   const { prefs } = useData();
   const [low, setLow] = useState(String(prefs.lowStock));
   const [pack, setPack] = useState(String(prefs.packSize));
+  const [packMode, setPackMode] = useState<"auto" | "fixed">(prefs.packMode === "fixed" ? "fixed" : "auto");
   const [loss, setLoss] = useState(String(Math.round(prefs.lossRate * 1000) / 10));
   const [kit, setKit] = useState(() => normalizeKitId(prefs.kitId));
   const save = async () => {
     await putRecords("prefs", [{
-      ...prefs, lowStock: Math.max(0, Math.round(Number(low)) || 0), packSize: Math.max(1, Math.round(Number(pack)) || 1),
+      ...prefs, lowStock: Math.max(0, Math.round(Number(low)) || 0), packSize: Math.max(1, Math.round(Number(pack)) || 1), packMode,
       lossRate: Math.max(0, Number(loss) || 0) / 100, kitId: kit, updatedAt: Date.now()
     }]);
     toast("偏好已保存");
@@ -163,7 +164,8 @@ function PrefsSection() {
       <div className="panel panel-pad stack">
         <div className="set-prefs">
           <label className="field"><span>低库存阈值（颗）</span><input className="input num" type="number" inputMode="numeric" min={0} value={low} onChange={(e) => setLow(e.target.value)} /></label>
-          <label className="field"><span>默认包装规格（颗/包）</span><input className="input num" type="number" inputMode="numeric" min={1} value={pack} onChange={(e) => setPack(e.target.value)} /></label>
+          <label className="field"><span>包装规格</span><select className="select" aria-label="包装规格方式" data-set-pack-mode value={packMode} onChange={(e) => setPackMode(e.target.value === "fixed" ? "fixed" : "auto")}><option value="auto">按在卖的补充包自动搭配（4000 / 1200 颗）</option><option value="fixed">固定规格</option></select></label>
+          {packMode === "fixed" ? <label className="field"><span>默认包装规格（颗/包）</span><input className="input num" type="number" inputMode="numeric" min={1} value={pack} onChange={(e) => setPack(e.target.value)} /></label> : null}
           <label className="field"><span>损耗率（%）</span><input className="input num" type="number" inputMode="decimal" min={0} value={loss} onChange={(e) => setLoss(e.target.value)} /></label>
           <label className="field"><span>默认色卡套装</span><select className="select" value={kit} onChange={(e) => setKit(e.target.value)}>{PALETTE_KITS.map((k) => <option key={k.id} value={k.id}>{k.name}（{k.codes.length} 色）</option>)}</select></label>
         </div>
@@ -209,14 +211,55 @@ function DataSection() {
     } catch { toast("导入失败：文件无法解析"); }
     finally { setBusy(false); if (file.current) file.current.value = ""; }
   };
+  const exportFullBundle = async () => {
+    const dev = getSnapshot().device;
+    if (!dev.hubUrl || !dev.token) {
+      toast("需要先连接电脑 Hub 才能导出含图片的完整备份");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch(`${dev.hubUrl}/api/backup/bundle`, { headers: { "x-pindou-token": dev.token } });
+      if (!res.ok) throw new Error(`Hub 返回 ${res.status}`);
+      const text = await res.text();
+      downloadText(`拼豆仓全量含图备份-${new Date().toISOString().slice(0, 10)}.json`, text, "application/json");
+      toast("已导出含全部图片原件的完整备份");
+    } catch (e) {
+      toast(e instanceof Error ? `全量备份失败：${e.message}` : "全量备份失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const runBlobGc = async () => {
+    const dev = getSnapshot().device;
+    if (!dev.hubUrl || !dev.token) {
+      toast("需要先连接电脑 Hub 才能清理服务端孤儿图片");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch(`${dev.hubUrl}/api/gc-blobs?graceMs=0`, { method: "POST", headers: { "x-pindou-token": dev.token } });
+      if (!res.ok) throw new Error(`Hub 返回 ${res.status}`);
+      const stats = await res.json() as { scanned: number; removed: number; freedBytes: number };
+      toast(stats.removed > 0
+        ? `已清理 ${stats.removed} 个孤儿图片，释放 ${mb(stats.freedBytes)} MB`
+        : `扫描 ${stats.scanned} 个图片，没有需要清理的孤儿文件`);
+    } catch (e) {
+      toast(e instanceof Error ? `清理失败：${e.message}` : "清理失败");
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <section className="set-sec">
       <h3>数据</h3>
       <div className="panel panel-pad stack">
-        <p className="meta">备份包含图纸、库存记录和偏好；图纸图片文件需靠 Hub 同步。导入只收比本机更新的记录，不会覆盖你新改的内容。</p>
-        <div className="row">
+        <p className="meta">轻量备份包含图纸、库存记录和偏好；如需包含全部图片原件，可使用「含图全量备份」。导入只收比本机更新的记录，不会覆盖你新改的内容。</p>
+        <div className="row" style={{ flexWrap: "wrap" }}>
           <button className="btn" onClick={exportJson}><Icon name="download" />导出备份 JSON</button>
+          <button className="btn" disabled={busy} onClick={() => void exportFullBundle()}><Icon name="download" />含图全量备份</button>
           <button className="btn" disabled={busy} onClick={() => file.current?.click()}><Icon name="upload" />导入备份</button>
+          <button className="btn btn-ghost" disabled={busy} onClick={() => void runBlobGc()}>清理孤儿图片</button>
           <input ref={file} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void importJson(f); }} />
         </div>
         {usage ? <p className="meta">本机已用存储 <span className="num">{mb(usage.used)} MB</span>{usage.quota ? <>，浏览器配额约 <span className="num">{fmt(usage.quota / 1048576)} MB</span></> : null}</p> : null}

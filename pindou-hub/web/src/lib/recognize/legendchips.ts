@@ -7,6 +7,7 @@ import type { PixelSource } from "@engine/types";
 import { MARD_PALETTE } from "@engine/palette";
 import { findFlatBlobs, findStatedTotal, chipStack, cellCodeCandidates, nearestCodesByColor, countAlternatives, parseCodeCountText, parseCountPattern, validateCodeCandidates } from "./legend";
 import type { Chip } from "./legend";
+import { sampleBelowDigits, type QuantityGlyphs } from "./belowDigitEvidence";
 import { fitOrderedCounts } from "./reconcile";
 import type { LegendItem, LegendReading } from "./types";
 
@@ -61,13 +62,22 @@ type Entry = {
 };
 
 export type ChipLegendResult = LegendReading & {
+  /** 色号和数量同印在低像素色块中，允许格内文字补证。 */
+  compact?: boolean;
+  belowDigits?: QuantityGlyphs;
+  unread?: Array<{ code: string; rgb: { r: number; g: number; b: number }; dE: number }>;
   /** 检测到的色块数（含补出的隐形块） */
   chipCount: number;
   /** 色号由文字读出（非按颜色猜）且数量也读到的条目数——判断这次读取是否可信 */
   confirmed: number;
   /** 每个条目的来源 / 把握（给 reconcile 用） */
-  entries: Array<{ code: string; count: number | null; countAlts: number[]; codeAlts: string[]; dE: number | null; guessed: boolean; where: string | null; /** 各遍识别读到的数量候选（带代价），没读到为 null；给“数量不增 + 合计 = 总数”的补救用 */ cands?: Array<{ value: number; cost: number }> | null }>;
+  entries: Array<{ code: string; count: number | null; countAlts: number[]; codeAlts: string[]; dE: number | null; guessed: boolean; where: string | null; codeSupport?: number; /** 各遍识别读到的数量候选（带代价），没读到为 null；给“数量不增 + 合计 = 总数”的补救用 */ cands?: Array<{ value: number; cost: number }> | null }>;
 };
+
+function literalInlineCode(text: string): string | null {
+  const m = /^([A-Z]{1,2})0*(\d{1,2})\s*\(/.exec(text.normalize("NFKC").trim());
+  return m ? m[1] + m[2] : null;
+}
 
 function rowText(words: Array<{ text: string; bbox: { x0: number; y0: number; x1: number; y1: number } }>, y0: number, y1: number): string {
   return words
@@ -393,14 +403,33 @@ export async function readChipLegend(img: PixelSource, signal: AbortSignal): Pro
     return out;
   };
   const codeWl = "ABCDEFGHMPQRTYZ0123456789():.";
-  const readCodesRaw = async (list: Entry[], target: number, thr: number, bin: boolean, wl: string = codeWl): Promise<Array<[Entry, string]>> => {
+  const inlineCrop = (chip: Chip, xInset: number, yInset: number): Chip => ({
+    ...chip,
+    x: chip.x + xInset,
+    y: chip.y + yInset,
+    width: Math.max(4, chip.width - 2 * xInset),
+    height: Math.max(4, chip.height - 2 * yInset)
+  });
+  const readCodesRaw = async (list: Entry[], target: number, thr: number, bin: boolean, wl: string = codeWl, centered = false, single = false): Promise<Array<[Entry, string]>> => {
     const chs = list.map((e, i) => {
       // 内缩：色块边缘（抗锯齿 / 圆角 / 描边）不是文字，否则会被当成墨迹撑大字高
       const k = Math.max(2, Math.round(0.14 * e.chip.height));
-      return { ...e.chip, x: e.chip.x + k, y: e.chip.y + k, width: Math.max(4, e.chip.width - 2 * k), height: Math.max(4, e.chip.height - 2 * k), tag: i, inkThr: thr };
+      const ky = centered ? Math.max(k, Math.round(0.28 * e.chip.height)) : k;
+      const kx = centered ? 2 : k;
+      return { ...inlineCrop(e.chip, kx, ky), tag: i, inkThr: thr };
     });
     const st = chipStack(img, chs, 1, target, thr, bin, true);
     if (!st.rows.length) return [];
+    if (single) {
+      const out: Array<[Entry, string]> = [];
+      for (const row of st.rows) {
+        const width = st.image.width;
+        const data = st.image.data.subarray(row.y0 * width * 4, row.y1 * width * 4);
+        const res = await ocrWords({ width, height: row.y1 - row.y0, data }, signal, { scale: 1, psm: "7", whitelist: wl });
+        out.push([list[row.chip.tag ?? -1], res.text.trim()]);
+      }
+      return out;
+    }
     const res = await runOcr(st.image, wl);
     return st.rows.map((row) => [list[row.chip.tag ?? -1], rowText(res.words, row.y0, row.y1)] as [Entry, string]);
   };
@@ -412,6 +441,25 @@ export async function readChipLegend(img: PixelSource, signal: AbortSignal): Pro
     const [ra, rb2] = await Promise.all([readCodesRaw(list, a[0], a[1], a[2]), readCodesRaw(list, b[0], b[1], b[2])]);
     for (const [e, t] of ra) e.codeTexts.push(t);
     for (const [e, t] of rb2) e.codeTexts.push(t);
+  };
+  const readInlineSegments = async (list: Entry[], target: number, thr: number) => {
+    const segments = list.flatMap((entry) => {
+      const chip = inlineCrop(entry.chip, 2, Math.round(0.25 * entry.chip.height));
+      const split = splitLabel(img, chip, [chip.r, chip.g, chip.b]);
+      return split ? [{ entry, chip, split }] : [];
+    });
+    const read = async (part: "code" | "count", whitelist: string) => {
+      const stack = chipStack(img, segments.map(({ chip, split }, tag) => ({ ...chip, ...split[part], tag })), 1, target, thr, false, true);
+      if (!stack.rows.length) return [];
+      const res = await runOcr(stack.image, whitelist);
+      return stack.rows.map((row) => ({ entry: segments[row.chip.tag!].entry, text: rowText(res.words, row.y0, row.y1) }));
+    };
+    const [codes, counts] = await Promise.all([read("code", "ABCDEFGHMPQRTYZ0123456789"), read("count", "0123456789()")]);
+    for (const { entry, text } of codes) if (text) { entry.codeTexts.push(text); entry.splitCodes = true; }
+    for (const { entry, text } of counts) {
+      const value = parseCountPattern(text);
+      if (value !== null) entry.splitCounts.push(value);
+    }
   };
   const resolveCodes = (list: Entry[]) => {
     const stranded: Array<{ e: Entry; cands: string[]; tally: Map<string, number>; rgb: { r: number; g: number; b: number } }> = [];
@@ -432,6 +480,22 @@ export async function readChipLegend(img: PixelSource, signal: AbortSignal): Pro
       e.codeAlts = ok.map((o) => o.code);
       if (!ok.length && !e.synthetic && cands.length) stranded.push({ e, cands, tally, rgb });
       if (ok.length) { e.code = ok[0].code; e.dE = ok[0].dE; }
+      // 调色板颜色可能随导出工具改变。相同的完整色号读到至少两遍时，允许更大的色差，
+      // 避免底色接近的近形色号盖过原始文字。
+      const exact = new Map<string, number>();
+      for (const t of e.codeTexts) {
+        const code = literalInlineCode(t);
+        if (code && VALID.has(code)) exact.set(code, (exact.get(code) ?? 0) + 1);
+      }
+      const explicit = [...exact].sort((a, b) => b[1] - a[1]);
+      if (entries.length <= 20 && !e.synthetic && explicit[0]?.[1] >= 2 && (!explicit[1] || explicit[0][1] > explicit[1][1])) {
+        const match = validateCodeCandidates([explicit[0][0]], rgb, colorOf, 18)[0];
+        if (match) {
+          e.code = match.code; e.dE = match.dE;
+          e.codeAlts = [match.code, ...e.codeAlts.filter((c) => c !== match.code)];
+          continue;
+        }
+      }
       // 读到的色号是某个更长色号的前缀（“D1”其实是 D11 掉了一笔），而色块颜色与更长的那个吻合得多：取更长的
       if (e.code && !e.synthetic && (e.dE ?? 0) > 3) {
         const longer = nearestCodesByColor(rgb, [...VALID].filter((c) => c.length > e.code!.length && c.startsWith(e.code!)), colorOf, 3, 1)[0];
@@ -501,13 +565,33 @@ export async function readChipLegend(img: PixelSource, signal: AbortSignal): Pro
   await readCodes(entries, 40, 0.5, false, "");
   resolveCodes(entries);
   // 数量写在色块里 / 旁边（“A26 (871)”）：多读两遍参数不同的，数量投票（括号常被认成 1，一遍不可靠）
-  if (entries.filter((e) => e.codeTexts.some((t) => parseCodeCountText(t, VALID).count !== null || parseCodeCountText(t, VALID).glued.length)).length >= 0.4 * entries.length) {
-    await readCodesPair(entries, [56, 0.4, true], [32, 0.6, false]);
-  }
-  // 色块里是两行字（上 色号 / 下 ×数量）：分行各读一遍（色号白名单 / 数字白名单），比整块混读准得多
   const twoLine = new Map<Entry, { top: Rc; bottom: Rc }>();
   for (const e of entries) { const sp = splitTwoLines(img, e.chip); if (sp && !(e.synthetic && sp.top.width < 0.3 * medW)) twoLine.set(e, sp); }
-  if (twoLine.size >= Math.max(3, 0.5 * entries.filter((e) => !e.synthetic).length)) {
+  const twoLineLayout = twoLine.size >= Math.max(3, 0.5 * entries.filter((e) => !e.synthetic).length);
+  const insideLabels = entries.filter((e) => e.codeTexts.some((t) => parseCodeCountText(t, VALID).count !== null || parseCodeCountText(t, VALID).glued.length)).length >= 0.4 * entries.length;
+  if (insideLabels) {
+    await readCodesPair(entries, [56, 0.4, true], [32, 0.6, false]);
+    const weak = !twoLineLayout && entries.length <= 20 ? entries.filter((e) => {
+      const reads = e.codeTexts.map((t) => parseCodeCountText(t, VALID));
+      return !agreed(reads.map((r) => r.count)) || !reads.some((r, i) => r.codes.some((c) => reads.slice(i + 1).some((s) => s.codes.includes(c))));
+    }) : [];
+    if (weak.length) {
+      const attempts = await Promise.all([
+        readCodesRaw(weak, 44, -1, false, codeWl, true),
+        readCodesRaw(weak, 58, 0.55, true, codeWl, true)
+      ]);
+      for (const reads of attempts) for (const [e, t] of reads) e.codeTexts.push(t);
+      if (medH <= 20 && weak.length >= 3) {
+        const reads = await readCodesRaw(weak, 44, -1, false, codeWl, true, true);
+        for (const [e, t] of reads) e.codeTexts.push(t);
+      }
+      await readInlineSegments(weak, 40, -1);
+      await readInlineSegments(weak, 56, 0.49);
+    }
+    if (!twoLineLayout && entries.length <= 20) resolveCodes(entries);
+  }
+  // 色块里是两行字（上 色号 / 下 ×数量）：分行各读一遍（色号白名单 / 数字白名单），比整块混读准得多
+  if (twoLineLayout) {
     // 个别色块没切出两行（水印压在字上 / 白色隐形块太淡）：按其余色块里“上下两行字相对色块的位置”（取中位数）补上，版式是一致的
     {
       const med = (a: number[]) => [...a].sort((x, y) => x - y)[a.length >> 1];
@@ -667,7 +751,6 @@ export async function readChipLegend(img: PixelSource, signal: AbortSignal): Pro
     e.votes = ranked[0][1];
     e.countAlts = ranked.slice(1).map((r) => r[0]);
   }
-
   // 图例按数量从大到小排列的版式（happy拼豆嘛 等）：数量读数违反这个顺序的，换成顺序内可行的备选读法
   {
     const seq = entries.filter((e) => e.count !== null);
@@ -714,20 +797,49 @@ export async function readChipLegend(img: PixelSource, signal: AbortSignal): Pro
     if (near.length) { e.code = near[0].code; e.dE = near[0].dE; e.guessed = true; e.leadOk = leadOk; e.codeAlts = near.map((n) => n.code); used.add(e.code); }
   }
 
+  // 按色号排列的长图例，只有一处顺序冲突时，用两侧的同系列色号约束形近数字。
+  // 必须在原始文字里读到完整色号，且只有一个形近变体同时通过顺序和颜色检查。
+  const ordered = entries.filter((e): e is Entry & { code: string } => !!e.code);
+  const series = (code: string) => code.replace(/\d+$/, "");
+  const before = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true }) < 0;
+  const breaks = ordered.slice(1).flatMap((entry, i) => before(ordered[i].code, entry.code) ? [] : [i]);
+  if (ordered.length >= 8 && ordered.length <= 20 && breaks.length === 1) {
+    const repairs: Array<{ entry: Entry; code: string; dE: number }> = [];
+    for (const i of [breaks[0], breaks[0] + 1]) {
+      const entry = ordered[i], low = ordered[i - 1]?.code, high = ordered[i + 1]?.code;
+      if (!low || !high || series(low) !== series(entry.code) || series(high) !== series(entry.code)) continue;
+      const explicit = entry.codeTexts.filter((t) => literalInlineCode(t) === entry.code).length;
+      if (explicit !== 1 || (entry.dE ?? 0) <= 5) continue;
+      const possible = swapVariants(entry.code).filter((c) => !used.has(c) && before(low, c) && before(c, high));
+      const matches = validateCodeCandidates(possible, entry.chip, colorOf, 15);
+      if (matches.length === 1) repairs.push({ entry, ...matches[0] });
+    }
+    if (repairs.length === 1) {
+      const { entry, code, dE } = repairs[0];
+      entry.codeAlts = [code, ...entry.codeAlts];
+      entry.code = code;
+      entry.dE = dE;
+    }
+  }
+
   const items: LegendItem[] = [];
   const counts: Record<string, number> = {};
   const colors: Record<string, { r: number; g: number; b: number }> = {};
   const palette: NonNullable<LegendReading["palette"]> = [];
   const detail: ChipLegendResult["entries"] = [];
   // 大多数色块都读到数量时，按颜色猜号、又没数量的零散块多半是图例旁的徽标 / 水印，不算色块
+  const unread: NonNullable<ChipLegendResult["unread"]> = [];
   const dropUnread = entries.filter((e) => e.count !== null).length >= 0.5 * entries.length;
   for (const e of entries) {
     if (!e.code) continue;
-    if (dropUnread && e.count === null && e.guessed && !e.leadOk) continue;
+    if (dropUnread && e.count === null && e.guessed && !e.leadOk) {
+      unread.push({ code: e.code, rgb: { r: e.chip.r, g: e.chip.g, b: e.chip.b }, dE: e.dE ?? Infinity });
+      continue;
+    }
     const rgb = e.synthetic ? (colorOf(e.code) ?? { r: e.chip.r, g: e.chip.g, b: e.chip.b }) : { r: e.chip.r, g: e.chip.g, b: e.chip.b };
     colors[e.code] = rgb;
     palette.push({ code: e.code, rgb, count: e.count, ...(e.guessed ? { guessed: true } : {}) });
-    detail.push({ code: e.code, count: e.count, countAlts: e.countAlts, codeAlts: e.codeAlts, dE: e.dE, guessed: e.guessed, where: e.where, cands: entryCands(e) });
+    detail.push({ code: e.code, count: e.count, countAlts: e.countAlts, codeAlts: e.codeAlts, dE: e.dE, guessed: e.guessed, where: e.where, cands: entryCands(e), codeSupport: e.codeTexts.filter((t) => literalInlineCode(t) === e.code).length });
     if (e.count !== null && e.count > 0) {
       items.push({ code: e.code, count: e.count, source: "色块图例", votes: e.votes, ...(e.countAlts.length ? { alts: e.countAlts } : {}) });
       counts[e.code] = e.count;
@@ -748,7 +860,82 @@ export async function readChipLegend(img: PixelSource, signal: AbortSignal): Pro
       } catch { /* 读不到就没有 */ }
     }
   }
-  return { items, counts, statedTotal, rawText: raw, colors, palette, chipCount: entries.length, confirmed: entries.filter((e) => e.code && !e.guessed && e.count !== null).length, entries: detail };
+  if (statedTotal && twoLineLayout && detail.length === entries.length && entries.length <= 16
+    && Math.abs(statedTotal - items.reduce((sum, it) => sum + it.count, 0)) >= 0.03 * statedTotal) {
+    // 左对齐的小数量周围常有水印。只复读字所在的短行，并用独立总数验证结果。
+    const leftAligned = [...twoLine].filter(([entry, { bottom }]) => {
+      const c = entry.chip;
+      const ref: [number, number, number] = [c.r, c.g, c.b];
+      return inkIn(img, { ...bottom, width: Math.round(bottom.width * 0.48) }, ref) >= 0.8 * inkIn(img, bottom, ref);
+    });
+    if (leftAligned.length >= Math.max(6, Math.ceil(0.7 * entries.length))) {
+      const focused = new Map<Entry, number[]>();
+      const average = statedTotal / entries.length;
+      const retry = entries.filter((entry, i) => entry.votes < 2 || entry.countAlts.length > 0
+        || (entry.count !== null && entry.count < average && i < entries.length / 2));
+      for (const e of retry) {
+        const lower = twoLine.get(e)?.bottom;
+        if (!lower) continue;
+        const inset = Math.max(2, Math.round(e.chip.width * 0.063));
+        const chip = { ...e.chip, x: e.chip.x + inset, y: lower.y - 2,
+          width: Math.round(e.chip.width * 0.31), height: Math.min(lower.height + 4, e.chip.y + e.chip.height - lower.y + 2) };
+        const reads: number[] = [];
+        for (const [target, thr, psm] of [[28, -1, "8"], [36, 0.45, "8"], [50, 0.65, "8"], [28, -1, "7"]] as const) {
+          const stack = chipStack(img, [chip], 1, target, thr, false, true);
+          if (!stack.rows.length) continue;
+          const res = await ocrWords(stack.image, signal, { scale: 1, psm, whitelist: "0123456789" });
+          const n = parseCountPattern(res.text);
+          if (n !== null) reads.push(n);
+        }
+        focused.set(e, reads);
+      }
+      const revised = recoverTwoLineCounts(entries.map((e) => ({
+        count: e.count, originals: e.countTexts.map((t) => parseCountPattern(t)).filter((n): n is number => n !== null),
+        focused: focused.get(e) ?? null, alternatives: entryCands(e)?.map(({ value }) => value) ?? []
+      })), statedTotal);
+      if (revised) for (const [i, n] of revised.entries()) {
+        const entry = entries[i], previous = entry.count;
+        if (previous === n) continue;
+        const { code } = detail[i];
+        const votes = (focused.get(entry) ?? []).filter((v) => v === n).length;
+        const alts = [...new Set([...(previous === null ? [] : [previous]), ...entry.countAlts.filter((v) => v !== n)])];
+        entry.count = n;
+        entry.votes = votes;
+        entry.countAlts = alts;
+        detail[i].count = n;
+        detail[i].countAlts = alts;
+        palette[i].count = n;
+        counts[code] = n;
+        const item = items.find((it) => it.code === code);
+        if (item) Object.assign(item, { count: n, votes, alts });
+        else items.push({ code, count: n, source: "色块图例", votes, alts });
+      }
+    }
+  }
+  return { items, counts, belowDigits: sampleBelowDigits(img, entries), statedTotal, rawText: raw, colors, palette, chipCount: entries.length, confirmed: entries.filter((e) => e.code && !e.guessed && e.count !== null).length, entries: detail, unread, ...(medH <= 20 && medW >= 2 * medH && insideLabels && !twoLineLayout ? { compact: true } : {}) };
+}
+
+export function recoverTwoLineCounts(readings: Array<{ count: number | null; originals: number[]; focused: number[] | null; alternatives: number[] }>, total: number): number[] | null {
+  const recovered = readings.map(({ count, originals, focused }) => {
+    const narrow = focused ?? [];
+    const repeated = [...new Set(narrow)].filter((n) => narrow.filter((v) => v === n).length >= 3);
+    // 窄裁剪容易丢字，只采信数量位数不减、且至少三种读法一致的结果。
+    if (repeated.length === 1 && String(repeated[0]).length >= String(count ?? 0).length
+      && repeated[0] <= (count ?? total) * 12) return repeated[0];
+    if (focused && count !== null && count < 10 && narrow.length > 0 && narrow.every((n) => n !== count && n >= 10)) return null;
+    return count !== null && originals.filter((n) => n === count).length >= 2 ? count : null;
+  });
+  const missing = recovered.flatMap((n, i) => n === null ? [i] : []);
+  if (missing.length > 1) return null;
+  const residual = total - recovered.reduce<number>((sum, n) => sum + (n ?? 0), 0);
+  if (missing.length) {
+    const i = missing[0];
+    if (residual <= 0 || !readings[i].alternatives.includes(residual)) return null;
+    recovered[i] = residual;
+  } else if (residual !== 0) return null;
+  const result = recovered as number[];
+  if (result.some((n, i) => i > 0 && n > result[i - 1])) return null;
+  return result;
 }
 
 /** “H12(416)”之类整段文字里数量的部分（数字串）：有“(”取最后一个“(”之后，否则去掉开头的色号（可能只读到一半）后取数字。 */

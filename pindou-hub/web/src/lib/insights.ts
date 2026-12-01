@@ -228,15 +228,14 @@ export function monthlyActivity(txns: Txn[], opts: { months?: number; now?: numb
   const refunded = refundedIds(txns);
   for (const t of txns) {
     if (t.deleted) continue;
-    hasTxns = true;
     const r = index.get(monthKey(t.at));
+    if (!r) continue;
+    hasTxns = true;
     if (t.kind === "purchase" && t.delta > 0) {
       if (t.unitPrice != null && t.unitPrice > 0) hasPrice = true;
-      if (r) {
-        r.purchased += t.delta;
-        if (t.unitPrice != null && t.unitPrice > 0) r.spent += t.delta * t.unitPrice;
-      }
-    } else if (t.kind === "consume" && t.delta < 0 && r && !refunded.has(t.id)) {
+      r.purchased += t.delta;
+      if (t.unitPrice != null && t.unitPrice > 0) r.spent += t.delta * t.unitPrice;
+    } else if (t.kind === "consume" && t.delta < 0 && !refunded.has(t.id)) {
       r.consumed += -t.delta;
       if (t.patternId) {
         const s = done.get(r.key) ?? new Set<string>();

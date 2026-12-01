@@ -12,3 +12,7 @@
 .pd-tags button { border: 0; background: none; color: inherit; cursor: pointer; padding: 0; display: inline-grid; }
 .pd-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .pd-notfound { padding: 56px 16px; }
+.pd-review summary { cursor: pointer; font-weight: 600; }
+.pd-review table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.pd-review td, .pd-review th { padding: 5px 3px; text-align: right; }
+.pd-review th:first-child { text-align: left; }

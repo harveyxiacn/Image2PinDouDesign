@@ -1,10 +1,31 @@
 import { describe, expect, it } from "vitest";
 import { MARD_PALETTE } from "@engine/palette";
 import { countAlternatives, findFlatBlobs, splitGlued, nearestCodesByColor, parseCodeCountText, parseCountPattern, validateCodeCandidates } from "../lib/recognize/legend";
+import { recoverTwoLineCounts } from "../lib/recognize/legendchips";
 import { fitLegendToTotal, fitOrderedCounts, fitToTotal, reconcileCounts } from "../lib/recognize/reconcile";
 
 const VALID = new Set(MARD_PALETTE.map((c) => c.code));
 const colorOf = (code: string) => MARD_PALETTE.find((c) => c.code === code)?.rgb ?? null;
+
+describe("recoverTwoLineCounts", () => {
+  const rows = [
+    { count: 65, originals: [65, 65], focused: [651, 651, 61, 651], alternatives: [651] },
+    { count: 211, originals: [211, 212, 211], focused: [21, 21, 21], alternatives: [21, 212] },
+    { count: 24, originals: [24, 24, 29, 29], focused: [24, 29, 29, 29], alternatives: [29] },
+    { count: 1, originals: [1, 1], focused: [12], alternatives: [10, 12] },
+    { count: 5, originals: [5, 5], focused: null, alternatives: [] }
+  ];
+
+  it("combines repeated narrow readings with one OCR-supported remainder", () => {
+    expect(recoverTwoLineCounts(rows, 906)).toEqual([651, 211, 29, 10, 5]);
+  });
+
+  it("rejects unsupported totals and more than one unresolved label", () => {
+    expect(recoverTwoLineCounts(rows, 907)).toBeNull();
+    const ambiguous = rows.map((row, i) => i === 4 ? { ...row, originals: [5] } : row);
+    expect(recoverTwoLineCounts(ambiguous, 906)).toBeNull();
+  });
+});
 
 describe("数量写法解析 parseCountPattern", () => {
   it.each([

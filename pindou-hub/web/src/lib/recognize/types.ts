@@ -118,8 +118,32 @@ export type AnalyzeOptions = {
   enhance?: "auto" | "off" | "force";
   /** 界面已经算好的高清化结果（坐标按 image.width / src.width 缩放），传了就不再重复计算 */
   enhanced?: EnhanceResult | null;
+  /** 去掉人物外面那一圈白豆（作者加的“贴纸描边”，后面紧贴黑色轮廓时才去）。默认 true；false 时只检测、不去（结果里 whiteRing.applied = false）。 */
+  dropWhiteRing?: boolean;
   onProgress?: (step: AssistantStep) => void;
   signal?: AbortSignal;
+};
+
+/** 白色外圈：被去掉（或可以去掉）的格子，以及让界面能无损来回切换的差额（不用重新 OCR）。 */
+export type WhiteRingInfo = {
+  /** 现在的矩阵 / 用量是否已经去掉了这一圈 */
+  applied: boolean;
+  /** 圈里各色号的格数、合计 */
+  removed: Counts;
+  total: number;
+  /** [行, 列, 色号] */
+  cells: Array<[number, number, string]>;
+  /** 从最终用量 / 图例用量里扣掉的数（图例写的数把这一圈算进去了，所以也要扣，否则会出现“图例与网格不符”） */
+  countsDelta: Counts;
+  legendDelta: Counts;
+  /** 从图上标注的总数里扣掉的数（只在标注总数与扣前合计一致时才扣；否则 0） */
+  headerDelta: number;
+  statedDelta: number;
+  /** 人物最外层里深色格的占比：去之前 / 去之后 */
+  darkShareBefore: number;
+  darkShareAfter: number;
+  /** 其中扫尾（第二遍）去掉的格数 */
+  second?: number;
 };
 
 export type AnalyzeResult = {
@@ -128,8 +152,8 @@ export type AnalyzeResult = {
   grid: GridReading | null;
   /** 助手建议采用的最终用量 */
   counts: Counts;
-  /** cell = 以格内印的色号为主（覆盖率 ≥ 90%） */
-  method: "legend" | "grid" | "legend+grid" | "cell" | "none";
+  /** cell = 以格内印的色号为主（覆盖率 ≥ 90%）；ai = 视觉模型自动复核 */
+  method: "legend" | "grid" | "legend+grid" | "cell" | "ai" | "none";
   /** 整体可信度 0–1：综合颜色匹配、图例/网格差异、抬头核对；有疑点时最高 0.69 */
   confidence: number;
   /** 颜色匹配度 0–1：只看格子颜色与色卡的吻合程度，不含图例数字差异 */
@@ -163,6 +187,10 @@ export type AnalyzeResult = {
   paletteWarning?: string;
   /** 识别前是否做了高清化、怎么做的 */
   enhance?: EnhanceSummary;
+  /** 检测到白色外圈时才有 */
+  whiteRing?: WhiteRingInfo;
+  /** 自洽度（证据互相对得上的程度，0–1）与没通过的检查；没有可用检查时 score 为 null */
+  consistency?: { score: number | null; failed: string[] };
 };
 
 export type { PixelSource };

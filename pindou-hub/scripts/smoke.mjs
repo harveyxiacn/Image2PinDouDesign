@@ -849,6 +849,52 @@ try {
     await noHorizontalScroll("#/shopping with orders");
     return `count=${await evaluate(`document.querySelector('[data-orders-count]')?.innerText ?? ''`)} transit=${await evaluate(`!!document.querySelector('[data-transit-note]')`)}`;
   });
+  await step("substitutes: small shortfall suggests a close stocked colour; accept removes it from the buy list, undo restores", async () => {
+    await go("#/shopping");
+    await waitFor(`document.querySelector('[data-substitute-panel]')`, 8000, "substitute panel");
+    const hero = () => evaluate(`document.querySelector('main').innerText.slice(0, 260)`);
+    const before = await hero();
+    await evaluate(`document.querySelector('[data-substitute-accept-all]').click()`);
+    await waitFor(`document.querySelector('[data-substitute-note]')`, 5000, "accepted row note");
+    const after = await hero();
+    if (after === before) throw new Error("totals did not change after accepting substitutes");
+    await shot("63-substitutes");
+    const stored = await evaluate(`localStorage.getItem('pindou.shop.substitutes')`);
+    await evaluate(`document.querySelectorAll('[data-substitute-undo]').forEach((b) => b.click())`);
+    await sleep(400);
+    for (let i = 0; i < 5 && await evaluate(`!!document.querySelector('[data-substitute-undo]')`); i++) { await evaluate(`document.querySelector('[data-substitute-undo]').click()`); await sleep(200); }
+    const restored = await hero();
+    if (restored !== before) throw new Error("undo did not restore totals: " + restored.slice(0, 120));
+    await noHorizontalScroll("#/shopping substitutes");
+    return `stored=${stored}`;
+  });
+  await step("queue: add from pattern detail and from the picker, verdict + restock list, reorder, copy", async () => {
+    await go(recognizedHash);
+    await waitFor(`document.querySelector('[data-add-to-queue]')`, 10000, "add-to-queue button on detail");
+    await evaluate(`document.querySelector('[data-add-to-queue]').click()`);
+    await sleep(500);
+    await go("#/queue");
+    await waitFor(`document.querySelector('[data-queue-page] [data-queue-row]')`, 8000, "queue row");
+    await evaluate(`document.querySelector('[data-queue-add]').click()`);
+    await waitFor(`document.querySelector('[data-queue-pick]')`, 5000, "queue picker");
+    await evaluate(`document.querySelector('[data-queue-pick]').click()`);
+    await evaluate(`document.querySelector('[data-queue-add-confirm]').click()`);
+    await waitFor(`document.querySelectorAll('[data-queue-row]').length >= 2`, 5000, "two queue rows");
+    const ids = () => evaluate(`[...document.querySelectorAll('[data-queue-row]')].map((r) => r.dataset.id).join(',')`);
+    const before = await ids();
+    await evaluate(`document.querySelectorAll('[data-queue-row]')[1].querySelector('[data-queue-up]').click()`);
+    await sleep(400);
+    const after = await ids();
+    if (after === before) throw new Error("move up did not reorder: " + before);
+    const state = await evaluate(`document.querySelector('[data-queue-verdict]').dataset.state`);
+    const verdict = await evaluate(`document.querySelector('[data-queue-verdict]').innerText.slice(0, 120)`);
+    const restock = await evaluate(`document.querySelectorAll('[data-queue-restock-row]').length`);
+    if (!/^(ready|partial|short|transit)$/.test(state)) throw new Error("verdict state " + state);
+    if (state !== "ready" && !restock) throw new Error("short verdict without a restock list");
+    await shot("64-queue");
+    await noHorizontalScroll("#/queue");
+    return `state=${state} restock=${restock} verdict=${verdict.replace(/\s+/g, " ")}`;
+  });
   await step("sellers: manage sheet, add form, comparison block", async () => {
     await go("#/purchase");
     await waitFor(`document.querySelector('[data-purchase-seller-manage]')`, 8000, "seller manage button");
@@ -1065,9 +1111,53 @@ try {
     await sleep(300);
     return JSON.stringify(out);
   });
+  // ---- 去掉白色外圈：真实图纸（人物外面一圈 H2 描边）识别后默认去掉，可关掉；编辑器里有同名按钮 ----
+  await step("white ring: removed by default on a ringed chart, toggle restores it, editor button present", async () => {
+    const out = {};
+    await go("#/add?mode=recognize");
+    await clickText("换一张").catch(() => {});
+    await sleep(300);
+    await setFile(realChart("比奇堡居民", "酷酷鱼02.jpg"));
+    await waitFor(`[...document.querySelectorAll('button')].some(b => b.innerText.trim() === '重新识别' && !b.disabled) && [...document.querySelectorAll('button[type=submit]')].some(b => b.innerText.includes('保存到图库'))`, 240000, "recognition done");
+    await sleep(800);
+    await waitFor(`document.querySelector('[data-white-ring-toggle]')`, 5000, "white ring toggle");
+    const h2 = async () => Number(String(await evaluate(`(() => { const row = [...document.querySelectorAll('main *')].find((el) => el.children.length >= 3 && /^\\s*H2\\b/.test(el.innerText) && el.querySelector('input')); return row ? row.querySelector('input').value : '-1'; })()`)).replace(/,/g, ''));
+    out.label = await evaluate(`document.querySelector('[data-white-ring]').innerText.replace(/\\s+/g, ' ').slice(0, 80)`);
+    out.on = await evaluate(`document.querySelector('[data-white-ring-toggle]').checked`);
+    // 用量表：网格数出 735 格的黑色不能被图例的错读（75）顶掉
+    const pageText = await evaluate(`document.querySelector('main').innerText`);
+    out.recon = (pageText.match(/按总数核对读数\s*\n?[^\n]*/)?.[0] ?? "").replace(/\s+/g, " ").slice(0, 160);
+    out.total = (pageText.match(/合计 \d+ 色\s*([\d,]+)/)?.[1] ?? "");
+    out.h7 = await evaluate(`(() => { const row = [...document.querySelectorAll('main *')].find((el) => el.children.length >= 3 && /^\\s*H7\\b/.test(el.innerText) && el.querySelector('input')); return row ? row.querySelector('input').value : null; })()`);
+    if (/735→75\b|155→1165/.test(pageText) || out.h7 !== "735") throw new Error("counts table wrong: " + JSON.stringify(out));
+    out.h2On = await h2();
+    await evaluate(`document.querySelector('[data-white-ring]').scrollIntoView({ block: 'center' })`);
+    await shot("61-white-ring-on");
+    await evaluate(`document.querySelector('[data-white-ring-toggle]').click()`);
+    await sleep(700);
+    out.off = await evaluate(`document.querySelector('[data-white-ring-toggle]').checked`);
+    out.h2Off = await h2();
+    await shot("62-white-ring-off");
+    await evaluate(`document.querySelector('[data-white-ring-toggle]').click()`);
+    await sleep(500);
+    out.h2Back = await h2();
+    if (out.on !== true || out.off !== false) throw new Error("toggle state wrong: " + JSON.stringify(out));
+    if (!(out.h2Off > out.h2On + 200) || out.h2Back !== out.h2On) throw new Error("H2 count did not follow the toggle: " + JSON.stringify(out));
+    await clickText("换一张").catch(() => {});
+    await sleep(300);
+    await go(recognizedHash || "#/gallery");
+    await sleep(300);
+    await evaluate(`[...document.querySelectorAll('.sheet button, dialog button')].find((b) => /放弃|不保存|离开/.test(b.innerText))?.click()`);
+    await waitFor(`[...document.querySelectorAll('button')].some(b => b.innerText.trim().startsWith('编辑格子'))`, 15000, "编辑格子 button");
+    await clickText("编辑格子");
+    await waitFor(`document.querySelector('.me [data-white-ring-apply]')`, 10000, "editor white ring button");
+    out.editorBtn = await evaluate(`(() => { const b = document.querySelector('.me [data-white-ring-apply]'); return b.innerText.trim() + (b.disabled ? ' (disabled)' : ''); })()`);
+    await clickText("取消").catch(() => {});
+    return JSON.stringify(out);
+  });
   checks.push({ check: "token contrast (light)", ok: true, detail: JSON.stringify(await evaluate(CONTRAST)) });
   await setViewport(390, 844, true);
-  for (const [hash, name] of [["#/", "m1-dashboard"], ["#/inventory", "m2-inventory"], ["#/add?mode=recognize", "m3-add"], ["#/add?mode=batch", "m8-batch"], ["#/gallery", "m4-gallery"], ["#/shopping", "m5-shopping"], ["#/purchase", "m5b-purchase"], ["#/insights", "m5c-insights"], ["#/works", "m5d-works"], ["#/settings", "m6-settings"]]) {
+  for (const [hash, name] of [["#/", "m1-dashboard"], ["#/inventory", "m2-inventory"], ["#/add?mode=recognize", "m3-add"], ["#/add?mode=batch", "m8-batch"], ["#/gallery", "m4-gallery"], ["#/shopping", "m5-shopping"], ["#/purchase", "m5b-purchase"], ["#/insights", "m5c-insights"], ["#/works", "m5d-works"], ["#/queue", "m5e-queue"], ["#/settings", "m6-settings"]]) {
     await step(`mobile ${hash}`, async () => { await go(hash); await shot(name); await noHorizontalScroll(hash); return "ok"; });
   }
 

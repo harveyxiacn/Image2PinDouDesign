@@ -1,0 +1,12 @@
+.sub-panel { margin: 16px 0; }
+.sub-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between; }
+.sub-title { min-width: 0; flex: 1 1 260px; }
+.sub-title p { margin: 2px 0 0; }
+.sub-btns { flex-wrap: wrap; gap: 8px; }
+.sub-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; }
+.sub-row { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--rule-soft); }
+.sub-pair { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.sub-text { flex: 1 1 200px; min-width: 0; font-size: var(--t-small); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.sub-done { flex: none; }
+.sub-undo { margin-left: 8px; }
+@media (pointer: coarse) { .sub-btns .btn, .sub-row .btn, .sub-undo { min-height: 44px; } }

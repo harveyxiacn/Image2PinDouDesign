@@ -77,3 +77,12 @@
   .table.shop-table tr.shop-done { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
   .table.shop-table tr.shop-done td { display: block; }
 }
+
+/* 已用相近色代替的行 */
+.shop-subnote { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; color: var(--leaf); font-weight: 600; font-size: var(--t-small); }
+.shop-subbed .shop-c-short, .shop-subbed .shop-c-need, .shop-subbed .shop-c-stock { opacity: 0.6; }
+@media (pointer: coarse) { .shop-subnote .btn { min-height: 44px; } }
+@media (max-width: 560px) { .shop-subnote { justify-content: flex-start; } }
+.shop-packtext { display: block; margin-top: 2px; font-size: var(--t-small); text-align: right; }
+.shop-packctl select.input { width: 100%; min-width: 0; text-overflow: ellipsis; }
+@media (max-width: 560px) { .shop-packtext { text-align: left; } .shop-packctl { grid-template-columns: minmax(0, 1fr); } }

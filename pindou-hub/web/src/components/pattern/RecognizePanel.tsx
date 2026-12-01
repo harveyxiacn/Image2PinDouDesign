@@ -8,6 +8,7 @@ import { METHOD_LABEL, totalOf, type Counts, type PatternStatus } from "../../li
 import type { Matrix } from "../../lib/matrix";
 import { comparableMismatchCount, gridCapacity, headerChecks, mismatchCount, reviewReasonsFor } from "../../lib/batch";
 import { checkSize } from "../../lib/recognize/sizecheck";
+import { setWhiteRing } from "../../lib/whiteRing";
 import { ALL_CODES, colorOf, managedCodes, normalizeCode, normalizeKitId } from "../../lib/palette";
 import { useData } from "../../lib/db";
 import { stockByCode } from "../../lib/inventory";
@@ -22,6 +23,7 @@ import AssistantTimeline from "./AssistantTimeline";
 import CountsEditor, { type CheckMap, type DiffMap } from "./CountsEditor";
 import SaveForm, { type SaveValues } from "./SaveForm";
 import MatrixView, { type MatrixTool } from "./MatrixView";
+import PerspectiveModal from "./PerspectiveModal";
 import { createPattern } from "./save";
 import "./pattern.css";
 import "./stitch.css";
@@ -69,6 +71,14 @@ function codesByFrequency(matrix: Matrix): string[] {
   return Object.keys(tally).sort((a, b) => (tally[b] ?? 0) - (tally[a] ?? 0) || a.localeCompare(b));
 }
 
+const RING_PREF_KEY = "pindou.dropWhiteRing";
+function loadRingPref(): boolean {
+  try { return localStorage.getItem(RING_PREF_KEY) !== "0"; } catch { return true; }
+}
+function saveRingPref(on: boolean) {
+  try { localStorage.setItem(RING_PREF_KEY, on ? "1" : "0"); } catch { /* 无痕模式 / 存储被禁用：只在本次有效 */ }
+}
+
 export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed, onSaved, onVerified, clearLabel = "换一张", onMulti }: {
   file: File | null; onFile: (f: File) => void; onClear: () => void;
   /** “用它生成图纸”：由页面切换到生成模式并保留这张图 */
@@ -85,6 +95,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
   const [pixels, setPixels] = useState<Pixels | null>(null);
   const [region, setRegion] = useState<Rect | null>(null);
   const [selecting, setSelecting] = useState(false);
+  const [perspectiveOpen, setPerspectiveOpen] = useState(false);
   const [ocr, setOcr] = useState(true);
   const [bgEmpty, setBgEmpty] = useState(true);
   const [cellCodes, setCellCodes] = useState(true);
@@ -92,7 +103,10 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
   const [rows, setRows] = useState("");
   const [steps, setSteps] = useState<AssistantStep[]>([]);
   const [running, setRunning] = useState(false);
-  const [result, setResult] = useState<AnalyzeResult | null>(null);
+  // 白色外圈：analyzePattern 已按“去掉”算好，这里只切换视图（不重新 OCR）；选择按设备记住
+  const [rawResult, setResult] = useState<AnalyzeResult | null>(null);
+  const [ringOn, setRingOn] = useState<boolean>(loadRingPref);
+  const result = useMemo(() => (rawResult ? setWhiteRing(rawResult, ringOn) : null), [rawResult, ringOn]);
   const [counts, setCounts] = useState<Counts>({});
   const [error, setError] = useState("");
   const [aiOn, setAiOn] = useState(false);
@@ -177,7 +191,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
       const forceRows = Number(opts.rows) > 0 ? Math.round(Number(opts.rows)) : null;
       setRanForced(forceCols != null || forceRows != null);
       const res = await analyzePattern(px, {
-        region: opts.region, ocr: opts.ocr || opts.cellCodes, legendOcr: opts.ocr, cellCodes: opts.cellCodes, treatBackgroundAsEmpty: opts.bgEmpty, forceCols, forceRows, signal: ctl.signal,
+        region: opts.region, ocr: opts.ocr || opts.cellCodes, legendOcr: opts.ocr, cellCodes: opts.cellCodes, treatBackgroundAsEmpty: opts.bgEmpty, forceCols, forceRows, signal: ctl.signal, dropWhiteRing: loadRingPref(),
         enhance: modeRef.current === "off" ? "off" : "auto", enhanced: modeRef.current === "off" ? null : enhRef.current,
         ocrSource: fullRef.current && fullRef.current.width > px.width ? fullRef.current : undefined,
         onProgress: (step) => setSteps((prev) => { const i = prev.findIndex((s) => s.id === step.id); return i < 0 ? [...prev, step] : prev.map((s, k) => (k === i ? step : s)); })
@@ -212,6 +226,12 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
   }, []);
 
   // 重新识别会清掉结果与手工改过的格子：有改动时先确认
+  const toggleRing = (on: boolean) => {
+    if (matrixDirty && !window.confirm("切换后会丢掉对格子的修改，继续吗？")) return;
+    saveRingPref(on);
+    setRingOn(on);
+    if (rawResult) { const next = setWhiteRing(rawResult, on); setCounts({ ...next.counts }); setSteps(next.steps); }
+  };
   const confirmDiscardEdits = () => !matrixDirty || window.confirm("重新识别会丢掉对格子的修改，继续吗？");
   const setHdMode = (m: HdMode) => {
     if (m === hdMode) return;
@@ -238,7 +258,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
       fullRef.current = full;
       pixelsRef.current = px; setPixels(px);
       const sd = seedRef.current;
-      if (sd) { setSteps(sd.result.steps); setResult(sd.result); setCounts({ ...sd.result.counts }); setForceChart(true); }
+      if (sd) { setSteps(sd.result.steps); setResult(sd.result); setCounts({ ...setWhiteRing(sd.result, loadRingPref()).counts }); setForceChart(true); }
       else {
         const ok = await prepare(px, tok);
         if (ok && alive) void run({ region: null, ocr, cellCodes, bgEmpty, cols: "", rows: "" });
@@ -248,7 +268,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [file]);
 
-  const hdApplied = !!enh && enh.method !== "none" && enh.scale > 1 && hdMode === "auto";
+  const hdApplied = !!enh && enh.method !== "none" && enh.scale > 1 && hdMode === "auto" && (!rawResult?.enhance || rawResult.enhance.applied);
   useEffect(() => {
     setHdBlob(null);
     if (!hdApplied || !enh) return;
@@ -445,15 +465,38 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
     setMatrixDirty(false);
     setVerified(false); setSavedOk(false);
   };
-  const startEditing = () => {
+  const startEditing = (initialTool: MatrixTool = "brush") => {
     if (!matrix) return;
     setView("restored");
     setEditing(true);
-    setTool("brush");
+    setTool(initialTool);
     setFocus(null);
     const codes = codesByFrequency(matrix);
     if (!brushCode || !codes.includes(brushCode)) setBrushCode(codes[0] ?? null);
     if (!sourceCode || !codes.includes(sourceCode)) setSourceCode(codes[0] ?? null);
+  };
+  // 一键清除非图例杂色（典型场景：空白底上的作者水印/文字被识别成图例里压根没有的色号）
+  const nonLegendCodes = useMemo(() => {
+    if (!matrix || !result?.legend?.counts) return [];
+    const legendSet = new Set(Object.keys(result.legend.counts).filter((c) => (result.legend!.counts[c] ?? 0) > 0));
+    if (legendSet.size === 0) return [];
+    const present = countMatrixColors(matrix);
+    return Object.keys(present).filter((c) => !legendSet.has(c) && (present[c] ?? 0) > 0);
+  }, [matrix, result?.legend]);
+
+  const clearNonLegendColors = () => {
+    if (!matrix || nonLegendCodes.length === 0) return;
+    const dropSet = new Set(nonLegendCodes);
+    const cells: MatrixCell[] = [];
+    for (let r = 0; r < matrix.length; r += 1) {
+      for (let c = 0; c < (matrix[r]?.length ?? 0); c += 1) {
+        const code = matrix[r][c];
+        if (code && dropSet.has(code)) cells.push({ r, c });
+      }
+    }
+    if (!cells.length) return;
+    applyCells(cells, null);
+    toast(`已清除 ${nonLegendCodes.length} 种非图例杂色/水印（共 ${fmt(cells.length)} 格），可撤销`);
   };
   const pickMatrixCode = (code: string | null) => {
     if (!code) { toast("这一格是空的；用橡皮可以清空其他格子"); return; }
@@ -532,15 +575,23 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
       <section className="stack">
         <div className="panel panel-pad stack">
           {matrix && !notChart ? (
-            <div className="row">
+            <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
               <div className="seg" role="group" aria-label="图片视图">
                 <button type="button" aria-pressed={view === "orig"} onClick={() => { setEditing(false); setView("orig"); }}>原图</button>
                 <button type="button" aria-pressed={view === "restored"} onClick={() => setView("restored")}>复原预览</button>
               </div>
-              {view === "restored" ? (
-                editing
-                  ? <span className="chip chip-amber">编辑中 · 已改 {fmt(changedCells)} 格</span>
-                  : <button type="button" className="btn btn-sm" onClick={startEditing}><Icon name="wand" size={14} />编辑格子</button>
+              {editing ? (
+                <span className="chip chip-amber">编辑中 · 已改 {fmt(changedCells)} 格</span>
+              ) : (
+                <>
+                  <button type="button" className="btn btn-sm" onClick={() => startEditing("brush")}><Icon name="edit" size={14} />编辑格子</button>
+                  <button type="button" className="btn btn-sm" onClick={() => startEditing("rect-erase")} title="拖动拉框一键擦除水印或多余区域"><Icon name="wand" size={14} />框选擦水印</button>
+                </>
+              )}
+              {nonLegendCodes.length > 0 ? (
+                <button type="button" className="btn btn-sm btn-ghost" onClick={clearNonLegendColors} title={`一键清空图例中不存在的色号（${nonLegendCodes.join("、")}），常用于清除水印杂色`}>
+                  清除非图例杂色({nonLegendCodes.length})
+                </button>
               ) : null}
             </div>
           ) : null}
@@ -552,6 +603,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
                     <button type="button" aria-pressed={tool === "pan"} onClick={() => setTool("pan")}>移动</button>
                     <button type="button" aria-pressed={tool === "brush"} onClick={() => setTool("brush")}>画笔</button>
                     <button type="button" aria-pressed={tool === "eraser"} onClick={() => setTool("eraser")}>橡皮</button>
+                    <button type="button" aria-pressed={tool === "rect-erase"} onClick={() => setTool("rect-erase")} title="拖动拉框一键清空区域内所有格子（去水印神器）">框选擦除</button>
                     <button type="button" aria-pressed={tool === "pick"} onClick={() => setTool("pick")}>取色</button>
                   </div>
                   <label className="field pt-edit-color"><span>画笔颜色</span>
@@ -595,8 +647,9 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
             <label className="pt-check"><input type="checkbox" checked={showBg} onChange={(e) => setShowBg(e.target.checked)} />显示去掉的背景（{fmt(bgCount)} 格，已套灰）</label>
           ) : null}
           {focus && !notChart && !editing ? <div className="row"><span className="chip chip-iron">高亮 {focus}</span><button type="button" className="btn btn-sm btn-ghost" onClick={() => setFocus(null)}>取消高亮</button></div> : null}
-          <div className="row">
+          <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
             <button className={`btn btn-sm${selecting ? " btn-primary" : ""}`} onClick={() => setSelecting((s) => !s)} aria-pressed={selecting}>{selecting ? "拖动框选中…" : "框选图纸区域"}</button>
+            <button type="button" className="btn btn-sm" data-perspective-open disabled={!pixels || running} onClick={() => setPerspectiveOpen(true)} title="拖动四个角点将斜拍或畸变图纸拉正后重新识别">📐 透视拉正</button>
             {region ? <button className="btn btn-sm btn-ghost" onClick={() => setRegion(null)}>清除框选</button> : null}
             <span className="spacer" />
             <button className="btn btn-sm btn-ghost" onClick={requestClear}>{clearLabel}</button>
@@ -643,11 +696,18 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
               <div className="row">
                 <span className="chip">{result.method === "none" ? "未识别到用量" : `采用：${METHOD_LABEL[result.method]}`}</span>
                 <span className={`chip ${verdictOk ? "chip-leaf" : "chip-amber"}`} data-testid="verdict-chip">
-                  {verdictOk ? "可直接用" : "建议对照原图核对"}
+                  {verdictOk ? "用量可直接用" : "建议核对用量"}
                   {result.cellCodesRead && result.cellCodeStats ? <span className="sr-only">格内色号 {result.cellCodeStats.cells != null && result.cellCodeStats.cellsTotal != null ? `${fmt(result.cellCodeStats.cells)}/${fmt(result.cellCodeStats.cellsTotal)} 格（${cellPct}%）` : `${result.cellCodeStats.read}/${result.cellCodeStats.clusters} 色`}</span> : null}
                 </span>
               </div>
             </div>
+            {result.method !== "none" && <p className="meta" style={{ margin: "0 12px 8px" }}>
+              {result.grid
+                ? result.cellCodesRead
+                  ? `格子位置按网格定位，格内文字提供了 ${result.cellCodeStats?.names?.length ?? result.cellCodeStats?.read ?? 0} 个色号作为配色依据。`
+                  : "格子颜色来自图像匹配，尚无格内文字佐证。按格拼之前请对照原图。"
+                : "只识别到用量，尚无逐格图纸。"}
+            </p>}
             <details className="rc-basis">
               <summary>查看依据</summary>
               <div className="row">
@@ -656,6 +716,18 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
                 <span className={`chip ${conf >= 80 ? "chip-leaf" : conf >= 50 ? "chip-amber" : "chip-iron"}`} title="综合颜色、图例差异、图上标注与网格容量；有疑点时最高 69%">整体可信度 {conf}%</span>
               </div>
             </details>
+            {result.whiteRing ? (
+              <div className="rc-ring" data-white-ring style={{ padding: "4px 12px 0" }}>
+                <label className="row" style={{ minHeight: 44, gap: 8, alignItems: "center", cursor: "pointer" }}>
+                  <input type="checkbox" data-white-ring-toggle checked={result.whiteRing.applied} onChange={(e) => toggleRing(e.target.checked)} style={{ width: 20, height: 20 }} />
+                  <span>去掉白色外圈（{fmt(result.whiteRing.total)} 格）</span>
+                </label>
+                <p className="meta" style={{ margin: 0 }}>
+                  {Object.entries(result.whiteRing.removed).map(([c, n]) => `${c} ${fmt(n)} 格`).join("、")}：人物轮廓外面一圈白豆（原图把它算作豆子）。
+                  {result.whiteRing.applied ? `去掉后外圈是黑色轮廓${result.whiteRing.headerDelta || result.whiteRing.statedDelta ? "，图上标注的总数已同步扣掉这一圈" : ""}。` : "现在保留着这一圈。"}
+                </p>
+              </div>
+            ) : null}
             {noticeList.slice(0, noticeShown).map((n) => n.node)}
             {noticeList.length > noticeShown ? (
               <details className="rc-more">
@@ -725,6 +797,19 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
           </div>
         ) : null}
       </section>
+      {perspectiveOpen && url && pixels ? (
+        <PerspectiveModal
+          url={url}
+          pixels={pixels}
+          fileName={file.name}
+          onClose={() => setPerspectiveOpen(false)}
+          onApply={(warpedFile) => {
+            setPerspectiveOpen(false);
+            toast("已完成透视拉正，正在重新识别…");
+            onFile(warpedFile);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

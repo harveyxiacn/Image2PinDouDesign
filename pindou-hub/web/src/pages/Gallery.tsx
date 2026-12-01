@@ -11,6 +11,7 @@ import { useFlip } from "../components/stock/useFlip";
 import PatternCard from "../components/pattern/PatternCard";
 import { StockRecolorAllSheet, useRecolorCount } from "../components/pattern/StockRecolor";
 import { startVerify } from "../lib/verifySession";
+import { addToBuildQueue } from "../components/queue/queueStore";
 import { FLAG_TAG } from "../lib/verifyQueue";
 import "../components/pattern/pattern.css";
 import "./Gallery.css";
@@ -95,6 +96,7 @@ export default function Gallery() {
   const [tag, setTag] = useState(route.query.get("tag") ?? "");
   const [view, setView] = useState<"grid" | "tag">(route.query.get("group") === "tag" ? "tag" : "grid");
   const [q, setQ] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [sort, setSort] = useState<Sort>("updated");
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -125,6 +127,9 @@ export default function Gallery() {
   };
   const changeTag = (t: string) => { setTag(t); remember(t, view); };
   const changeView = (v: "grid" | "tag") => { setView(v); remember(tag, v); };
+  // 手机上筛选项收在“筛选”里：有多少项不是默认值，显示在按钮上
+  const filterCount = (status !== "all" ? 1 : 0) + (verify !== "all" ? 1 : 0) + (tag ? 1 : 0) + (sort !== "updated" ? 1 : 0) + (view !== "grid" ? 1 : 0);
+  const clearFilters = () => { setStatus("all"); setVerify("all"); setSort("updated"); setTag(""); setView("grid"); remember("", "grid"); };
 
   const tags = useMemo(() => Array.from(new Set(data.patterns.filter((p) => !p.deleted).flatMap((p) => p.tags))).sort(), [data.patterns]);
   const flaggedCount = useMemo(() => data.patterns.filter((p) => !p.deleted && p.tags.includes(FLAG_TAG)).length, [data.patterns]);
@@ -206,11 +211,11 @@ export default function Gallery() {
           </div>
           {unverifiedCount > 0 && tab === "patterns" ? (
             <button className="btn btn-primary" data-verify-start onClick={() => { startVerify(verifyScope); navigate("/verify"); }} title="一张一张对照原图，快速标记没问题 / 有问题">
-              <Icon name="check" />快速核对 {verifyN} 张
+              <Icon name="check" /><span className="ga-vh">快速</span>核对 {verifyN} 张
             </button>
           ) : null}
           <a className="btn" href="#/works" data-gallery-works>作品集</a>
-          <a className="btn btn-iron" href="#/add"><Icon name="plus" />添加</a>
+          <a className="btn btn-iron ga-add" href="#/add"><Icon name="plus" /><span className="ga-vh-m">添加</span></a>
         </div>
       </div>
       <div className="sr-only" role="status" aria-live="polite">{say}</div>
@@ -245,6 +250,10 @@ export default function Gallery() {
           <>
             <div className="ga-filters">
               <input className="input" type="search" placeholder="搜索名称或标签" title="搜索（按 / 跳到这里）" data-quick-search value={q} onChange={(e) => setQ(e.target.value)} aria-label="搜索" />
+              <button type="button" className="btn ga-filter-btn" aria-expanded={filtersOpen} aria-controls="ga-fold" data-gallery-filter-toggle onClick={() => setFiltersOpen((o) => !o)}>
+                筛选{filterCount > 0 ? <span className="ga-badge" aria-label={`，已设 ${filterCount} 项`}>{filterCount}</span> : null}
+              </button>
+              <div className={`ga-fold${filtersOpen ? " is-open" : ""}`} id="ga-fold">
               <select className="select" value={status} onChange={(e) => setStatus(e.target.value as PatternStatus | "all")} aria-label="状态">
                 <option value="all">全部状态</option>
                 {(Object.keys(STATUS_LABEL) as PatternStatus[]).map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
@@ -270,6 +279,8 @@ export default function Gallery() {
               <div className="seg" role="group" aria-label="显示方式">
                 <button aria-pressed={view === "grid"} onClick={() => changeView("grid")}>全部</button>
                 <button aria-pressed={view === "tag"} onClick={() => changeView("tag")}>按标签分组</button>
+              </div>
+              {filterCount > 0 ? <button type="button" className="btn btn-ghost ga-clear" data-gallery-filter-clear onClick={clearFilters}>清除筛选</button> : null}
               </div>
               <button className="btn" aria-pressed={selecting} onClick={() => (selecting ? exitSelect() : setSelectMode(true))}><Icon name="check" />{selecting ? "完成选择" : "选择"}</button>
             </div>
@@ -307,6 +318,7 @@ export default function Gallery() {
           <button className="btn btn-sm" disabled={!chosen.length} onClick={() => void run(() => bulkSetVerified(chosen))}>标记已核对</button>
           <button className="btn btn-sm" disabled={!chosen.length} onClick={() => changeStatus("planned")}>设为计划拼</button>
           <button className="btn btn-sm" disabled={!chosen.length} onClick={() => changeStatus("idea")}>设为收藏</button>
+          <button className="btn btn-sm" data-add-to-queue disabled={!chosen.length} onClick={() => void addToBuildQueue(chosen)}>加入接下来拼</button>
           <button className="btn btn-sm" disabled={!chosen.length} onClick={() => setTagSheet(true)}>加标签</button>
           <button className="btn btn-sm ga-del" disabled={!chosen.length} onClick={() => void run(() => bulkDelete(chosen))}><Icon name="trash" />删除</button>
           </div>

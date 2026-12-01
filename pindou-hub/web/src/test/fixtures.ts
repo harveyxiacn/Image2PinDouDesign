@@ -1,7 +1,7 @@
 // 合成图纸构造器（测试用）：非整数格距、网格线/粗线、文字块、标题/图例带、噪点。
 import { MARD_PALETTE } from "@engine/palette";
 import { deflateSync, inflateSync } from "node:zlib";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -340,18 +340,20 @@ export function createNodeOcrBackend() {
     log,
     async recognize(input: PixelSource | { width: number; height: number }, _signal: AbortSignal | undefined, opts: { scale?: number; psm?: string; whitelist?: string }) {
       const source = input as PixelSource; // node 下只会传 PixelSource（没有 canvas）
-      const scale = opts.scale ?? 1;
+      const scale = opts.scale ?? (process.env.PH_OCR_SCALE === "auto" && Math.max(source.width, source.height) < 1600 ? 2 : 1); // PH_OCR_SCALE=auto：与浏览器默认一致（评测对照开关）
       const img = upscaleBilinear(source, scale);
       // tesseract 对极端长宽比 / 过大图会在 worker 线程里抛未捕获错误，直接拒绝
       if (img.width < 4 || img.height < 4 || img.width > 12000 || img.height > 30000 || img.height / img.width > 120) throw new Error(`图像尺寸不适合识别 ${img.width}x${img.height}`);
       const slot = await acquire();
       try {
         if (!slot.w) {
+          const cacheDir = mkdtempSync(join(tmpdir(), "ph-ocr-"));
+          (slot as { cacheDir?: string }).cacheDir = cacheDir;
           slot.w = (async () => {
             const mod = await import("tesseract.js");
             const langPath = fileURLToPath(new URL("../../public/ocr/", import.meta.url));
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            return (mod as any).createWorker("eng", 1, { langPath, gzip: true, cachePath: mkdtempSync(join(tmpdir(), "ph-ocr-")), logger: () => {}, errorHandler: () => {} });
+            return (mod as any).createWorker(process.env.PH_OCR_LANG || "eng", 1, { langPath, gzip: true, cachePath: cacheDir, logger: () => {}, errorHandler: () => {} });
           })();
         }
         const worker = await slot.w;
@@ -372,7 +374,19 @@ export function createNodeOcrBackend() {
       } finally { release(slot); }
     },
     async terminate() {
-      for (const x of slots) { if (x.w) { const p = x.w; x.w = null; x.key = ""; try { await (await p).terminate(); } catch { /* 忽略 */ } } }
+      for (const x of slots) {
+        if (x.w) {
+          const p = x.w;
+          x.w = null;
+          x.key = "";
+          try { await (await p).terminate(); } catch { /* 忽略 */ }
+        }
+        const dir = (x as { cacheDir?: string }).cacheDir;
+        if (dir) {
+          (x as { cacheDir?: string }).cacheDir = undefined;
+          try { rmSync(dir, { recursive: true, force: true }); } catch { /* 忽略 */ }
+        }
+      }
     }
   };
 }

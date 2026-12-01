@@ -38,6 +38,11 @@ export type ReconcileResult = {
 const sumOf = (c: Counts) => Object.values(c).reduce((a, b) => a + b, 0);
 const near = countsNear;
 
+/** 按总数挑读数时，图例读数相对网格数的合理范围：网格数出 ≥ 20 格的色号，图例读数要在它的 0.6–1.6 倍之间才算候选。 */
+export const PLAUSIBLE_MIN_GRID = 20;
+export const PLAUSIBLE_LOW = 0.6;
+export const PLAUSIBLE_HIGH = 1.6;
+
 /** 在每个“有争议”色号的候选值里找合计最接近 total 的组合（最多评估 maxEval 种）。cost：偏离当前值的代价，平手取小者。 */
 export function fitToTotal(
   base: Counts,
@@ -94,9 +99,12 @@ export function reconcileCounts(inp: ReconcileInput): ReconcileResult {
       const l = leg.get(code), g = grid[code];
       const vals = new Map<number, number>();
       vals.set(cur[code], 0);
+      // 网格已经数出这个色号有一定数量时，图例读数只有在量级上说得通才能当候选：
+      // “735 读成 75”“155 读成 1165”这种差了几倍的读数是 OCR 丢字 / 多字，不能因为合计凑巧等于总数就采用。
+      const plausible = (v: number) => g === undefined || g < PLAUSIBLE_MIN_GRID || (v >= g * PLAUSIBLE_LOW && v <= g * PLAUSIBLE_HIGH);
       if (l) {
-        vals.set(l.count, Math.min(vals.get(l.count) ?? 9, 0.5));
-        (l.alts ?? []).forEach((a, i) => vals.set(a, Math.min(vals.get(a) ?? 9, 1 + i * 0.2)));
+        if (plausible(l.count)) vals.set(l.count, Math.min(vals.get(l.count) ?? 9, 0.5));
+        (l.alts ?? []).filter(plausible).forEach((a, i) => vals.set(a, Math.min(vals.get(a) ?? 9, 1 + i * 0.2)));
       }
       if (g !== undefined && g > 0) vals.set(g, Math.min(vals.get(g) ?? 9, 1.5));
       // 只有读数确实有分歧的色号才参与（避免所有色号都带 3 个候选而组合爆炸）

@@ -1,0 +1,4 @@
+/* 加入接下来拼按钮（图纸详情、下一张拼什么共用）。 */
+.qa-btn { white-space: nowrap; }
+.nu-item > .qa-btn { grid-column: 1; justify-self: start; min-height: 36px; }
+@media (pointer: coarse) { .nu-item > .qa-btn { min-height: 44px; } }

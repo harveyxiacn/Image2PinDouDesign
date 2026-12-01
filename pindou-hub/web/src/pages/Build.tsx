@@ -429,6 +429,24 @@ export default function Build({ id }: { id: string }) {
             <b>{describeRow(rowY, rowXs)}</b>
             <small>本行 {rowXs.length} 颗，已拼 {rowDone}</small>
           </div>
+          <button
+            type="button"
+            className="btn btn-sm"
+            title="语音播报本行色号与格位（解放双眼防看串行）"
+            onClick={() => {
+              if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+                setNote("当前浏览器不支持语音播报");
+                return;
+              }
+              window.speechSynthesis.cancel();
+              const text = `${cur?.code ?? ""}，${describeRow(rowY, rowXs)}，共 ${rowXs.length} 颗`;
+              const utter = new SpeechSynthesisUtterance(text);
+              utter.lang = "zh-CN";
+              window.speechSynthesis.speak(utter);
+            }}
+          >
+            🔊 报豆
+          </button>
           <button type="button" className="btn btn-sm" onClick={finishRow}>{rowDone === rowXs.length ? "取消本行" : "本行拼完"}</button>
           <button type="button" className="btn btn-sm" onClick={() => stepRow(1)} disabled={rowIdx >= rows.length - 1}>下一行</button>
         </div>

@@ -141,6 +141,11 @@ describe("queue reducer", () => {
 });
 
 describe("classify / headerChecks", () => {
+  it("sends dense thumbnail grids without text evidence to review", () => {
+    const grid = result({ method: "grid", source: { width: 440, height: 512 } });
+    expect(classify(grid).reasons.join()).toContain("用原图核对");
+    expect(classify({ ...grid, source: { width: 880, height: 1024 } }).review).toBe(false);
+  });
   it("flags low confidence, legend/grid mismatch, header disagreement, palette warning", () => {
     expect(classify(result())).toMatchObject({ state: "done", review: false });
     expect(classify(result({ confidence: 0.4 })).review).toBe(true);

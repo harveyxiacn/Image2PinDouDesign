@@ -309,6 +309,8 @@ export type GlyphReadOptions = {
   whitelist?: string;
   /** 图例写明的各色号数量（用来给“擦掉离群墨迹格”封顶） */
   legendCounts?: Record<string, number> | null;
+  /** 近白色号处理的结果摘要（供界面写步骤说明 / 标记需要核对的色号） */
+  onNearInfo?: (info: NearInfo) => void;
 };
 
 /**
@@ -487,7 +489,7 @@ function glyphWidthFrac(lum: Lum, grid: GlyphGrid, f: number, reading: GridReadi
  * 组内有字格 ≥ 12 个。字形太小、OCR 读不出时，字数（平均字形的宽度，用已读出的色号簇标定两字 / 三字的宽度）加颜色就能定色号。
  * votes：已读出的簇 → 色号（用来标定字宽）。
  */
-export function readNearColorCells(
+function readNearByGlyph(
   hi: PixelSource, f: number, grid: GlyphGrid, reading: GridReading, votes: Record<number, string>,
   opts: GlyphReadOptions
 ): Record<number, string> {
@@ -651,5 +653,170 @@ export function outlierInkCells(hi: PixelSource, f: number, grid: GlyphGrid, rea
     }
     for (const t of bad) out.push(used[t]);
   }
+  return out;
+}
+
+// ── 近白色号：按“格子纸色”校正 ──
+// 低清图 / 小字图里，字形读不出（H2 与 H9 都是两个字，只差一个字符），簇平均色又被格内的字压暗、不同色号的碎簇混在一起。
+// 但每格中位颜色（字是细笔画，中位数就是格子底色）仍然分得开：H2 ≈ 白、H9 ≈ 浅灰、H12 ≈ 象牙、H19 ≈ 米色。
+// 做法：用已命名的大色号标定整张图的偏色（图片整体偏暗 / 偏黄），再把每个近白格的纸色与“图例近白色号 + 色卡里别的近白色”逐个比，
+// 只有“明显更像另一个色号”的格子才改名；图例里没有的色号必须攒够一定格数才算数（防水印 / 阴影造出假色号）。
+
+export type NearInfo = {
+  /** 参与判断的近白有字格数 */
+  cells: number;
+  /** 被改名的格数 */
+  changed: number;
+  /** 按纸色新发现的、图例里没有的色号 → 格数 */
+  found: Record<string, number>;
+  /** 近白色号里字形读不出、只能靠颜色区分的色号（建议核对） */
+  colorOnly: string[];
+  /** 字形标定失败（字太小）的原因 */
+  glyphFailed: boolean;
+};
+
+const NEAR_L = 85, NEAR_C = 12;
+const nearRgbDist = (a: { r: number; g: number; b: number }, b: { r: number; g: number; b: number }) => Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b);
+
+/** 一格内部（去掉边缘 12%）每个通道的中位数。 */
+export function cellPaperRgb(hi: PixelSource, f: number, grid: GlyphGrid, cell: number): { r: number; g: number; b: number } | null {
+  const pw = grid.pitchX * f, ph = grid.pitchY * f;
+  if (pw < 3 || ph < 3) return null;
+  const ox = (grid.x0 + (cell % grid.cols) * grid.pitchX) * f, oy = (grid.y0 + Math.floor(cell / grid.cols) * grid.pitchY) * f;
+  const xa = Math.max(0, Math.ceil(ox + 0.12 * pw)), xb = Math.min(hi.width - 1, Math.floor(ox + 0.88 * pw));
+  const ya = Math.max(0, Math.ceil(oy + 0.12 * ph)), yb = Math.min(hi.height - 1, Math.floor(oy + 0.88 * ph));
+  if (xb < xa || yb < ya) return null;
+  const R: number[] = [], G: number[] = [], B: number[] = [];
+  for (let y = ya; y <= yb; y += 1) for (let x = xa; x <= xb; x += 1) { const o = (y * hi.width + x) * 4; R.push(hi.data[o]); G.push(hi.data[o + 1]); B.push(hi.data[o + 2]); }
+  return { r: median(R), g: median(G), b: median(B) };
+}
+
+/**
+ * 近白格按纸色校正。out：glyph 阶段已定的 格 → 色号（会被原地修改）。返回诊断摘要。
+ */
+export function refineNearByPaper(
+  hi: PixelSource, f: number, grid: GlyphGrid, reading: GridReading, out: Record<number, string>, opts: GlyphReadOptions
+): NearInfo {
+  const info: NearInfo = { cells: 0, changed: 0, found: {}, colorOnly: [], glyphFailed: false };
+  const allowed = opts.allowed ?? [];
+  if (allowed.length < 3 || !reading.clusters || !reading.cellInk || !reading.cellCluster) return info;
+  const pal = new Map(MARD_PALETTE.map((p) => [p.code, p]));
+  // 标称色以色卡为准；图例色块实测色只在与色卡接近（≤ 12）时才采用（色块取色偏了就不可信，不能因此把一个蓝色号当成白色）
+  const nominal = (code: string) => {
+    const p = pal.get(code)?.rgb ?? null, lc = opts.legendColors?.[code] ?? null;
+    return lc && (!p || nearRgbDist(lc, p) <= 12) ? lc : p;
+  };
+  const isNear = (rgb: { r: number; g: number; b: number }) => { const l = rgbToLab(rgb); return l.l >= NEAR_L && Math.hypot(l.a, l.b) <= NEAR_C; };
+  const legendNear = allowed.filter((c) => { const p = pal.get(c)?.rgb; const n = nominal(c); return p && n && isNear(p) && isNear(n); });
+  if (!legendNear.length) return info;
+  const inLegend = new Set(allowed);
+  const pool: Array<{ code: string; rgb: { r: number; g: number; b: number }; extra: boolean }> = legendNear.map((c) => ({ code: c, rgb: nominal(c)!, extra: false }));
+  for (const p of MARD_PALETTE) if (!inLegend.has(p.code) && isNear(p.rgb)) pool.push({ code: p.code, rgb: p.rgb, extra: true });
+  const nearSet = new Set(legendNear);
+  // 有字的近白格：当前叫法 = glyph 阶段结果，否则簇的叫法
+  type Cell = { i: number; cur: string; paper: { r: number; g: number; b: number } };
+  const cells: Cell[] = [];
+  for (const c of reading.clusters) {
+    if (c.empty) continue;
+    for (const i of c.cells) {
+      if (!reading.cellInk[i] || reading.backgroundMask?.[i]) continue;
+      const cur = out[i] ?? c.code ?? c.colorCode;
+      if (out[i] === "" || !cur || !nearSet.has(cur)) continue;
+      const paper = cellPaperRgb(hi, f, grid, i);
+      if (paper) cells.push({ i, cur, paper });
+    }
+  }
+  info.cells = cells.length;
+  if (cells.length < 24) return info;
+  // 标定整体偏色：每个大色号（≥ 30 格）的纸色中位数 − 标称色，再取各通道中位数
+  const by = new Map<string, Cell[]>();
+  for (const c of cells) by.set(c.cur, [...(by.get(c.cur) ?? []), c]);
+  const offs: Array<{ r: number; g: number; b: number }> = [];
+  for (const [code, cs] of by) {
+    if (cs.length < 30) continue;
+    const nm = nominal(code)!;
+    offs.push({ r: median(cs.map((c) => c.paper.r)) - nm.r, g: median(cs.map((c) => c.paper.g)) - nm.g, b: median(cs.map((c) => c.paper.b)) - nm.b });
+  }
+  if (!offs.length) return info;
+  const off = { r: median(offs.map((o) => o.r)), g: median(offs.map((o) => o.g)), b: median(offs.map((o) => o.b)) };
+  // 第一步：只在图例近白色号之间改名。只有“明显更像另一个色号”才改（最近 ≤ 9、不到当前叫法距离的一半、且领先第二名 ≥ 3）
+  const legPool = pool.filter((p) => !p.extra);
+  // 图例里的近白色号在格子里几乎没有支持（如把 H9 读成 H8）：只有这种情况才允许“发现”图例以外的近白色号，
+  // 否则零星偏灰 / 偏亮的格子（水印、阴影、渐变）会被硬安上一个图例里没有的色号
+  const support = (code: string) => cells.filter((c) => c.cur === code).length;
+  const hasUnsupported = legendNear.some((c) => support(c) < Math.max(3, Math.round(0.01 * cells.length)));
+  const newName = new Map<number, string>();
+  const cal = new Map<number, { r: number; g: number; b: number }>();
+  const unexplained: Cell[] = [];
+  for (const c of cells) {
+    const q = { r: c.paper.r - off.r, g: c.paper.g - off.g, b: c.paper.b - off.b };
+    cal.set(c.i, q);
+    const ds = legPool.map((p) => ({ p, d: nearRgbDist(q, p.rgb) })).sort((x, y) => x.d - y.d);
+    const best = ds[0], second = ds[1];
+    if (best.d > 11) { unexplained.push(c); continue; }
+    // 图例近白色号之间互相改名：只在图例里有近白色号在格子里没有支持（图例读错的迹象）时做，且要求当前叫法离得很远、改后很贴
+    if (!hasUnsupported || best.p.code === c.cur) continue;
+    const dCur = ds.find((x) => x.p.code === c.cur)?.d ?? Infinity;
+    if (best.d <= 9 && dCur >= 13 && best.d <= 0.5 * dCur && (!second || second.d - best.d >= 3)) newName.set(c.i, best.p.code);
+  }
+  // 第二步：图例近白色号都解释不了的格子（如图例把 H9 读成 H8，格子其实是浅灰）：按纸色成团，
+  // 团的平均色去色卡里找最近的近白色号；团太小 / 太零散当噪声（水印 / 阴影）不算
+  const minExtra = Math.max(12, Math.round(0.02 * cells.length));
+  const used = new Set<number>();
+  const order = [...unexplained].sort((x, y) => x.i - y.i);
+  const near = (c: Cell, ctr: { r: number; g: number; b: number }) => nearRgbDist(cal.get(c.i)!, ctr) <= 6;
+  const named: Array<{ code: string; rgb: { r: number; g: number; b: number } }> = [];
+  for (let round = 0; round < 6; round += 1) {
+    // 种子 = 周围（半径 6）最密的点
+    let seed: Cell | null = null, bn = 0;
+    for (const c of order) {
+      if (used.has(c.i)) continue;
+      const n = order.reduce((t, o) => t + (!used.has(o.i) && near(o, cal.get(c.i)!) ? 1 : 0), 0);
+      if (n > bn) { bn = n; seed = c; }
+    }
+    if (!seed || bn < minExtra) break;
+    let center = cal.get(seed.i)!;
+    let members: Cell[] = [];
+    for (let it = 0; it < 4; it += 1) {
+      members = order.filter((c) => !used.has(c.i) && near(c, center));
+      if (!members.length) break;
+      center = { r: members.reduce((t, c) => t + cal.get(c.i)!.r, 0) / members.length, g: members.reduce((t, c) => t + cal.get(c.i)!.g, 0) / members.length, b: members.reduce((t, c) => t + cal.get(c.i)!.b, 0) / members.length };
+    }
+    for (const m of members) used.add(m.i);
+    if (members.length < minExtra) continue;
+    // 团的平均色很准（几十格平均），最近 ≤ 4 就够；否则要明显领先第二名
+    const ds = pool.map((p) => ({ p, d: nearRgbDist(center, p.rgb) })).sort((x, y) => x.d - y.d);
+    if (hasUnsupported && ds[0].d <= 7 && (ds[0].d <= 4 || !ds[1] || ds[1].d - ds[0].d >= 2.5)) {
+      named.push({ code: ds[0].p.code, rgb: ds[0].p.rgb });
+      for (const m of members) newName.set(m.i, ds[0].p.code);
+    }
+  }
+  // 团边缘的零散格：离某个已命名色号 ≤ 10 就并进去
+  for (const c of order) {
+    if (used.has(c.i) && newName.has(c.i)) continue;
+    const q = cal.get(c.i)!;
+    const hit = named.map((n) => ({ n, d: nearRgbDist(q, n.rgb) })).sort((x, y) => x.d - y.d)[0];
+    if (hit && hit.d <= 10) newName.set(c.i, hit.n.code);
+  }
+  for (const [i, code] of newName) {
+    out[i] = code;
+    info.changed += 1;
+    if (!inLegend.has(code)) info.found[code] = (info.found[code] ?? 0) + 1;
+  }
+  return info;
+}
+
+/** 近白色号逐格定色号：先按字形（字数）分，再按纸色校正。 */
+export function readNearColorCells(
+  hi: PixelSource, f: number, grid: GlyphGrid, reading: GridReading, votes: Record<number, string>,
+  opts: GlyphReadOptions
+): Record<number, string> {
+  const out = readNearByGlyph(hi, f, grid, reading, votes, opts);
+  // 字形这条路“适用”（图例里有字数不同的近白色号）却一格都没读出来 = 字太小
+  const nearLens = new Set((opts.allowed ?? []).filter((c) => { const n = opts.legendColors?.[c] ?? MARD_PALETTE.find((p) => p.code === c)?.rgb; if (!n) return false; const l = rgbToLab(n); return l.l >= NEAR_L && Math.hypot(l.a, l.b) <= NEAR_C; }).map((c) => c.length));
+  const glyphFailed = nearLens.size >= 2 && Object.keys(out).length === 0;
+  const info = refineNearByPaper(hi, f, grid, reading, out, opts);
+  info.glyphFailed = glyphFailed && info.cells >= 24;
+  opts.onNearInfo?.(info);
   return out;
 }

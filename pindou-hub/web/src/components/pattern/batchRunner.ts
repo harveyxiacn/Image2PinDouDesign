@@ -4,6 +4,8 @@ import { analyzePattern } from "../../lib/recognize/assistant";
 import type { AnalyzeResult } from "../../lib/recognize/types";
 import { imageContentId, loadPixelSource, saveImage } from "../../lib/images";
 import { getSnapshot } from "../../lib/db";
+import { colorOf } from "../../lib/palette";
+import { aiVision, hubInfo } from "../../lib/sync";
 import { reduceBatch, nextWaiting, savedName, type BatchAction, type BatchItem } from "../../lib/batch";
 import type { PatternStatus } from "../../lib/model";
 import { createPattern } from "./save";
@@ -20,6 +22,28 @@ export const useBatch = () => useSyncExternalStore(batchStore.subscribe, batchSt
 
 let current: { id: string; ctl: AbortController } | null = null;
 let pumping = false;
+
+function sanitizeAiCounts(raw: Record<string, number> | undefined): Record<string, number> {
+  if (!raw || typeof raw !== "object") return {};
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const code = k.trim().toUpperCase();
+    const n = Math.round(Number(v));
+    if (colorOf(code) && Number.isFinite(n) && n > 0 && n < 500_000) {
+      out[code] = n;
+    }
+  }
+  return out;
+}
+
+function fileToBase64(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(new Error("读取图片失败"));
+    reader.readAsDataURL(file);
+  });
+}
 
 /** 队列里只保留展示和保存要用的字段，释放簇/墨迹等大数组 */
 function slim(res: AnalyzeResult): AnalyzeResult {
@@ -49,7 +73,39 @@ async function runOne(it: BatchItem) {
       ocrSource: full && full.width > px.width ? full : undefined,
       onProgress: (step) => batchStore.dispatch({ type: "step", id: it.id, step })
     });
-    if (!ctl.signal.aborted) batchStore.dispatch({ type: "finish", id: it.id, result: slim(res) });
+    // 低置信度或未读出色号时，若本地 Hub 配置了视觉模型（Ollama / OpenAI Vision），自动触发二次复核。
+    let finalRes = res;
+    if (!ctl.signal.aborted && (res.confidence < 0.72 || Object.keys(res.counts).length === 0)) {
+      try {
+        const info = await hubInfo();
+        if (info?.ai?.available && !ctl.signal.aborted) {
+          batchStore.dispatch({
+            type: "step",
+            id: it.id,
+            step: { id: "ai-vision", label: "视觉模型复核", status: "ok", detail: `置信度偏低，自动调用 ${info.ai.model} 复核…` }
+          });
+          const b64 = await fileToBase64(it.file);
+          const hint = Object.keys(res.counts).length ? `启发式初判：${JSON.stringify(res.counts)}` : "";
+          const ai = await aiVision(b64, hint);
+          const aiCounts = sanitizeAiCounts(ai.result?.counts);
+          if (Object.keys(aiCounts).length > 0 && !ctl.signal.aborted) {
+            finalRes = {
+              ...res,
+              counts: aiCounts,
+              method: "ai",
+              confidence: Math.max(res.confidence, 0.78),
+              steps: [
+                ...res.steps,
+                { id: "ai-vision", label: "视觉模型复核", status: "ok", detail: `${ai.model} 自动复核完成：${Object.keys(aiCounts).length} 色` }
+              ]
+            };
+          }
+        }
+      } catch {
+        // AI 复核失败不影响本地启发式结果
+      }
+    }
+    if (!ctl.signal.aborted) batchStore.dispatch({ type: "finish", id: it.id, result: slim(finalRes) });
   } catch (e) {
     if (!ctl.signal.aborted) batchStore.dispatch({ type: "fail", id: it.id, error: e instanceof Error ? e.message : "识别失败" });
   } finally {

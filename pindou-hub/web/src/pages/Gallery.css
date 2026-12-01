@@ -1,6 +1,23 @@
 .ga-filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; }
 .ga-filters .input { flex: 1 1 160px; max-width: 320px; }
 .ga-filters .select { flex: 0 1 auto; }
+.ga-fold { display: contents; }
+.ga-filter-btn { display: none; }
+.ga-badge { display: inline-grid; place-items: center; min-width: 20px; height: 20px; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--iron); color: var(--paper-lift); font-size: var(--t-small); font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (max-width: 560px) {
+  .ga-filters { flex-wrap: wrap; gap: 8px; }
+  .ga-filters .input { flex: 1 1 0; min-width: 0; max-width: none; }
+  .ga-filter-btn { display: inline-flex; align-items: center; flex: 0 0 auto; }
+  .ga-fold { display: none; flex: 1 1 100%; order: 3; flex-wrap: wrap; gap: 8px; padding: 10px; border: 1px solid var(--rule-soft); border-radius: var(--r-panel); background: var(--paper-sunk); }
+  .ga-fold.is-open { display: flex; }
+  .ga-fold .select { flex: 1 1 140px; min-width: 0; }
+  .ga-fold .seg { flex: 1 1 100%; }
+  .ga-fold .seg button { flex: 1; }
+  .ga-fold .ga-clear { flex: 1 1 100%; }
+  /* 顶部操作行：标签页 + 核对 + 作品集 + 添加（只剩图标）尽量一行 */
+  .ga-vh, .ga-vh-m { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .ga-add { padding-left: 12px; padding-right: 12px; min-width: 44px; justify-content: center; }
+}
 .ga-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 16px; }
 .ga-tile { overflow: hidden; display: flex; flex-direction: column; }
 .ga-tile .row { padding: 10px 12px; }

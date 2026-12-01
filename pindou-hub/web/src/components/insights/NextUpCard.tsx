@@ -19,6 +19,7 @@ export function NextUpCard() {
         <span className="nu-body">
           <span className="nu-name">{top.name}{top.copies > 1 ? <span className="meta"> ×{top.copies}</span> : null}{top.group === "idea" ? <span className="chip nu-best">收藏</span> : null}</span>
           <span className="nu-why" data-nextup-why>{top.why}</span>
+          <span className="meta">预计用 {fmt(top.needed)} 颗（含损耗） · {top.group === "planned" ? "已列入计划" : "选做后消耗"}</span>
         </span>
       </a>
       {top.surplusTop.length ? (

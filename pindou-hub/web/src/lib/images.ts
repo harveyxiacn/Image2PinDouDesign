@@ -1,4 +1,5 @@
 // 本地图库：图片按内容 SHA-256 存进 IndexedDB，元数据进 images 集合并同步到 Hub。
+import { decodeJpegPixels, downscaleArea } from "./jpegDecode";
 import type { PixelSource } from "@engine/types";
 import { exportRecords, getBlob, getSnapshot, putBlob, putRecords, softDelete } from "./db";
 import { unusedImageIds } from "./imageRefs";
@@ -187,6 +188,9 @@ async function dims(blob: Blob): Promise<{ width: number; height: number }> {
 
 /** 解码成 RGBA 像素（识别 / 生成图纸用），长边不超过 maxDim。 */
 export async function loadPixelSource(blob: Blob, maxDim = 2400): Promise<PixelSource> {
+  // JPEG 用与识别引擎调参相同的解码器 jpeg-js（浏览器解码器的像素差会让阈值翻转）；失败/不适合则走下面的浏览器路径
+  const jp = await decodeJpegPixels(blob);
+  if (jp) return downscaleArea(jp, maxDim);
   const bitmap = await decode(blob);
   try {
     const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));

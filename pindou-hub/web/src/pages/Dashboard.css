@@ -2,6 +2,8 @@
 .dash-hero { display: grid; grid-template-columns: minmax(0, 1fr) 280px; overflow: hidden; }
 .dash-hero-list { padding: 4px 0; min-width: 0; }
 .dash-hero-buy { display: flex; flex-direction: column; justify-content: center; gap: 10px; padding: 20px; border-left: 1px solid var(--rule-soft); }
+.dash-buy-beads { color: var(--ink-2); }
+.dash-buy-beads b { color: var(--ink); font-weight: 600; }
 .dash-hero-buy .big { font-size: var(--t-display); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
 @media (max-width: 820px) {
   .dash-hero { grid-template-columns: 1fr; }

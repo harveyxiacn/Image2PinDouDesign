@@ -20,7 +20,9 @@ import { parseTags } from "../components/pattern/SaveForm";
 import { WorkFields, draftToInput, newDraft, type WorkDraft } from "../components/worklog/WorkFields";
 import { WorkPanel } from "../components/worklog/WorkPanel";
 import { StockRecolorCard } from "../components/pattern/StockRecolor";
+import { AddToQueueButton } from "../components/queue/AddToQueueButton";
 import { completedPattern, withCompletionUndone } from "../lib/worklog";
+import { estimatePatternCost } from "../lib/patternCost";
 import { releaseImages } from "../lib/images";
 import "../components/pattern/pattern.css";
 import "./PatternDetail.css";
@@ -53,6 +55,7 @@ export default function PatternDetail({ id }: { id: string }) {
   const inventoryReady = !!data.prefs.inventoryStartedAt || data.txns.some((t) => !t.deleted);
   const previewUrl = useBlobUrl(pattern?.previewId);
   const sourceUrl = useBlobUrl(pattern?.imageId);
+  const review = data.images.find((image) => image.id === pattern?.imageId)?.legendReview;
   const [view, setView] = useState<View | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -70,7 +73,8 @@ export default function PatternDetail({ id }: { id: string }) {
   const [draft, setDraft] = useState<WorkDraft>(() => newDraft(Date.now()));
   const [completing, setCompleting] = useState(false);
   useEffect(() => { if (confirm) setDraft(newDraft(Date.now(), pattern?.build)); }, [confirm]); // eslint-disable-line react-hooks/exhaustive-deps
-  const askDone = useRoute().query.get("done") === "1";
+  const { query } = useRoute();
+  const askDone = query.get("done") === "1";
   // 从拼装模式完成后跳回来：自动打开“标记完成”（只开一次）
   useEffect(() => { if (askDone && pattern && pattern.status !== "done") setConfirm(true); }, [askDone, !!pattern]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -98,11 +102,19 @@ export default function PatternDetail({ id }: { id: string }) {
   const save = (patch: Partial<Pattern>) => putRecords("patterns", [{ ...pattern, ...patch, updatedAt: Math.max(Date.now(), pattern.updatedAt + 1) }]);
   const copies = Math.max(1, pattern.copies || 1);
   const total = totalOf(pattern.counts);
+  const costEst = estimatePatternCost(pattern.counts, data.txns, copies);
   const matrix = matrixOf(pattern);
   const hasMatrix = !!matrix && !!pattern.width && !!pattern.height;
   const available: View[] = [...(hasMatrix ? ["matrix" as const] : []), ...(pattern.previewId ? ["preview" as const] : []), ...(pattern.imageId ? ["source" as const] : [])];
   const current: View | null = view && available.includes(view) ? view : available[0] ?? null;
   const used = Object.keys(pattern.counts).filter((c) => pattern.counts[c] > 0).length;
+  const savedSource = pattern.stockRecolor?.origCounts ?? pattern.counts;
+  const reviewedCodes = Object.keys(review?.counts ?? {});
+  const reviewCodes = review?.complete
+    ? Array.from(new Set([...reviewedCodes, ...Object.keys(savedSource), ...Object.keys(review.recognitionCounts)]))
+    : reviewedCodes;
+  const discrepancy = (code: string) => Math.abs((review?.counts[code] ?? 0) - (review?.recognitionCounts[code] ?? 0));
+  reviewCodes.sort((a, b) => discrepancy(b) - discrepancy(a) || compareCodes(a, b));
 
   const startBuild = () => {
     if (pattern.status === "idea" || pattern.status === "planned") void save({ status: "making" });
@@ -258,6 +270,14 @@ export default function PatternDetail({ id }: { id: string }) {
             <button className="btn btn-sm" onClick={() => void save({ copies: Math.min(99, copies + 1) })} aria-label="增加一份">+</button>
           </div>
           <span className="meta">{METHOD_LABEL[pattern.method]} · {fmt(total)} 颗 · {used} 色{pattern.width ? ` · ${pattern.width}×${pattern.height}` : ""} · 更新 {fmtTime(pattern.updatedAt)}</span>
+          {costEst.estimatedTotal !== null ? (
+            <span
+              className="chip"
+              title={`按入库加权均价估算（已定价色号占比 ${Math.round(costEst.coverage * 100)}%，含 ×${copies} 份）`}
+            >
+              材料成本 ≈ ¥{costEst.estimatedTotal.toFixed(2)}
+            </span>
+          ) : null}
           {pattern.confidence != null ? <span className={`chip ${pattern.confidence >= 0.8 ? "chip-leaf" : pattern.confidence >= 0.5 ? "chip-amber" : "chip-iron"}`} title="综合颜色、图例差异、图上标注与网格容量；有疑点时最高 69%">整体可信度 {Math.round(pattern.confidence * 100)}%</span> : null}
           {pattern.colorMatch != null ? <span className="chip" title="只看格子颜色与色卡的吻合度">颜色匹配 {Math.round(pattern.colorMatch * 100)}%</span> : null}
           {pattern.verifiedAt == null ? (
@@ -306,6 +326,24 @@ export default function PatternDetail({ id }: { id: string }) {
         </section>
 
         <section className="stack">
+          {review && <details className="panel panel-pad pd-review" open={query.get("review") === "1" || undefined}>
+            <summary>原图用量复核 · {review.complete ? "完整图例" : Object.keys(review.counts).length ? "部分可读" : "缺少图例"}</summary>
+            <p className="meta">{review.note}</p>
+            {Object.keys(review.counts).length > 0 && <>
+              <p className="meta">每份颗数，含纸面描边。「保存原色」取这条记录换色前的用量。「自动识别」为 {review.reviewedAt} 复核时的结果。</p>
+              <div className="row"><button className="btn btn-sm" onClick={() => setView("source")}>查看原图</button>
+                <button className="btn btn-sm" onClick={async () => {
+                  const lines = reviewedCodes.slice().sort(compareCodes).map(code => `${code}\t${review.counts[code]}`);
+                  const copied = await copyText([`色号\t${review.complete ? "原图用量" : "已核对的部分用量"}（每份）`, ...lines].join("\n"));
+                  toast(copied ? "已复制核对用量" : "复制失败，请重试");
+                }}>复制已核对用量</button></div>
+              <table className="table"><thead><tr><th>色号</th><th>原图核对</th><th>保存原色</th><th>自动识别</th></tr></thead><tbody>
+                {reviewCodes.map(code =>
+                  <tr key={code}><th scope="row">{code}</th><td>{review.counts[code] ?? 0}</td><td>{savedSource[code] ?? 0}</td><td>{review.recognitionCounts[code] ?? 0}</td></tr>
+                )}
+              </tbody></table>
+            </>}
+          </details>}
           <div className="panel">
             <div className="panel-head">
               <h3>用量与库存</h3>
@@ -324,6 +362,7 @@ export default function PatternDetail({ id }: { id: string }) {
           <div className="panel panel-pad stack">
             <div className="pd-actions">
               {hasMatrix && pattern.status !== "done" ? <button className="btn btn-primary" onClick={startBuild}>{pattern.build ? "继续拼" : "开始拼"}</button> : null}
+              {pattern.status !== "done" ? <AddToQueueButton id={pattern.id} /> : null}
               {pattern.status !== "done" ? <button className="btn btn-iron" onClick={() => setConfirm(true)} disabled={!total}><Icon name="check" />标记完成</button> : null}
               {hasMatrix ? <a className="btn" href={`#/print/${pattern.id}`} data-print-link>打印分板图纸</a> : null}
               <button className="btn" onClick={exportCsv} disabled={!total}><Icon name="download" />导出 CSV</button>

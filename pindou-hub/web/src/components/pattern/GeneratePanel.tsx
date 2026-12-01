@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { renderDesignToBlob, getHighResolutionCellSize } from "@engine/rendering";
 import { pixelSourceToCanvas } from "@engine/image";
+import { matteBackground, type MattingStrength } from "@engine/matting";
 import { PALETTE_KITS } from "@engine/paletteKits";
 import type { BeadDesign, MaxColors, PixelSource } from "@engine/types";
 import { useData } from "../../lib/db";
@@ -49,6 +50,8 @@ export default function GeneratePanel({ file, onFile, onClear }: { file: File | 
   const [dither, setDither] = useState(false);
   const [outline, setOutline] = useState(false);
   const [ignoreWhite, setIgnoreWhite] = useState(true);
+  const [smartMatte, setSmartMatte] = useState(false);
+  const [matteStrength, setMatteStrength] = useState<MattingStrength>("standard");
 
   const [url, setUrl] = useState<string | null>(null);
   const [source, setSource] = useState<PixelSource | null>(null);
@@ -74,11 +77,12 @@ export default function GeneratePanel({ file, onFile, onClear }: { file: File | 
 
   const generate = async () => {
     if (!source || !file) return;
+    const inputSource = smartMatte ? matteBackground(source, { strength: matteStrength }).source : source;
     const settings = buildConversionSettings({
       board, customWidth: cw, customHeight: ch, maxColors, kitId, ownedCodes: onlyStock ? ownedAll : null, dither, outline, ignoreWhiteBg: ignoreWhite
     });
     setRunning(true); setError(""); setPercent(0); setDesign(null);
-    const j = startGeneration(source, file.name, settings, setPercent);
+    const j = startGeneration(inputSource, file.name, settings, setPercent);
     job.current = j;
     try {
       setDesign(await j.promise);
@@ -151,6 +155,19 @@ export default function GeneratePanel({ file, onFile, onClear }: { file: File | 
           </label>
           <label className="pt-check"><input type="checkbox" data-generate-only-stock checked={onlyStock} onChange={(e) => pickOnlyStock(e.target.checked)} />只用库存里有的颜色{onlyStock ? <span className="meta">（{ownedAll.length} 色有货）</span> : null}</label>
           <label className="pt-check"><input type="checkbox" checked={ignoreWhite} onChange={(e) => setIgnoreWhite(e.target.checked)} />忽略白底</label>
+          <div className="row" style={{ gap: 8, alignItems: "center" }}>
+            <label className="pt-check" style={{ margin: 0 }}>
+              <input type="checkbox" checked={smartMatte} onChange={(e) => setSmartMatte(e.target.checked)} />
+              智能去背景（非纯白/渐变底）
+            </label>
+            {smartMatte ? (
+              <select className="select" style={{ width: "auto", padding: "3px 8px" }} aria-label="去背景强度" value={matteStrength} onChange={(e) => setMatteStrength(e.target.value as MattingStrength)}>
+                <option value="gentle">保守</option>
+                <option value="standard">标准</option>
+                <option value="strong">强力</option>
+              </select>
+            ) : null}
+          </div>
           <label className="pt-check"><input type="checkbox" checked={outline} onChange={(e) => setOutline(e.target.checked)} />黑色勾边</label>
           <label className="pt-check"><input type="checkbox" checked={dither} onChange={(e) => setDither(e.target.checked)} />抖动（照片渐变更细腻）</label>
           <div className="row">

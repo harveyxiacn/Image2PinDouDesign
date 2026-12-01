@@ -49,13 +49,16 @@ export function parseHeaderText(text: string): HeaderInfo {
     if (c >= 5 && c <= 400 && r >= 5 && r <= 400) { out.cols = c; out.rows = r; }
     rest = t.slice((size.index ?? 0) + size[0].length);
   }
-  const tot = /(?:总用豆数|总豆数|总计|合计|共计|总数|总共|TOTAL)[^0-9]{0,8}(\d[\d,，]{1,8})/i.exec(t) ?? /(\d[\d,，]{2,8})\s*(?:颗|粒)\s*(?:拼)?豆?/.exec(t);
+  const tot = /(?:总用豆数|总豆数|总计|合计|共计|总数|总共|TOTAL)[^0-9]{0,8}(\d[\d,，]{1,8})/i.exec(t)
+    ?? /(\d[\d,，]{2,8})\s*(?:颗|粒)\s*(?:拼)?豆?/.exec(t)
+    ?? /\/\s*MARD\s*\(\s*(\d[\d,，]{1,8})\s*\)/i.exec(t);
   if (tot) out.total = num(tot[1]);
   const col = /(?:总色卡数|色卡数)[^0-9]{0,4}(\d{1,3})/.exec(t) ?? /(\d{1,3})\s*色/.exec(t);
   if (col) out.colors = num(col[1]);
   if (size && (out.colors === null || out.total === null)) {
     // 后备：尺寸之后的整数序列（含千分位）
-    const ints = [...rest.matchAll(/(?<![\d.])(\d{1,3}(?:[,，]\d{3})+|\d+)(?![\d.])/g)].map((m) => num(m[1]));
+    const dimensionLine = rest.split("\n", 1)[0];
+    const ints = [...dimensionLine.matchAll(/(?<![\d.])(\d{1,3}(?:[,，]\d{3})+|\d+)(?![\d.])/g)].map((m) => num(m[1]));
     if (out.colors === null) out.colors = ints.find((n) => n >= 1 && n <= 300 && n < 1000) ?? null;
     if (out.total === null) {
       const big = ints.filter((n) => n >= 20).sort((a, b) => b - a)[0];

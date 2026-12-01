@@ -17,6 +17,8 @@ export type BuildState = {
   resetAt?: number;
   /** 拼装用时：{ 设备短码: 该设备累计毫秒 }，合并时按设备取较大值再相加，见 lib/buildTime.ts。旧版本设备会忽略它。 */
   timeMs?: TimeMap;
+  /** LWW-Element-Set 取消勾选墓碑：{ 格子下标: 取消时间戳 }，支持跨设备取消误标而不被同步盖回。 */
+  unmarked?: Record<string, number>;
 };
 
 export const BOARD_SIZES = [29, 52, 58, 0] as const;
@@ -379,11 +381,39 @@ export function mergeBuild(a: BuildState | undefined, b: BuildState | undefined)
   const newest = pool.reduce(newerOf);
   let done = newest.done;
   const timeMs = pool.length === 2 ? mergeTimeMaps(pool[0].timeMs, pool[1].timeMs) : cleanTimeMap(newest.timeMs);
+  let unmarked: Record<string, number> | undefined;
   if (pool.length === 2) {
     const u = unionDone(pool[0].done, pool[1].done);
     done = u ?? newest.done;
+    const mergedUnmarked: Record<string, number> = {};
+    for (const src of pool) {
+      if (!src.unmarked) continue;
+      for (const [k, ts] of Object.entries(src.unmarked)) {
+        if (Number.isFinite(ts) && ts > reset) {
+          mergedUnmarked[k] = Math.max(mergedUnmarked[k] ?? 0, ts);
+        }
+      }
+    }
+    const keys = Object.keys(mergedUnmarked);
+    if (keys.length > 0 && done) {
+      // 若取消时间戳晚于另一侧的最后更新时间，则从合并后的 done 中剔除该格（尊重最新取消操作）。
+      const otherMax = Math.min(pool[0].updatedAt, pool[1].updatedAt);
+      const parsed = parseDone(done);
+      let changed = false;
+      for (const k of keys) {
+        const idx = Number(k);
+        if (Number.isInteger(idx) && idx >= 0 && mergedUnmarked[k] > otherMax) {
+          for (const set of parsed.cells.values()) {
+            if (set.delete(idx)) changed = true;
+          }
+        }
+      }
+      if (changed) done = formatDone(parsed.width, parsed.cells);
+      unmarked = mergedUnmarked;
+    }
   } else {
     done = normalizeDone(newest.done);
+    if (newest.unmarked && Object.keys(newest.unmarked).length > 0) unmarked = { ...newest.unmarked };
   }
   const out: BuildState = {
     boardSize: newest.boardSize, board: newest.board, colorIndex: newest.colorIndex, mode: newest.mode,
@@ -391,6 +421,7 @@ export function mergeBuild(a: BuildState | undefined, b: BuildState | undefined)
   };
   if (reset > 0) out.resetAt = reset;
   if (timeMs) out.timeMs = timeMs;
+  if (unmarked) out.unmarked = unmarked;
   return out;
 }
 

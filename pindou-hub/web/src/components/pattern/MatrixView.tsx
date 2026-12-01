@@ -19,7 +19,7 @@ function storeCodes(on: boolean) {
   try { localStorage.setItem(CODES_KEY, on ? "1" : "0"); } catch { /* 无痕模式等：不记住也不影响使用 */ }
 }
 
-export type MatrixTool = "pan" | "brush" | "eraser" | "pick";
+export type MatrixTool = "pan" | "brush" | "eraser" | "rect-erase" | "pick";
 
 /**
  * 拼豆图交互查看器 / 编辑器：
@@ -153,10 +153,10 @@ export default function MatrixView({
   const raf = useRef(0);
   const cellRef = useRef(cell);
   cellRef.current = cell;
-  const stroke = useRef<{ pointerId: number; code: string | null; cells: Map<string, MatrixCell>; last: MatrixCell } | null>(null);
+  const stroke = useRef<{ pointerId: number; code: string | null; cells: Map<string, MatrixCell>; last: MatrixCell; start?: MatrixCell; isRect?: boolean } | null>(null);
 
   const editing = tool !== "pan" && !!onCellsChange;
-  const canPaint = tool === "eraser" || (tool === "brush" && !!brushCode);
+  const canPaint = tool === "eraser" || tool === "rect-erase" || (tool === "brush" && !!brushCode);
 
   const pointCell = (clientX: number, clientY: number): MatrixCell | null => {
     const cv = canvas.current;
@@ -219,12 +219,40 @@ export default function MatrixView({
     }
   };
 
+  const previewRectErase = (a: MatrixCell, b: MatrixCell) => {
+    draw();
+    const cv = canvas.current;
+    const ctx = cv?.getContext("2d");
+    if (!cv || !ctx) return;
+    const size = cellRef.current;
+    const gutterX = cv.width - width * size;
+    const gutterY = cv.height - height * size;
+    const r0 = Math.min(a.r, b.r);
+    const r1 = Math.max(a.r, b.r);
+    const c0 = Math.min(a.c, b.c);
+    const c1 = Math.max(a.c, b.c);
+    const x = gutterX + c0 * size;
+    const y = gutterY + r0 * size;
+    const w = (c1 - c0 + 1) * size;
+    const h = (r1 - r0 + 1) * size;
+    ctx.save();
+    ctx.fillStyle = "rgba(231, 111, 81, 0.22)";
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = "rgba(220, 38, 38, 0.95)";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 3]);
+    ctx.strokeRect(x + 1, y + 1, Math.max(0, w - 2), Math.max(0, h - 2));
+    ctx.restore();
+  };
+
   const beginStroke = (pointerId: number, at: MatrixCell) => {
-    const code = tool === "eraser" ? null : brushCode ?? null;
+    const isRect = tool === "rect-erase";
+    const code = tool === "eraser" || isRect ? null : brushCode ?? null;
     if (tool === "brush" && !code) return false;
     // 先不落第一格：如果第二根手指马上按下（想捏合缩放），不会误改一格。
-    // 单击在 onUp 补第一格；拖动在 onMove 用直线补格。
-    stroke.current = { pointerId, code, cells: new Map(), last: at };
+    // 单击在 onUp 补第一格；拖动在 onMove 用直线补格；框选擦除记录起点。
+    stroke.current = { pointerId, code, cells: new Map(), last: at, start: at, isRect };
+    if (isRect) previewRectErase(at, at);
     return true;
   };
 
@@ -283,8 +311,13 @@ export default function MatrixView({
     if (st && st.pointerId === e.pointerId && ptrs.current.size === 1) {
       const at = pointCell(e.clientX, e.clientY);
       if (at && (at.r !== st.last.r || at.c !== st.last.c)) {
-        addStrokeCells(strokeCells(st.last, at, brushSize, width, height));
-        st.last = at;
+        if (st.isRect && st.start) {
+          st.last = at;
+          previewRectErase(st.start, at);
+        } else {
+          addStrokeCells(strokeCells(st.last, at, brushSize, width, height));
+          st.last = at;
+        }
       }
       return;
     }
@@ -304,8 +337,24 @@ export default function MatrixView({
   const onUp = (e: React.PointerEvent) => {
     const st = stroke.current;
     if (st?.pointerId === e.pointerId) {
-      addStrokeCells(brushCells(st.last, brushSize, width, height));
-      finishStroke(true);
+      if (st.isRect && st.start) {
+        const r0 = Math.min(st.start.r, st.last.r);
+        const r1 = Math.max(st.start.r, st.last.r);
+        const c0 = Math.min(st.start.c, st.last.c);
+        const c1 = Math.max(st.start.c, st.last.c);
+        const rectCells: MatrixCell[] = [];
+        for (let r = r0; r <= r1; r += 1) {
+          for (let c = c0; c <= c1; c += 1) {
+            if ((matrix[r]?.[c] ?? null) !== null) rectCells.push({ r, c });
+          }
+        }
+        stroke.current = null;
+        if (rectCells.length && onCellsChange) onCellsChange(rectCells, null);
+        else draw();
+      } else {
+        addStrokeCells(brushCells(st.last, brushSize, width, height));
+        finishStroke(true);
+      }
     }
     ptrs.current.delete(e.pointerId);
     gesture.current = null;

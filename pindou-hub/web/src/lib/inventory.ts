@@ -1,12 +1,47 @@
 // 库存 / 需求 / 采购清单的纯计算，不碰存储，便于单元测试。
 import type { Counts, Pattern, SharedPrefs, Txn } from "./model";
 import { totalOf, uid } from "./model";
+import { roundToPacks } from "./packRounding";
+import type { PackLine } from "./purchase";
+import type { Seller } from "./sellers";
 
 export function stockByCode(txns: Txn[]): Counts {
-  const stock: Counts = {};
+  const byCode = new Map<string, Txn[]>();
   for (const txn of txns) {
     if (txn.deleted) continue;
-    stock[txn.code] = (stock[txn.code] ?? 0) + txn.delta;
+    let list = byCode.get(txn.code);
+    if (!list) {
+      list = [];
+      byCode.set(txn.code, list);
+    }
+    list.push(txn);
+  }
+  const stock: Counts = {};
+  for (const [code, list] of byCode) {
+    // 若存在带 absoluteQty 的盘点检查点，取最新一条（at 最大，同 at 取 id 较大保证确定性）作为基准，
+    // 仅累加该检查点之后的流水，彻底避免两台离线设备并发盘点导致差值叠加错账。
+    let checkpoint: Txn | null = null;
+    for (const t of list) {
+      if (t.kind === "stocktake" && typeof t.absoluteQty === "number" && Number.isFinite(t.absoluteQty)) {
+        if (!checkpoint || t.at > checkpoint.at || (t.at === checkpoint.at && t.id > checkpoint.id)) {
+          checkpoint = t;
+        }
+      }
+    }
+    if (checkpoint) {
+      let qty = checkpoint.absoluteQty!;
+      for (const t of list) {
+        if (t.id === checkpoint.id) continue;
+        if (t.at > checkpoint.at || (t.at === checkpoint.at && t.kind !== "stocktake")) {
+          qty += t.delta;
+        }
+      }
+      stock[code] = qty;
+    } else {
+      let qty = 0;
+      for (const t of list) qty += t.delta;
+      stock[code] = qty;
+    }
   }
   return stock;
 }
@@ -54,16 +89,28 @@ export type ShoppingRow = {
   shortfall: number;
   buy: number;
   reason: "shortfall" | "low";
+  /** 自动搭配整包时，buy 对应的真实包数（如 4000×1 + 1200×1）；固定规格 / 逐色覆盖的行没有 */
+  packLines?: PackLine[];
 };
 
+/** 采购可用量含开关选中的在途豆，实际库存仍从流水读取。 */
+export function stockWithTransit(stock: Counts, transit: Counts, subtract: boolean): Counts {
+  if (!subtract) return stock;
+  const available = { ...stock };
+  for (const [code, n] of Object.entries(transit)) {
+    if (n > 0) available[code] = Math.max(0, stock[code] ?? 0) + n;
+  }
+  return available;
+}
+
 /**
- * 采购清单：需求（含损耗）减去库存得到缺口；按包装规格向上取整得到建议购买量。
- * 没有需求、但库存低于“最低库存”的常用色也列出来（补货提醒）。
+ * 按色号包装取整，同时列出低于最低库存的补货提醒。
+ * packMode 缺省 / "auto" 且该色号没有逐色覆盖：按 seller（缺省为内置卖家）实际在卖的 4000 / 1200 颗包搭配；
+ * packMode "fixed" 或有逐色覆盖：按固定的每包颗数向上取整。
  */
-export function shoppingList(stock: Counts, demand: Counts, prefs: SharedPrefs, includeLowStock = true): ShoppingRow[] {
+export function shoppingList(stock: Counts, demand: Counts, prefs: SharedPrefs, includeLowStock = true, seller?: Seller): ShoppingRow[] {
   const rows: ShoppingRow[] = [];
   const codes = new Set([...Object.keys(demand), ...(includeLowStock ? Object.keys(stock) : [])]);
-  const pack = Math.max(1, Math.round(prefs.packSize || 1));
   for (const code of codes) {
     const need = demand[code] ?? 0;
     const have = stock[code] ?? 0;
@@ -71,11 +118,13 @@ export function shoppingList(stock: Counts, demand: Counts, prefs: SharedPrefs, 
     const shortfall = Math.max(0, needWithLoss - Math.max(0, have));
     const floor = prefs.minStock[code] ?? prefs.lowStock;
     if (shortfall > 0) {
-      rows.push({ code, need, needWithLoss, stock: have, shortfall, buy: Math.ceil(shortfall / pack) * pack, reason: "shortfall" });
+      const r = roundToPacks(shortfall, code, prefs, seller);
+      rows.push({ code, need, needWithLoss, stock: have, shortfall, buy: r.buy, reason: "shortfall", ...(r.lines ? { packLines: r.lines } : {}) });
     } else if (includeLowStock && have - needWithLoss < floor && have >= 0 && floor > 0) {
       // 已经在库存里的色号（有过流水，说明常用；用到 0 也要提醒），扣除计划用量后低于最低库存 → 补一包。
       const gap = floor - (have - needWithLoss);
-      rows.push({ code, need, needWithLoss, stock: have, shortfall: 0, buy: Math.ceil(gap / pack) * pack, reason: "low" });
+      const r = roundToPacks(gap, code, prefs, seller);
+      rows.push({ code, need, needWithLoss, stock: have, shortfall: 0, buy: r.buy, reason: "low", ...(r.lines ? { packLines: r.lines } : {}) });
     }
   }
   return rows.sort((a, b) => (a.reason === b.reason ? b.shortfall - a.shortfall || compareCodes(a.code, b.code) : a.reason === "shortfall" ? -1 : 1));

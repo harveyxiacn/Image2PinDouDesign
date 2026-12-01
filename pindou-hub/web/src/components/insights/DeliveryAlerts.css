@@ -1,0 +1,14 @@
+/* 提前下单提醒：与总览其他面板同款标题行 + 列表行 */
+.da-note { margin: 0; padding: 10px 16px 6px; }
+.da-line { margin: 0; padding: 4px 16px 14px; }
+.da-list { list-style: none; margin: 0; padding: 0; }
+.da-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-height: 44px; padding: 8px 16px 8px 13px; border-top: 1px solid var(--rule-soft); border-left: 3px solid transparent; }
+.da-row.is-urgent { border-left-color: var(--iron); background: var(--iron-wash); }
+.da-code { display: inline-flex; align-items: center; gap: 8px; min-width: 76px; }
+.da-why { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.da-row .chip { height: auto; min-height: 22px; white-space: normal; }
+.da-more { border-top: 1px solid var(--rule-soft); }
+.da-more summary { cursor: pointer; padding: 10px 16px; min-height: 44px; display: flex; align-items: center; color: var(--ink-3); font-size: var(--t-small); }
+.da-foot { padding: 8px 16px 12px; border-top: 1px solid var(--rule-soft); }
+.da-foot a { display: inline-flex; align-items: center; min-height: 32px; }
+[data-forecast-card] { margin-bottom: 16px; }

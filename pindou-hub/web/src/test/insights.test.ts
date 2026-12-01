@@ -95,6 +95,12 @@ describe("stockHealth", () => {
 });
 
 describe("monthlyActivity", () => {
+  it("does not borrow activity or price coverage from outside the selected months", () => {
+    const now = new Date(2026, 10, 18).getTime();
+    const old = txn("A1", 100, new Date(2026, 0, 1).getTime(), { unitPrice: 1 });
+    expect(monthlyActivity([old], { now, months: 6 })).toMatchObject({ hasTxns: false, hasPrice: false });
+    expect(monthlyActivity([old], { now, months: 12 })).toMatchObject({ hasTxns: true, totalSpent: 100 });
+  });
   it("buckets by local month across a year boundary and fills empty months", () => {
     const now = new Date(2026, 1, 15).getTime();
     const dec = new Date(2025, 11, 31, 23, 30).getTime();
