@@ -72,6 +72,16 @@ export default defineConfig({
               expiration: { maxEntries: 48, purgeOnQuotaError: true },
               cacheableResponse: { statuses: [200] }
             }
+          },
+          {
+            // ONNX Runtime 与 WASM 文件同样按需缓存，确保断网后本地 AI 抠图可离线完整运行。
+            urlPattern: ({ url }: { url: URL }) => /(?:\/ort[^/]*\.mjs|\.wasm)$/i.test(url.pathname),
+            handler: "CacheFirst",
+            options: {
+              cacheName: "ort-wasm-v1",
+              expiration: { maxEntries: 16, purgeOnQuotaError: true },
+              cacheableResponse: { statuses: [200] }
+            }
           }
         ]
       }

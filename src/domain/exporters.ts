@@ -1,9 +1,16 @@
 import { countMatrixColors } from "./conversion";
+import { findBrandEquivalent, getBeadBrand, type BeadBrandId } from "./paletteBrands";
 import { renderDesignToDataUrl } from "./rendering";
 import type { BeadDesign, PaletteColor } from "./types";
 
-export function countsToCsv(counts: Record<string, number>, palette: PaletteColor[]): string {
+export function countsToCsv(
+  counts: Record<string, number>,
+  palette: PaletteColor[],
+  targetBrandId: BeadBrandId = "mard"
+): string {
   const byCode = new Map(palette.map((color) => [color.code, color]));
+  const includeBrand = targetBrandId !== "mard";
+  const targetBrand = includeBrand ? getBeadBrand(targetBrandId) : null;
   const rows = Object.entries(counts)
     .sort(([leftCode, leftCount], [rightCode, rightCount]) => {
       if (rightCount !== leftCount) {
@@ -13,15 +20,30 @@ export function countsToCsv(counts: Record<string, number>, palette: PaletteColo
     })
     .map(([code, count]) => {
       const color = byCode.get(code);
-      return [
+      const base = [
         csvCell(code),
         csvCell(color?.nameZh ?? code),
         csvCell(color?.hex ?? ""),
         String(count)
+      ];
+      if (!includeBrand || !targetBrand) {
+        return base.join(",");
+      }
+      const match = color ? findBrandEquivalent(color, targetBrandId) : null;
+      return [
+        ...base,
+        csvCell(targetBrand.name),
+        csvCell(match?.targetCode ?? ""),
+        csvCell(match?.targetName ?? ""),
+        csvCell(match?.targetHex ?? ""),
+        match ? String(match.deltaE) : ""
       ].join(",");
     });
 
-  return ["色号,颜色名称,HEX,数量", ...rows].join("\n");
+  const header = includeBrand
+    ? "色号,颜色名称,HEX,数量,对照品牌,对照色号,对照名称,对照HEX,色差ΔE"
+    : "色号,颜色名称,HEX,数量";
+  return [header, ...rows].join("\n");
 }
 
 // bom 默认：CSV 加一个 BOM（Excel 不乱码），JSON 不加；文本自带 BOM 时不重复添加。
@@ -181,19 +203,27 @@ export function openPrintableSheet(
   const chartMarkup = pages
     ? pages.map((page) => {
       const chart = renderDesignToDataUrl(page.design, palette, {
-        cellSize: 18,
+        cellSize: 22,
         showLabels: true,
         boardLineEvery: options.boardLineEvery ?? sanitizeTileDimension(options.boardWidth, 52),
         showCoordinates: true
       });
+      const pageCounts = Object.entries(page.design.colorCounts)
+        .sort(([lc, ln], [rc, rn]) => (rn !== ln ? rn - ln : lc.localeCompare(rc)));
+      const pageTotal = pageCounts.reduce((s, [, n]) => s + n, 0);
+      const pageChips = pageCounts.map(([code, n]) => {
+        const c = byCode.get(code);
+        return `<span class="chip"><span class="sw" style="background:${escapeHtml(c?.hex ?? "#ddd")}"></span><b>${escapeHtml(code)}</b> × ${n}</span>`;
+      }).join("");
       return `<div class="page">
-  <h2>第 ${page.pageIndex} / ${page.totalPages} 板 · 坐标 X ${page.xStart}–${page.xEnd} Y ${page.yStart}–${page.yEnd}</h2>
+  <h2>第 ${page.pageIndex} / ${page.totalPages} 板 · 坐标 X ${page.xStart}–${page.xEnd} Y ${page.yStart}–${page.yEnd} · 本板 ${pageTotal} 颗（${pageCounts.length} 色）</h2>
   <img class="chart" src="${chart}" alt="第 ${page.pageIndex} 板图纸" />
+  <div class="board-counts">${pageChips}</div>
 </div>`;
     }).join("")
     : (() => {
       const chart = renderDesignToDataUrl(design, palette, {
-        cellSize: 18,
+        cellSize: 22,
         showLabels: true,
         boardLineEvery: 52,
         showCoordinates: true
@@ -218,6 +248,8 @@ export function openPrintableSheet(
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   .mono { font-family: ui-monospace, monospace; }
   .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; border: 1px solid rgba(0,0,0,.12); }
+  .board-counts { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 10px; font-size: 11px; }
+  .board-counts .chip { display: inline-flex; align-items: center; padding: 2px 6px; border: 1px solid #e2e8f0; border-radius: 4px; background: #f8fafc; }
   .page { page-break-after: always; break-after: page; }
   .page:last-child { page-break-after: auto; break-after: auto; }
   @media print { body { margin: 0; } .chart { border: none; } }
@@ -241,6 +273,124 @@ function sanitizeTileDimension(value: number | undefined, fallback: number): num
     return fallback;
   }
   return Math.max(1, Math.floor(value));
+}
+
+function svgTextColor(hex: string): string {
+  const clean = hex.replace("#", "");
+  const r = Number.parseInt(clean.slice(0, 2), 16) || 0;
+  const g = Number.parseInt(clean.slice(2, 4), 16) || 0;
+  const b = Number.parseInt(clean.slice(4, 6), 16) || 0;
+  return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? "#0f172a" : "#ffffff";
+}
+
+/** 导出纯矢量 SVG 拼豆图纸（无弹窗拦截、任意倍率清晰打印，含坐标、分板粗线与色号统计图例）。 */
+export function designToSvg(
+  design: BeadDesign,
+  palette: PaletteColor[],
+  options: { cellSize?: number; showLabels?: boolean; boardLineEvery?: number } = {}
+): string {
+  const cell = options.cellSize ?? 22;
+  const showLabels = options.showLabels ?? true;
+  const boardEvery = options.boardLineEvery ?? (design.settings?.boardTilePins ?? 52);
+  const byCode = new Map(palette.map((c) => [c.code, c]));
+  const margin = 32;
+  const gridW = design.boardWidth * cell;
+  const gridH = design.boardHeight * cell;
+  const entries = Object.entries(design.colorCounts)
+    .sort(([lc, ln], [rc, rn]) => (rn !== ln ? rn - ln : lc.localeCompare(rc)));
+  const totalBeads = entries.reduce((sum, [, n]) => sum + n, 0);
+  const colsPerRow = Math.max(2, Math.min(6, Math.floor((gridW + margin * 2 - 24) / 120)));
+  const legendRows = Math.ceil(entries.length / colsPerRow);
+  const legendHeight = 44 + legendRows * 24 + 16;
+  const width = gridW + margin * 2;
+  const height = gridH + margin * 2 + legendHeight;
+
+  const parts: string[] = [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
+    `<rect width="100%" height="100%" fill="#ffffff"/>`,
+    `<style>text{font-family:ui-sans-serif,system-ui,"Microsoft YaHei",sans-serif;}</style>`
+  ];
+
+  // 格子填充与色号文字
+  for (let y = 0; y < design.boardHeight; y += 1) {
+    for (let x = 0; x < design.boardWidth; x += 1) {
+      const code = design.matrix[y]?.[x];
+      const px = margin + x * cell;
+      const py = margin + y * cell;
+      if (!code) continue;
+      const color = byCode.get(code);
+      const fill = color?.hex ?? "#cbd5e1";
+      parts.push(`<rect x="${px}" y="${py}" width="${cell}" height="${cell}" fill="${escapeHtml(fill)}"/>`);
+      if (showLabels) {
+        const fontSize = code.length > 3 ? Math.round(cell * 0.34) : Math.round(cell * 0.4);
+        parts.push(
+          `<text x="${px + cell / 2}" y="${py + cell / 2 + fontSize * 0.35}" font-size="${fontSize}" text-anchor="middle" fill="${svgTextColor(fill)}" font-weight="600">${escapeHtml(code)}</text>`
+        );
+      }
+    }
+  }
+
+  // 细网格线 + 5 格线 + 分板粗线
+  for (let x = 0; x <= design.boardWidth; x += 1) {
+    const px = margin + x * cell;
+    const isBoard = x === 0 || x === design.boardWidth || (boardEvery > 0 && x % boardEvery === 0);
+    const isFive = x % 5 === 0;
+    const stroke = isBoard ? "#0f172a" : isFive ? "#475569" : "#cbd5e1";
+    const sw = isBoard ? 2 : isFive ? 1 : 0.5;
+    parts.push(`<line x1="${px}" y1="${margin}" x2="${px}" y2="${margin + gridH}" stroke="${stroke}" stroke-width="${sw}"/>`);
+  }
+  for (let y = 0; y <= design.boardHeight; y += 1) {
+    const py = margin + y * cell;
+    const isBoard = y === 0 || y === design.boardHeight || (boardEvery > 0 && y % boardEvery === 0);
+    const isFive = y % 5 === 0;
+    const stroke = isBoard ? "#0f172a" : isFive ? "#475569" : "#cbd5e1";
+    const sw = isBoard ? 2 : isFive ? 1 : 0.5;
+    parts.push(`<line x1="${margin}" y1="${py}" x2="${margin + gridW}" y2="${py}" stroke="${stroke}" stroke-width="${sw}"/>`);
+  }
+
+  // 四边坐标编号（每 5 格 + 首尾）
+  for (let x = 1; x <= design.boardWidth; x += 1) {
+    if (x === 1 || x === design.boardWidth || x % 5 === 0) {
+      const cx = margin + (x - 0.5) * cell;
+      parts.push(`<text x="${cx}" y="${margin - 10}" font-size="10" text-anchor="middle" fill="#475569">${x}</text>`);
+      parts.push(`<text x="${cx}" y="${margin + gridH + 16}" font-size="10" text-anchor="middle" fill="#475569">${x}</text>`);
+    }
+  }
+  for (let y = 1; y <= design.boardHeight; y += 1) {
+    if (y === 1 || y === design.boardHeight || y % 5 === 0) {
+      const cy = margin + (y - 0.5) * cell + 3;
+      parts.push(`<text x="${margin - 8}" y="${cy}" font-size="10" text-anchor="end" fill="#475569">${y}</text>`);
+      parts.push(`<text x="${margin + gridW + 8}" y="${cy}" font-size="10" text-anchor="start" fill="#475569">${y}</text>`);
+    }
+  }
+
+  // 底部图例
+  const legendTop = margin * 2 + gridH;
+  parts.push(`<text x="${margin}" y="${legendTop + 18}" font-size="13" font-weight="700" fill="#0f172a">${escapeHtml(stripExtension(design.fileName))} · ${design.boardWidth}×${design.boardHeight} · 共 ${totalBeads} 颗（${entries.length} 色）</text>`);
+  const itemW = Math.floor((width - margin * 2) / colsPerRow);
+  entries.forEach(([code, count], idx) => {
+    const col = idx % colsPerRow;
+    const row = Math.floor(idx / colsPerRow);
+    const ix = margin + col * itemW;
+    const iy = legendTop + 34 + row * 24;
+    const color = byCode.get(code);
+    parts.push(`<rect x="${ix}" y="${iy}" width="14" height="14" rx="2" fill="${escapeHtml(color?.hex ?? "#cbd5e1")}" stroke="#94a3b8" stroke-width="0.6"/>`);
+    parts.push(`<text x="${ix + 20}" y="${iy + 11}" font-size="11" fill="#1e293b">${escapeHtml(code)} × ${count}</text>`);
+  });
+
+  parts.push("</svg>");
+  return parts.join("\n");
+}
+
+export function downloadSvg(design: BeadDesign, palette: PaletteColor[]): void {
+  const svg = designToSvg(design, palette);
+  const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${stripExtension(design.fileName)}-pindou.svg`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function stripExtension(fileName: string): string {

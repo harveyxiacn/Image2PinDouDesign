@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import type { RemovalProgress } from "../domain/backgroundRemoval";
+import { cropPixelSource, rectFromFractions } from "../domain/crop";
 import { computeCropRect, estimateFocus, type FocusPoint } from "../domain/focus";
+import { translateEdits } from "../domain/matting";
 import type { FitMode, PixelSource } from "../domain/types";
 import { BackgroundMattingPanel, DEFAULT_MATTING, type MattingSettings } from "./BackgroundMattingPanel";
 import { IconClose, IconTrash } from "./icons";
@@ -22,6 +24,7 @@ type CropDialogProps = {
 
 type DragRect = { x: number; y: number; w: number; h: number };
 type CropTool = "focus" | "selection";
+type CropStep = "both" | "crop" | "matting";
 
 export function CropDialog({
   previewUrl,
@@ -36,9 +39,11 @@ export function CropDialog({
 }: CropDialogProps) {
   const frameRef = useRef<HTMLDivElement | null>(null);
   const [rect, setRect] = useState<DragRect | null>(null);
+  const [selectionFractions, setSelectionFractions] = useState<CropFractions | null>(null);
   const [removeBg, setRemoveBg] = useState(true);
   const [matting, setMatting] = useState<MattingSettings>(DEFAULT_MATTING);
   const [tool, setTool] = useState<CropTool>("focus");
+  const [step, setStep] = useState<CropStep>("both");
   const autoFocus = useMemo(() => estimateFocus(source), [source]);
   const [focus, setFocus] = useState<FocusPoint>(autoFocus);
   const [focusOrigin, setFocusOrigin] = useState<"auto" | "manual">("auto");
@@ -51,6 +56,68 @@ export function CropDialog({
     targetAspect
   ), [fitMode, focus, source, targetAspect]);
 
+  const mattingTarget = useMemo(() => {
+    if (selectionFractions) {
+      const pixelRect = rectFromFractions(
+        source,
+        selectionFractions.fx,
+        selectionFractions.fy,
+        selectionFractions.fw,
+        selectionFractions.fh
+      );
+      if (pixelRect.width > 0 && pixelRect.height > 0) {
+        return {
+          source: cropPixelSource(source, pixelRect),
+          origin: { x: pixelRect.x, y: pixelRect.y },
+          scope: "selection" as const,
+          rect: pixelRect
+        };
+      }
+    }
+    if (
+      fitMode === "cover" &&
+      (cropWindow.x > 0 || cropWindow.y > 0 || cropWindow.width < source.width || cropWindow.height < source.height)
+    ) {
+      return {
+        source: cropPixelSource(source, cropWindow),
+        origin: { x: cropWindow.x, y: cropWindow.y },
+        scope: "cover" as const,
+        rect: cropWindow
+      };
+    }
+    return {
+      source,
+      origin: { x: 0, y: 0 },
+      scope: "full" as const,
+      rect: { x: 0, y: 0, width: source.width, height: source.height }
+    };
+  }, [cropWindow, fitMode, selectionFractions, source]);
+
+  const localMattingValue = useMemo<MattingSettings>(() => ({
+    ...matting,
+    edits: translateEdits(matting.edits, mattingTarget.origin, mattingTarget.source)
+  }), [matting, mattingTarget.origin, mattingTarget.source]);
+
+  const handleLocalMattingChange = (nextLocal: MattingSettings) => {
+    const toOriginal = (point: { x: number; y: number }) => ({
+      x: clamp(point.x + mattingTarget.origin.x, 0, Math.max(0, source.width - 1)),
+      y: clamp(point.y + mattingTarget.origin.y, 0, Math.max(0, source.height - 1))
+    });
+    setMatting({
+      ...nextLocal,
+      edits: {
+        keep: nextLocal.edits.keep.map(toOriginal),
+        remove: nextLocal.edits.remove.map(toOriginal)
+      }
+    });
+  };
+
+  useEffect(() => {
+    if (!removeBg && step === "matting") {
+      setStep("both");
+    }
+  }, [removeBg, step]);
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !busy) onCancel();
@@ -58,6 +125,23 @@ export function CropDialog({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [busy, onCancel]);
+
+  const computeFractionsFromRect = (targetRect: DragRect | null): CropFractions | null => {
+    const frame = frameRef.current;
+    if (!frame || !targetRect || targetRect.w <= 6 || targetRect.h <= 6) {
+      return null;
+    }
+    const bounds = frame.getBoundingClientRect();
+    if (bounds.width <= 0 || bounds.height <= 0) {
+      return null;
+    }
+    return {
+      fx: targetRect.x / bounds.width,
+      fy: targetRect.y / bounds.height,
+      fw: targetRect.w / bounds.width,
+      fh: targetRect.h / bounds.height
+    };
+  };
 
   const relativePoint = (event: ReactPointerEvent) => {
     const frame = frameRef.current;
@@ -79,9 +163,10 @@ export function CropDialog({
       setFocusFromFramePoint(point);
       return;
     }
-    event.currentTarget.setPointerCapture(event.pointerId);
+    event.currentTarget.setPointerCapture?.(event.pointerId);
     dragStart.current = point;
     setRect({ x: point.x, y: point.y, w: 0, h: 0 });
+    setSelectionFractions(null);
   };
 
   const handlePointerMove = (event: ReactPointerEvent) => {
@@ -97,6 +182,9 @@ export function CropDialog({
   };
 
   const handlePointerUp = () => {
+    if (dragStart.current) {
+      setSelectionFractions(computeFractionsFromRect(rect));
+    }
     dragStart.current = null;
   };
 
@@ -123,27 +211,24 @@ export function CropDialog({
     });
     setFocusOrigin("manual");
     setRect(null);
+    setSelectionFractions(null);
   };
 
   const resetAutoFocus = () => {
     setFocus(autoFocus);
     setFocusOrigin("auto");
     setRect(null);
+    setSelectionFractions(null);
     setTool("focus");
   };
 
+  const clearSelection = () => {
+    setRect(null);
+    setSelectionFractions(null);
+  };
+
   const submit = () => {
-    const frame = frameRef.current;
-    let fractions: CropFractions | null = null;
-    if (frame && rect && rect.w > 6 && rect.h > 6) {
-      const bounds = frame.getBoundingClientRect();
-      fractions = {
-        fx: rect.x / bounds.width,
-        fy: rect.y / bounds.height,
-        fw: rect.w / bounds.width,
-        fh: rect.h / bounds.height
-      };
-    }
+    const fractions = computeFractionsFromRect(rect) ?? selectionFractions;
     onSubmit(fractions, removeBg, focus, matting);
   };
 
@@ -158,6 +243,14 @@ export function CropDialog({
           ? "图片已有透明背景"
           : `AI 正在抠图… ${progressPercent}%`;
 
+  const showCropStage = step === "both" || step === "crop";
+  const showMattingStage = removeBg && (step === "both" || step === "matting");
+  const mattingSyncNote = mattingTarget.scope === "selection"
+    ? `已联动手动选框区域（${mattingTarget.rect.width} × ${mattingTarget.rect.height} px）进行抠图预览`
+    : mattingTarget.scope === "cover"
+      ? `已联动蓝框取景区域（${mattingTarget.rect.width} × ${mattingTarget.rect.height} px）进行抠图预览`
+      : `当前按整张原图（${mattingTarget.rect.width} × ${mattingTarget.rect.height} px）进行抠图预览`;
+
   return (
     <div className="crop-overlay" role="dialog" aria-modal="true" aria-label="裁剪与抠图">
       <div className="crop-modal">
@@ -169,95 +262,125 @@ export function CropDialog({
           </button>
         </div>
 
-        <p className="muted">点击设置主体焦点，填满裁剪时会围绕焦点智能取景；也可切换为手动框选。智能去背景会先判断背景：纯色/渐变直接在本机清理，只有复杂背景才用 AI。</p>
+        <p className="muted">点击设置主体焦点，填满裁剪时会围绕焦点智能取景；也可切换为手动框选。选框或取景变化会实时同步到下方去背景预览。</p>
 
-        <div className="crop-tool-switch" role="group" aria-label="裁剪工具">
-          <button
-            type="button"
-            aria-pressed={tool === "focus"}
-            onClick={() => { setTool("focus"); setRect(null); }}
-            disabled={busy}
-          >
-            设置焦点
-          </button>
-          <button
-            type="button"
-            aria-pressed={tool === "selection"}
-            onClick={() => setTool("selection")}
-            disabled={busy}
-          >
-            手动框选
-          </button>
-        </div>
+        <div className="crop-toolbar-row">
+          {showCropStage && (
+            <div className="crop-tool-switch" role="group" aria-label="裁剪工具">
+              <button
+                type="button"
+                aria-pressed={tool === "focus"}
+                onClick={() => { setTool("focus"); clearSelection(); }}
+                disabled={busy}
+              >
+                设置焦点
+              </button>
+              <button
+                type="button"
+                aria-pressed={tool === "selection"}
+                onClick={() => setTool("selection")}
+                disabled={busy}
+              >
+                手动框选
+              </button>
+            </div>
+          )}
 
-        <div
-          className={`crop-frame crop-frame-${tool}`}
-          ref={frameRef}
-          tabIndex={busy ? -1 : 0}
-          role="group"
-          aria-label={tool === "focus" ? "图片焦点区域，可点击或用方向键移动焦点" : "图片裁剪区域，可拖动框选主体"}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
-          onKeyDown={handleFrameKeyDown}
-        >
-          <img src={previewUrl} alt={title} draggable={false} />
-          {!rect && (
-            <div
-              className="crop-window-preview"
-              aria-hidden="true"
-              style={{
-                left: `${(cropWindow.x / source.width) * 100}%`,
-                top: `${(cropWindow.y / source.height) * 100}%`,
-                width: `${(cropWindow.width / source.width) * 100}%`,
-                height: `${(cropWindow.height / source.height) * 100}%`
-              }}
-            />
-          )}
-          {!rect && (
-            <span
-              className="crop-focus-marker"
-              aria-hidden="true"
-              style={{
-                left: `${source.width > 1 ? (focus.x / (source.width - 1)) * 100 : 50}%`,
-                top: `${source.height > 1 ? (focus.y / (source.height - 1)) * 100 : 50}%`
-              }}
-            />
-          )}
-          {rect && rect.w > 0 && rect.h > 0 && (
-            <div
-              className="crop-selection"
-              style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }}
-            />
-          )}
-          {busy && (
-            <div className="crop-busy" role="status" aria-live="polite">
-              <span>{progressText}</span>
-              {progressPercent !== null && (
-                <div
-                  className="crop-progress"
-                  role="progressbar"
-                  aria-label="去背景进度"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={progressPercent}
-                >
-                  <div style={{ width: `${progressPercent}%` }} />
-                </div>
-              )}
+          {removeBg && (
+            <div className="crop-step-switch" role="group" aria-label="裁剪与抠图步骤">
+              <button type="button" aria-pressed={step === "both"} onClick={() => setStep("both")} disabled={busy}>
+                联动视图
+              </button>
+              <button type="button" aria-pressed={step === "crop"} onClick={() => setStep("crop")} disabled={busy}>
+                1. 裁剪取景
+              </button>
+              <button type="button" aria-pressed={step === "matting"} onClick={() => setStep("matting")} disabled={busy}>
+                2. 抠图微调
+              </button>
             </div>
           )}
         </div>
 
-        <p className="crop-focus-status" aria-live="polite">
-          {rect && rect.w > 6 && rect.h > 6
-            ? "当前使用手动选框；选框优先于焦点。"
-            : `${focusOrigin === "auto" ? "已使用自动焦点" : "已设置手动焦点"} · ${fitMode === "cover" ? "蓝框为最终填满裁剪范围" : "完整显示模式保留整张图片"}`}
-        </p>
+        {showCropStage && (
+          <>
+            <div
+              className={`crop-frame crop-frame-${tool}`}
+              ref={frameRef}
+              tabIndex={busy ? -1 : 0}
+              role="group"
+              aria-label={tool === "focus" ? "图片焦点区域，可点击或用方向键移动焦点" : "图片裁剪区域，可拖动框选主体"}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
+              onKeyDown={handleFrameKeyDown}
+            >
+              <img src={previewUrl} alt={title} draggable={false} />
+              {!rect && (
+                <div
+                  className="crop-window-preview"
+                  aria-hidden="true"
+                  style={{
+                    left: `${(cropWindow.x / source.width) * 100}%`,
+                    top: `${(cropWindow.y / source.height) * 100}%`,
+                    width: `${(cropWindow.width / source.width) * 100}%`,
+                    height: `${(cropWindow.height / source.height) * 100}%`
+                  }}
+                />
+              )}
+              {!rect && (
+                <span
+                  className="crop-focus-marker"
+                  aria-hidden="true"
+                  style={{
+                    left: `${source.width > 1 ? (focus.x / (source.width - 1)) * 100 : 50}%`,
+                    top: `${source.height > 1 ? (focus.y / (source.height - 1)) * 100 : 50}%`
+                  }}
+                />
+              )}
+              {rect && rect.w > 0 && rect.h > 0 && (
+                <div
+                  className="crop-selection"
+                  style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }}
+                />
+              )}
+              {busy && (
+                <div className="crop-busy" role="status" aria-live="polite">
+                  <span>{progressText}</span>
+                  {progressPercent !== null && (
+                    <div
+                      className="crop-progress"
+                      role="progressbar"
+                      aria-label="去背景进度"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={progressPercent}
+                    >
+                      <div style={{ width: `${progressPercent}%` }} />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
 
-        {removeBg && (
-          <BackgroundMattingPanel source={source} value={matting} disabled={busy} onChange={setMatting} />
+            <p className="crop-focus-status" aria-live="polite">
+              {rect && rect.w > 6 && rect.h > 6
+                ? "当前使用手动选框；选框优先于焦点。"
+                : `${focusOrigin === "auto" ? "已使用自动焦点" : "已设置手动焦点"} · ${fitMode === "cover" ? "蓝框为最终填满裁剪范围" : "完整显示模式保留整张图片"}`}
+            </p>
+          </>
+        )}
+
+        {showMattingStage && (
+          <div className="crop-matting-wrap">
+            <p className="crop-matting-sync" data-matting-sync>{mattingSyncNote}</p>
+            <BackgroundMattingPanel
+              source={mattingTarget.source}
+              value={localMattingValue}
+              disabled={busy}
+              onChange={handleLocalMattingChange}
+            />
+          </div>
         )}
 
         <div className="crop-controls">
@@ -269,7 +392,7 @@ export function CropDialog({
             <button type="button" className="button secondary" onClick={resetAutoFocus} disabled={busy}>
               恢复自动焦点
             </button>
-            <button type="button" className="button secondary" onClick={() => setRect(null)} disabled={busy || !rect}>
+            <button type="button" className="button secondary" onClick={clearSelection} disabled={busy || (!rect && !selectionFractions)}>
               <IconTrash className="button-icon" />
               清除选框
             </button>

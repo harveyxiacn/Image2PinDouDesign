@@ -25,7 +25,7 @@ import { translateEdits } from "./domain/matting";
 import { DEFAULT_SETTINGS, resolveBoardSize, resolveTilePins, toConversionSettings } from "./domain/settings";
 import { getDesignSizeOptions, getSmartSizeDescription, type DesignSizeOption } from "./domain/designSizing";
 import { autoCropToContent, cropPixelSource, rectFromFractions } from "./domain/crop";
-import { countsToCsv, downloadBlob, downloadTextFile, openPrintableSheet } from "./domain/exporters";
+import { countsToCsv, downloadBlob, downloadSvg, downloadTextFile, openPrintableSheet } from "./domain/exporters";
 import { applyConversionMessage, cancelConversionTask, createConversionCoordinator, type ConversionCoordinatorState, type ConversionTaskProgress } from "./domain/conversionCoordinator";
 import { loadDesignDrafts, persistDesignDrafts, DRAFTS_STORAGE_KEY, MAX_LOCAL_DRAFTS } from "./domain/drafts";
 import { imageFileToPixelSource, pixelSourceToDataUrl } from "./domain/image";
@@ -35,6 +35,7 @@ import { analyzeSource, applyStylePreset, recommendSettings, type RecommendedSet
 import { computeShortfall, loadOwnedInventory, ownedToAllowedCodes, persistOwnedInventory, setOwnedCount, type OwnedInventory } from "./domain/shortfall";
 import { sanitizeBoardPins } from "./domain/boards";
 import { MARD_PALETTE } from "./domain/palette";
+import type { BeadBrandId } from "./domain/paletteBrands";
 import { PALETTE_KITS, getPaletteKit, loadPaletteKitId, paletteForKit, persistPaletteKitId, resolveAllowedCodes } from "./domain/paletteKits";
 import { getHighResolutionCellSize, renderDesignToBlob } from "./domain/rendering";
 import type { BeadDesign, PixelSource } from "./domain/types";
@@ -86,6 +87,7 @@ export default function App() {
   const [editHistories, setEditHistories] = useState<Record<string, EditHistory>>({});
   const [conversionProgress, setConversionProgress] = useState<Record<string, ConversionTaskProgress>>({});
   const [sourceFilter, setSourceFilter] = useState<StatsSourceFilter>("all");
+  const [compareBrandId, setCompareBrandId] = useState<BeadBrandId>("mard");
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("size");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -736,13 +738,13 @@ export default function App() {
     if (!activeDesign) {
       return;
     }
-    downloadTextFile(`${stripExtension(activeDesign.fileName)}-colors.csv`, countsToCsv(activeDesign.colorCounts, MARD_PALETTE));
+    downloadTextFile(`${stripExtension(activeDesign.fileName)}-colors.csv`, countsToCsv(activeDesign.colorCounts, MARD_PALETTE, compareBrandId));
     notify("已导出当前图纸用豆 CSV");
   };
 
   const exportProjectCsv = () => {
     const prefix = sourceFilter === "drafts" ? "draft" : sourceFilter === "projects" ? "project" : "all-designs";
-    downloadTextFile(`${prefix}-bead-shopping-list.csv`, countsToCsv(projectTotals, MARD_PALETTE));
+    downloadTextFile(`${prefix}-bead-shopping-list.csv`, countsToCsv(projectTotals, MARD_PALETTE, compareBrandId));
     notify("已导出采购清单 CSV");
   };
 
@@ -989,6 +991,7 @@ export default function App() {
               onShowLabelsChange={(next) => setSettings((current) => ({ ...current, showLabels: next }))}
               originalUrl={activeOriginalUrl}
               onDownload={activeDesign ? () => { void exportActivePng(); } : undefined}
+              onExportSvg={activeDesign ? () => downloadSvg(activeDesign, MARD_PALETTE) : undefined}
               onExportPdf={activeDesign ? exportActivePdf : undefined}
               isDownloading={isExportingPng}
               onCellChange={activeDesign ? editActiveCell : undefined}
@@ -996,6 +999,8 @@ export default function App() {
               onPatch={activeDesign ? patchActiveDesign : undefined}
               onMirror={activeDesign ? mirrorActiveDesign : undefined}
               onShowHelp={() => setHelpOpen(true)}
+              beadPitchMm={settings.beadPitchMm ?? 2.6}
+              onBeadPitchChange={(nextPitch) => setSettings((current) => ({ ...current, beadPitchMm: nextPitch }))}
               onUndo={activeDesign ? undoActiveEdit : undefined}
               onRedo={activeDesign ? redoActiveEdit : undefined}
               onReset={activeDesign ? resetActiveDesign : undefined}
@@ -1040,7 +1045,16 @@ export default function App() {
                       maxColors: advice.colors.recommended,
                       ...adviceSizeSettings(s)
                     }))}
-                    details={recommendation && <RecommendDiffList settings={settings} recommendation={recommendation} />}
+                    details={recommendation && (
+                      <RecommendDiffList
+                        settings={settings}
+                        recommendation={{
+                          ...recommendation,
+                          ...adviceSizeSettings(settings),
+                          maxColors: advice.colors.recommended
+                        } as RecommendedSettings}
+                      />
+                    )}
                   />
                 ) : recommendation && inspectorTab !== "beads" && (
                   <RecommendationCard
@@ -1111,6 +1125,8 @@ export default function App() {
                   title="当前图纸用豆"
                   counts={activeDesign?.colorCounts ?? {}}
                   palette={MARD_PALETTE}
+                  brandId={compareBrandId}
+                  onBrandChange={setCompareBrandId}
                   action={activeDesign && (
                     <div className="button-row">
                       <button type="button" className="button small" onClick={() => { void exportActivePng(); }} disabled={isExportingPng}>
@@ -1125,6 +1141,8 @@ export default function App() {
                   title="项目总用豆"
                   counts={projectTotals}
                   palette={MARD_PALETTE}
+                  brandId={compareBrandId}
+                  onBrandChange={setCompareBrandId}
                   ownedCounts={inventory.owned}
                   shortfall={computeShortfall(projectTotals, inventory.owned)}
                   sourceFilter={sourceFilter}

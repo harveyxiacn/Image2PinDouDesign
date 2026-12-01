@@ -23,6 +23,7 @@ import { BeadPreviewCanvas } from "./BeadPreviewCanvas";
 import { PixelCanvas } from "./DesignGallery";
 import { IconCheck, IconDownload, IconEdit, IconMinus, IconPlus } from "./icons";
 import { Segmented } from "./Segmented";
+import { ColorPickerPopover } from "./ColorPickerPopover";
 import {
   MAX_ZOOM,
   anchoredScroll,
@@ -62,10 +63,14 @@ type DesignPreviewProps = {
   canRedo?: boolean;
   canReset?: boolean;
   onExportPdf?: () => void;
+  onExportSvg?: () => void;
   // 标题栏右侧的图纸级操作（裁剪 / 复制为另一尺寸），由 App 注入。
   headerActions?: ReactNode;
   // 打开快捷键说明（由 App 提供对话框）；不传则不显示入口。
   onShowHelp?: () => void;
+  // 统一成品尺寸口径（2.6mm / 5mm），与 BoardPicker 同步。
+  beadPitchMm?: 2.6 | 5;
+  onBeadPitchChange?: (pitch: 2.6 | 5) => void;
 };
 
 type PreviewZoom = ZoomValue;
@@ -96,8 +101,11 @@ export function DesignPreview({
   canRedo = false,
   canReset = false,
   onExportPdf,
+  onExportSvg,
   headerActions,
   onShowHelp,
+  beadPitchMm = 2.6,
+  onBeadPitchChange,
   onCellsChange,
   onPatch
 }: DesignPreviewProps) {
@@ -140,6 +148,8 @@ export function DesignPreview({
   const [selectionBox, setSelectionBox] = useState<Box | null>(null);
   const [clipboard, setClipboard] = useState<Array<Array<string | null>> | null>(null);
   const [pasteArmed, setPasteArmed] = useState(false);
+  const [pasteHover, setPasteHover] = useState<{ x: number; y: number } | null>(null);
+  const [pasteGhostBox, setPasteGhostBox] = useState<Box | null>(null);
   const [replaceFrom, setReplaceFrom] = useState("");
   const [beadLook, setBeadLook] = useState<"loose" | "fused">("fused");
   // 按板制作：-1 表示整张图，其余为板序号（行优先）。
@@ -159,7 +169,13 @@ export function DesignPreview({
   const byCode = useMemo(() => new Map(palette.map((color) => [color.code, color])), [palette]);
   const designCodes = useMemo(() => Object.entries(design?.colorCounts ?? {})
     .sort(([, leftCount], [, rightCount]) => rightCount - leftCount), [design?.colorCounts]);
+  // 打卡进度绑定稳定的图纸 ID（而非整张矩阵哈希），避免编辑修改 1 颗豆子后进度归零；
+  // 首次读取时自动兼容迁移旧版指纹 key。
   const progressStorageKey = useMemo(
+    () => design ? `${PROGRESS_PREFIX}id:${design.id}` : "",
+    [design?.id]
+  );
+  const legacyProgressKey = useMemo(
     () => design ? `${PROGRESS_PREFIX}${designFingerprint(design)}` : "",
     [design]
   );
@@ -197,6 +213,7 @@ export function DesignPreview({
     setCursorCell(null);
     setSelection(null);
     setPasteArmed(false);
+    setPasteHover(null);
     setBuildTile(-1);
     const defaultCode = designCodes[0]?.[0] ?? "H7";
     setPaintCode(defaultCode);
@@ -224,7 +241,10 @@ export function DesignPreview({
       return;
     }
     try {
-      const parsed = JSON.parse(window.localStorage.getItem(progressStorageKey) ?? "[]") as unknown;
+      const raw = window.localStorage.getItem(progressStorageKey)
+        ?? (legacyProgressKey ? window.localStorage.getItem(legacyProgressKey) : null)
+        ?? "[]";
+      const parsed = JSON.parse(raw) as unknown;
       const maximum = design.boardWidth * design.boardHeight;
       const restored = Array.isArray(parsed)
         ? parsed.filter((value): value is number => Number.isInteger(value) && value >= 0 && value < maximum)
@@ -342,6 +362,29 @@ export function DesignPreview({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selection, design, mode, zoom, canvasWidth]);
 
+  useEffect(() => {
+    if (!pasteArmed || !clipboard || mode !== "select") {
+      setPasteHover(null);
+    }
+  }, [pasteArmed, clipboard, mode]);
+
+  useEffect(() => {
+    if (!pasteArmed || !clipboard || !pasteHover || !design || mode !== "select") {
+      setPasteGhostBox(null);
+      return;
+    }
+    const clipWidth = clipboard[0]?.length ?? 0;
+    const clipHeight = clipboard.length;
+    const width = Math.min(clipWidth, design.boardWidth - pasteHover.x);
+    const height = Math.min(clipHeight, design.boardHeight - pasteHover.y);
+    setPasteGhostBox(
+      width > 0 && height > 0
+        ? cellRectToBox({ x: pasteHover.x, y: pasteHover.y, width, height })
+        : null
+    );
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pasteHover, pasteArmed, clipboard, design, mode, zoom, canvasWidth]);
+
   // 按板制作切换板子时，把该板滚进视野。
   useEffect(() => {
     if (!activeTile || zoom === "fit") return;
@@ -423,6 +466,7 @@ export function DesignPreview({
     if (!clipboard) return;
     commitPatch(pastePatch(clipboard, x, y));
     setPasteArmed(false);
+    setPasteHover(null);
     setSelection({ x, y, width: Math.min(clipboard[0]?.length ?? 0, (design?.boardWidth ?? 0) - x), height: Math.min(clipboard.length, (design?.boardHeight ?? 0) - y) });
   };
 
@@ -564,11 +608,23 @@ export function DesignPreview({
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     const stroke = strokeRef.current;
-    if (!stroke) return;
+    if (!stroke) {
+      if (pasteArmed && clipboard && mode === "select") {
+        const hover = cellFromPoint(event.clientX, event.clientY);
+        setPasteHover((current) =>
+          current?.x === hover?.x && current?.y === hover?.y ? current : hover
+        );
+      }
+      return;
+    }
     const cell = cellFromPoint(event.clientX, event.clientY);
     if (!cell || (cell.x === stroke.last.x && cell.y === stroke.last.y)) return;
     addStrokeLine(stroke.last, cell);
     stroke.last = cell;
+  };
+
+  const handleCanvasLeave = () => {
+    setPasteHover((current) => (current ? null : current));
   };
 
   const finishStroke = () => {
@@ -903,7 +959,7 @@ export function DesignPreview({
             {onCellChange && (
               <div id="pattern-editor" className="pattern-workbench" aria-label="图纸编辑与制作工具">
                 <div className="workbench-heading">
-                  <div>
+                  <div title={mode === "view" ? "选择工具后点格子修改，每一步都能撤销。" : "修改会直接进入下载和打印文件；Ctrl+Z 撤销。"}>
                     <strong>编辑图纸</strong>
                     <small>{mode === "view" ? "选择工具后点格子修改，每一步都能撤销。" : "修改会直接进入下载和打印文件；Ctrl+Z 撤销。"}</small>
                   </div>
@@ -958,6 +1014,12 @@ export function DesignPreview({
                 {(mode === "paint" || mode === "pick" || mode === "fill") && (
                   <div className="workbench-detail">
                     <span className="workbench-swatch" style={{ backgroundColor: paintColor?.hex ?? "#000" }} />
+                    <ColorPickerPopover
+                      palette={palette}
+                      value={paintCode}
+                      usedCounts={design.colorCounts}
+                      onChange={setPaintCode}
+                    />
                     <label>
                       <span>{mode === "pick" ? "当前取色" : "绘制色号"}</span>
                       <select aria-label="绘制色号" value={paintCode} onChange={(event) => setPaintCode(event.target.value)}>
@@ -1026,7 +1088,7 @@ export function DesignPreview({
                     <div className="workbench-actions">
                       <button type="button" className="button small" onClick={() => copySelection(false)} disabled={!selection}>复制</button>
                       <button type="button" className="button small" onClick={() => copySelection(true)} disabled={!selection}>剪切</button>
-                      <button type="button" className="button small" aria-pressed={pasteArmed} onClick={() => setPasteArmed((armed) => !armed)} disabled={!clipboard}>
+                      <button type="button" className="button small" aria-pressed={pasteArmed} onClick={() => { suppressClickRef.current = false; setPasteArmed((armed) => !armed); }} disabled={!clipboard}>
                         {pasteArmed ? "取消粘贴" : "粘贴"}
                       </button>
                       <button type="button" className="button small" onClick={() => selection && commitPatch(fillRectPatch(selection, paintCode))} disabled={!selection}>
@@ -1102,11 +1164,6 @@ export function DesignPreview({
                   onChange={setStageView}
                 />
               )}
-              <span className="canvas-hint">{stageView !== "pattern"
-                ? "与图纸同尺寸对比；切回“图纸”继续查看或编辑"
-                : mode === "view"
-                  ? "双击、+ 键或 Ctrl+滚轮放大；拖动平移；手机双指缩放"
-                  : "点格子或方向键 + Enter 操作；快捷键 B 画笔 · G 油漆桶 · I 取色 · E 擦除 · M 框选 · V 查看；中键拖动平移"}</span>
               <div className="zoom-controls" role="group" aria-label="图纸缩放">
                 <button type="button" onClick={zoomOut} disabled={zoom === "fit"} aria-label="缩小图纸" title="缩小（-）"><IconMinus /></button>
                 <button type="button" className="zoom-value" onClick={() => setZoom("fit")} title="适应屏幕（0）">{zoomLabel}</button>
@@ -1115,40 +1172,40 @@ export function DesignPreview({
                   <button type="button" className="zoom-help" onClick={onShowHelp} aria-label="快捷键说明" title="快捷键说明（?）">?</button>
                 )}
               </div>
+              {stageView === "pattern" && (
+                <div className="label-controls">
+                  <button
+                    type="button"
+                    className={`button small label-toggle ${showLabels ? "active" : ""}`}
+                    aria-pressed={showLabels}
+                    disabled={!onShowLabelsChange}
+                    onClick={() => onShowLabelsChange?.(!showLabels)}
+                    title="显示或隐藏格子里的色号（C）"
+                    data-show-codes-toggle
+                    data-pressed={showLabels ? "true" : "false"}
+                  >
+                    显示色号
+                  </button>
+                  {showLabels && screenCell > 0 && !labelsReadableOnScreen(renderCellSizeRef.current, screenCell / renderCellSizeRef.current) && (
+                    <>
+                      <span className="label-too-small" role="status" data-codes-too-small>放大后显示色号</span>
+                      <button
+                        type="button"
+                        className="button small"
+                        data-zoom-to-codes
+                        onClick={() => {
+                          const target = zoomForReadableLabels(renderCellSizeRef.current);
+                          if (zoomRef.current === "fit") setZoom(clampZoom(target));
+                          else zoomTo(target);
+                        }}
+                      >
+                        放大到能看清色号
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
-            {stageView === "pattern" && (
-              <div className="label-controls">
-                <button
-                  type="button"
-                  className={`button small label-toggle ${showLabels ? "active" : ""}`}
-                  aria-pressed={showLabels}
-                  disabled={!onShowLabelsChange}
-                  onClick={() => onShowLabelsChange?.(!showLabels)}
-                  title="显示或隐藏格子里的色号（C）"
-                  data-show-codes-toggle
-                  data-pressed={showLabels ? "true" : "false"}
-                >
-                  显示色号
-                </button>
-                {showLabels && screenCell > 0 && !labelsReadableOnScreen(renderCellSizeRef.current, screenCell / renderCellSizeRef.current) && (
-                  <>
-                    <span className="label-too-small" role="status" data-codes-too-small>放大后显示色号</span>
-                    <button
-                      type="button"
-                      className="button small"
-                      data-zoom-to-codes
-                      onClick={() => {
-                        const target = zoomForReadableLabels(renderCellSizeRef.current);
-                        if (zoomRef.current === "fit") setZoom(clampZoom(target));
-                        else zoomTo(target);
-                      }}
-                    >
-                      放大到能看清色号
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
             {stageView !== "pattern" && (
               <div className="compare-frame is-stage">
                 {stageView === "beads" ? (
@@ -1203,15 +1260,29 @@ export function DesignPreview({
                   onPointerMove={handlePointerMove}
                   onPointerUp={finishStroke}
                   onPointerCancel={finishStroke}
+                  onPointerLeave={handleCanvasLeave}
+                  onMouseLeave={handleCanvasLeave}
                 />
                 {selectionBox && (
                   <div className="grid-selection" style={selectionBox} aria-hidden="true" />
+                )}
+                {pasteGhostBox && clipboard && (
+                  <div className="grid-paste-ghost" style={pasteGhostBox} data-paste-ghost aria-hidden="true">
+                    <span className="grid-paste-ghost-label">
+                      {clipboard[0]?.length ?? 0} × {clipboard.length}
+                    </span>
+                  </div>
                 )}
                 {cursorBox && (
                   <div ref={cursorRef} className="grid-cursor" style={cursorBox} aria-hidden="true" />
                 )}
               </div>
             </div>
+            <p className="canvas-hint">{stageView !== "pattern"
+              ? "与图纸同尺寸对比；切回“图纸”继续查看或编辑"
+              : mode === "view"
+                ? "双击、+ 键或 Ctrl+滚轮放大；拖动平移；手机双指缩放"
+                : "点格子或方向键 + Enter 操作；快捷键 B 画笔 · G 油漆桶 · I 取色 · E 擦除 · M 框选 · V 查看；电脑中键拖动 / 手机双指平移缩放"}</p>
             <div className="canvas-footer">
               <figcaption>{stageView === "beads"
                 ? "成品效果：按豆子形状模拟，屏幕颜色仅供参考"
@@ -1221,12 +1292,31 @@ export function DesignPreview({
                   ? "原图"
                   : `拼豆图纸 · 粗线为 ${design.settings?.boardTilePins ?? 52} 针分板边界`}
                 {sizeMini && sizeStandard && (
-                  <span className="finished-size" title={`5mm 豆约 ${sizeStandard.width} × ${sizeStandard.height} cm`}>
-                    成品约 {sizeMini.width} × {sizeMini.height} cm（2.6mm 豆）
+                  <span
+                    className="finished-size"
+                    title={beadPitchMm === 2.6
+                      ? `5mm 豆约 ${sizeStandard.width} × ${sizeStandard.height} cm`
+                      : `2.6mm 豆约 ${sizeMini.width} × ${sizeMini.height} cm`}
+                  >
+                    成品约 {beadPitchMm === 2.6 ? `${sizeMini.width} × ${sizeMini.height}` : `${sizeStandard.width} × ${sizeStandard.height}`} cm（
+                    {onBeadPitchChange ? (
+                      <button
+                        type="button"
+                        className="link-button"
+                        onClick={() => onBeadPitchChange(beadPitchMm === 2.6 ? 5 : 2.6)}
+                        title={`点击切换为 ${beadPitchMm === 2.6 ? "5" : "2.6"}mm 豆尺寸`}
+                      >
+                        {beadPitchMm}mm 豆
+                      </button>
+                    ) : `${beadPitchMm}mm 豆`}
+                    ）
                   </span>
                 )}
               </figcaption>
               <div className="canvas-footer-actions">
+                {onExportSvg && (
+                  <button type="button" className="button secondary" onClick={onExportSvg} title="矢量格式，无需弹窗、任意放大清晰">导出矢量 SVG</button>
+                )}
                 {onExportPdf && (
                   <button type="button" className="button secondary" onClick={onExportPdf}>分板打印 PDF</button>
                 )}

@@ -73,21 +73,77 @@ export function fitDesignToInventory(
   };
 }
 
-// 优先替换“邻居里已有替代色”的格子（换完更像自然过渡），再按扫描顺序补足。
+// 连通区域优先替换：先用 BFS 找出目标色的所有 4 连通色块，优先整体替换贴近替代色的小色块，
+// 避免把人物脸部/衣服等大纯色块按光栅顺序一刀切成上下两种颜色；仅在必须拆分大块时，从与替代色接壤的边界向内剥离。
 function replaceCells(matrix: Array<Array<string | null>>, from: string, to: string, limit: number): number {
-  const positions: Array<{ x: number; y: number; score: number }> = [];
-  for (let y = 0; y < matrix.length; y += 1) {
-    for (let x = 0; x < matrix[y].length; x += 1) {
-      if (matrix[y][x] !== from) continue;
-      let score = 0;
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        if (matrix[y + dy]?.[x + dx] === to) score += 1;
+  const height = matrix.length;
+  const width = matrix[0]?.length ?? 0;
+  const visited = new Uint8Array(height * width);
+  type CellPos = { x: number; y: number; touchesTo: number };
+  type Component = { cells: CellPos[]; touchesToCount: number };
+  const components: Component[] = [];
+  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      if (matrix[y][x] !== from || visited[y * width + x]) continue;
+      const queue: Array<[number, number]> = [[x, y]];
+      visited[y * width + x] = 1;
+      const cells: CellPos[] = [];
+      let touchesToCount = 0;
+      for (let head = 0; head < queue.length; head += 1) {
+        const [cx, cy] = queue[head];
+        let touchesTo = 0;
+        for (const [dx, dy] of dirs) {
+          const nx = cx + dx;
+          const ny = cy + dy;
+          if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+          const neighbor = matrix[ny][nx];
+          if (neighbor === to) {
+            touchesTo += 1;
+          } else if (neighbor === from && !visited[ny * width + nx]) {
+            visited[ny * width + nx] = 1;
+            queue.push([nx, ny]);
+          }
+        }
+        if (touchesTo > 0) touchesToCount += 1;
+        cells.push({ x: cx, y: cy, touchesTo });
       }
-      positions.push({ x, y, score });
+      components.push({ cells, touchesToCount });
     }
   }
-  positions.sort((a, b) => b.score - a.score || a.y - b.y || a.x - b.x);
-  const chosen = positions.slice(0, limit);
-  for (const { x, y } of chosen) matrix[y][x] = to;
-  return chosen.length;
+
+  // 排序：1) 能完整放进 limit 的小连通块优先（其中与 to 相邻占比高的更优先，且越小越先）；
+  //       2) 超过 limit 的大连通块放后面，按与 to 相邻数降序。
+  components.sort((a, b) => {
+    const aFits = a.cells.length <= limit ? 1 : 0;
+    const bFits = b.cells.length <= limit ? 1 : 0;
+    if (aFits !== bFits) return bFits - aFits;
+    const aTouch = a.touchesToCount > 0 ? 1 : 0;
+    const bTouch = b.touchesToCount > 0 ? 1 : 0;
+    if (aTouch !== bTouch) return bTouch - aTouch;
+    if (aFits && bFits) return a.cells.length - b.cells.length;
+    return b.touchesToCount - a.touchesToCount;
+  });
+
+  let replaced = 0;
+  for (const comp of components) {
+    if (replaced >= limit) break;
+    const remaining = limit - replaced;
+    if (comp.cells.length <= remaining) {
+      for (const cell of comp.cells) {
+        matrix[cell.y][cell.x] = to;
+      }
+      replaced += comp.cells.length;
+    } else {
+      // 大连通块按贴近 to 的程度降序、再按边界顺序剥离。
+      comp.cells.sort((a, b) => b.touchesTo - a.touchesTo || a.y - b.y || a.x - b.x);
+      for (let i = 0; i < remaining; i += 1) {
+        const cell = comp.cells[i];
+        matrix[cell.y][cell.x] = to;
+      }
+      replaced += remaining;
+    }
+  }
+  return replaced;
 }

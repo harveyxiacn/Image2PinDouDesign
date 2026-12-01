@@ -1,3 +1,5 @@
+import { useMemo, useState } from "react";
+import { findBrandEquivalent, getBeadBrand, type BeadBrandId, type BrandColorMatch } from "../domain/paletteBrands";
 import type { PaletteColor } from "../domain/types";
 import type { StatsSourceFilter } from "../domain/projectStats";
 
@@ -12,12 +14,22 @@ type StatsTableProps = {
   sourceFilter?: StatsSourceFilter;
   sourceCount?: number;
   onSourceFilterChange?: (filter: StatsSourceFilter) => void;
+  brandId?: BeadBrandId;
+  onBrandChange?: (brandId: BeadBrandId) => void;
 };
 
 const sourceFilterOptions: Array<{ value: StatsSourceFilter; label: string; description: string }> = [
   { value: "all", label: "全部", description: "正式项目和本机草稿" },
   { value: "projects", label: "项目", description: "仅本次上传生成的正式项目" },
   { value: "drafts", label: "草稿", description: "仅保存在本机的草稿" }
+];
+
+const brandCompareOptions: Array<{ id: BeadBrandId; label: string }> = [
+  { id: "mard", label: "MARD（原色）" },
+  { id: "coco", label: "Coco / 漫漫" },
+  { id: "artkal-s", label: "Artkal S/C" },
+  { id: "perler", label: "Perler" },
+  { id: "hama", label: "Hama" }
 ];
 
 export function StatsTable({
@@ -30,17 +42,44 @@ export function StatsTable({
   onOwnedChange,
   sourceFilter,
   sourceCount,
-  onSourceFilterChange
+  onSourceFilterChange,
+  brandId,
+  onBrandChange
 }: StatsTableProps) {
-  const byCode = new Map(palette.map((color) => [color.code, color]));
+  const [internalBrandId, setInternalBrandId] = useState<BeadBrandId>("mard");
+  const activeBrandId = brandId ?? internalBrandId;
+  const handleBrandChange = (next: BeadBrandId) => {
+    if (brandId === undefined) {
+      setInternalBrandId(next);
+    }
+    onBrandChange?.(next);
+  };
+
+  const byCode = useMemo(() => new Map(palette.map((color) => [color.code, color])), [palette]);
   const showInventory = ownedCounts !== undefined && onOwnedChange !== undefined;
-  const rows = Object.entries(counts)
+  const showBrandCompare = activeBrandId !== "mard";
+  const activeBrand = useMemo(() => getBeadBrand(activeBrandId), [activeBrandId]);
+  const shortages = Object.entries(shortfall ?? {}).filter(([, n]) => n > 0)
+    .sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
+  const rows = useMemo(() => Object.entries(counts)
     .sort(([leftCode, leftCount], [rightCode, rightCount]) => {
       if (rightCount !== leftCount) {
         return rightCount - leftCount;
       }
       return leftCode.localeCompare(rightCode);
-    });
+    }), [counts]);
+
+  const brandMatches = useMemo(() => {
+    const map = new Map<string, BrandColorMatch>();
+    if (!showBrandCompare) return map;
+    for (const [code] of rows) {
+      const color = byCode.get(code);
+      if (color) {
+        map.set(code, findBrandEquivalent(color, activeBrandId));
+      }
+    }
+    return map;
+  }, [activeBrandId, byCode, rows, showBrandCompare]);
 
   return (
     <section className="panel stats-panel" aria-labelledby={`${title}-title`}>
@@ -50,6 +89,18 @@ export function StatsTable({
           <h2 id={`${title}-title`}>{title}</h2>
         </div>
         <div className="stats-header-actions">
+          <label className="stats-brand-select">
+            <span>色卡对照</span>
+            <select
+              aria-label={`${title}色卡对照`}
+              value={activeBrandId}
+              onChange={(event) => handleBrandChange(event.target.value as BeadBrandId)}
+            >
+              {brandCompareOptions.map((option) => (
+                <option key={option.id} value={option.id}>{option.label}</option>
+              ))}
+            </select>
+          </label>
           {sourceFilter && onSourceFilterChange && (
             <div
               className="stats-source-filter"
@@ -79,6 +130,18 @@ export function StatsTable({
         </p>
       )}
 
+      {showBrandCompare && (
+        <p className="stats-scope-note" aria-live="polite">
+          已开启「{activeBrand.name}」对照，通过 CIEDE2000 匹配最接近色号；色差 ΔE 越低越接近（≤ 5 为极接近）。
+        </p>
+      )}
+
+      {showInventory && shortfall && rows.length > 0 && (
+        shortages.length ? <details className="stats-shortages">
+          <summary>还缺 {shortages.length} 色，共 {shortages.reduce((sum, [, n]) => sum + n, 0)} 颗</summary>
+          <ul>{shortages.map(([code, n]) => <li key={code}>{code} · {n} 颗</li>)}</ul>
+        </details> : <p className="stats-scope-note">当前统计范围内的用豆已备齐。</p>
+      )}
       {rows.length === 0 ? (
         <p className="muted">暂无统计数据。</p>
       ) : (
@@ -88,6 +151,7 @@ export function StatsTable({
               <tr>
                 <th>颜色</th>
                 <th>色号</th>
+                {showBrandCompare && <th>对照色号</th>}
                 <th>HEX</th>
                 <th>数量</th>
                 {showInventory && (
@@ -101,6 +165,7 @@ export function StatsTable({
             <tbody>
               {rows.map(([code, count]) => {
                 const color = byCode.get(code);
+                const match = showBrandCompare ? brandMatches.get(code) : undefined;
                 const owned = ownedCounts?.[code] ?? 0;
                 const missing = shortfall
                   ? (shortfall[code] ?? 0)
@@ -112,6 +177,22 @@ export function StatsTable({
                       {color?.nameZh ?? code}
                     </td>
                     <td>{code}</td>
+                    {showBrandCompare && (
+                      <td className="brand-match-cell">
+                        {match ? (
+                          <span
+                            className="brand-match-value"
+                            title={`${activeBrand.name} ${match.targetCode} ${match.targetName} · CIEDE2000 ΔE ${match.deltaE}（色差越低越接近）`}
+                          >
+                            <span className="swatch" style={{ backgroundColor: match.targetHex }} />
+                            <strong>{match.targetCode}</strong>
+                            <span className={`brand-delta ${match.deltaE <= 5 ? "is-close" : match.deltaE > 12 ? "is-far" : ""}`}>
+                              ΔE {match.deltaE.toFixed(1)}
+                            </span>
+                          </span>
+                        ) : "—"}
+                      </td>
+                    )}
                     <td className="mono">{color?.hex ?? "-"}</td>
                     <td>{count}</td>
                     {showInventory && (
@@ -123,7 +204,7 @@ export function StatsTable({
                             min={0}
                             step={1}
                             value={owned}
-                            aria-label={`已有 ${color?.nameZh ?? code}`}
+                            aria-label={`已有 ${code} ${color?.nameZh ?? ""}`.trim()}
                             onChange={(event) => onOwnedChange(code, Number(event.target.value))}
                           />
                         </td>

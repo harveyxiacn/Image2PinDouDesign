@@ -6,7 +6,7 @@ export const BOARD_PRESETS: BoardPreset[] = [
     name: "智能尺寸（最多 156 针）",
     width: 156,
     height: 156,
-    description: "像素画还原原始格数；普通图片按比例生成，支持超过一块板的精细图。"
+    description: "像素画还原原始格数（最多 156 针）；普通图片按比例生成（默认长边最多 104 针）。"
   },
   {
     id: "29",

@@ -57,9 +57,10 @@ export function convertPixelSourceToDesign(
   const adjusted = effectiveSettings.adjustments
     ? applyAdjustmentsToGrid(cleaned, effectiveSettings.adjustments)
     : cleaned;
-  // 中值滤波传全色板：先量化到色板再取中值，中间色永远来自色板，不会合成新颜色。
+  // 中值滤波使用受库存/套装限制后的可用色板，避免滤波阶段吸附到禁用色后再在量化阶段二次跳色。
+  const smoothPalette = restrictPaletteByAllowed(palette, effectiveSettings.allowedColorCodes);
   const grid = effectiveSettings.smooth
-    ? medianSmoothGrid(adjusted, effectiveSettings.smooth, palette)
+    ? medianSmoothGrid(adjusted, effectiveSettings.smooth, smoothPalette)
     : adjusted;
   const detailPalette = effectiveSettings.sampling === "detail"
     || ((effectiveSettings.sampling ?? "auto") === "auto"
@@ -322,8 +323,17 @@ export function resampleToGrid(source: PixelSource, settings: ConversionSettings
       const srcTop = sourceOffsetY + dy * scaleY;
       const srcRight = sourceOffsetX + (dx + 1) * scaleX;
       const srcBottom = sourceOffsetY + (dy + 1) * scaleY;
+      let nearestX = (srcLeft + srcRight) / 2;
+      let nearestY = (srcTop + srcBottom) / 2;
+      if (useNearest) {
+        const phase = estimatePixelArtPhase(source);
+        if (phase) {
+          nearestX += phase.x;
+          nearestY += phase.y;
+        }
+      }
       cells[ty * tw + tx] = useNearest
-        ? sampleNearest(source, (srcLeft + srcRight) / 2, (srcTop + srcBottom) / 2)
+        ? sampleNearest(source, nearestX, nearestY)
         : useDetail
           ? sampleDetail(source, srcLeft, srcTop, srcRight, srcBottom)
           : useEdgeAware
@@ -349,6 +359,14 @@ function sampleNearest(source: PixelSource, x: number, y: number): SampledCell {
 
 const pixelArtLikelihoodCache = new WeakMap<PixelSource, boolean>();
 const pixelArtScaleCache = new WeakMap<PixelSource, number | null>();
+const pixelArtPhaseCache = new WeakMap<PixelSource, { x: number; y: number } | null>();
+
+export function estimatePixelArtPhase(source: PixelSource): { x: number; y: number } | null {
+  if (!pixelArtScaleCache.has(source)) {
+    estimatePixelArtScale(source);
+  }
+  return pixelArtPhaseCache.get(source) ?? null;
+}
 
 // 像素画通常同时具备：大面积相邻像素完全/近似相同、颜色种类较少、
 // 色块边界是跳变而非渐变。大图还必须能检测到稳定网格周期，避免把带大块
@@ -545,6 +563,29 @@ export function estimatePixelArtScale(source: PixelSource): number | null {
     result /= 2;
   }
   pixelArtScaleCache.set(source, result);
+  if (result !== null && result >= 2) {
+    const intPeriod = Math.max(2, Math.round(result));
+    const bestPhase = (scores: Float64Array): number => {
+      const buckets = new Float64Array(intPeriod);
+      for (let pos = 1; pos < scores.length; pos += 1) {
+        buckets[pos % intPeriod] += scores[pos];
+      }
+      let bestIdx = 0;
+      let bestVal = -1;
+      for (let i = 0; i < intPeriod; i += 1) {
+        if (buckets[i] > bestVal) {
+          bestVal = buckets[i];
+          bestIdx = i;
+        }
+      }
+      // 边界落在 bestIdx + k*period，因此采样点相对标准格中心偏移 (bestIdx - 0) 模 period，
+      // 折算到 [-period/2, period/2] 防止整体坐标平移半格以上。
+      return bestIdx > intPeriod / 2 ? bestIdx - intPeriod : bestIdx;
+    };
+    pixelArtPhaseCache.set(source, { x: bestPhase(vertical), y: bestPhase(horizontal) });
+  } else {
+    pixelArtPhaseCache.set(source, null);
+  }
   return result;
 }
 
@@ -934,25 +975,31 @@ function quantizeWithFloydSteinberg(
     target.b = clamp(target.b + db * factor, 0, 255);
   };
 
+  // 蛇形扫描（偶数行左→右，奇数行右→左）+ 单格误差钳制（±96），
+  // 消除单向扫描的斜向虫纹，并避免高对比度边界向大面积纯色区渗色。
   for (let y = 0; y < height; y += 1) {
-    const row: Array<string | null> = [];
-    for (let x = 0; x < width; x += 1) {
+    const row: Array<string | null> = new Array(width).fill(null);
+    const leftToRight = y % 2 === 0;
+    const dir = leftToRight ? 1 : -1;
+    const startX = leftToRight ? 0 : width - 1;
+    for (let step = 0; step < width; step += 1) {
+      const x = startX + step * dir;
       const cell = buffer[y * width + x];
       if (!cell) {
-        row.push(null);
+        row[x] = null;
         continue;
       }
       const matched = findNearestPaletteColor(cell, palette);
-      row.push(matched.code);
+      row[x] = matched.code;
 
-      const dr = cell.r - matched.rgb.r;
-      const dg = cell.g - matched.rgb.g;
-      const db = cell.b - matched.rgb.b;
+      const dr = clamp(cell.r - matched.rgb.r, -96, 96);
+      const dg = clamp(cell.g - matched.rgb.g, -96, 96);
+      const db = clamp(cell.b - matched.rgb.b, -96, 96);
 
-      distribute(x + 1, y, 7 / 16, dr, dg, db);
-      distribute(x - 1, y + 1, 3 / 16, dr, dg, db);
+      distribute(x + dir, y, 7 / 16, dr, dg, db);
+      distribute(x - dir, y + 1, 3 / 16, dr, dg, db);
       distribute(x, y + 1, 5 / 16, dr, dg, db);
-      distribute(x + 1, y + 1, 1 / 16, dr, dg, db);
+      distribute(x + dir, y + 1, 1 / 16, dr, dg, db);
     }
     matrix.push(row);
   }
@@ -968,14 +1015,21 @@ const BAYER_4: ReadonlyArray<ReadonlyArray<number>> = [
   [3, 11, 1, 9],
   [15, 7, 13, 5]
 ];
-// 偏移幅度：((bayer+0.5)/16 - 0.5) * STRENGTH，范围约 ±75/255，足以翻过相邻色号边界。
-const BAYER_STRENGTH = 160;
+// 自适应偏移幅度：低色数时需要较大偏移跨过稀疏色间距；高密度色卡（221/291 色）下缩小幅度，
+// 避免把原本精确匹配的纯色区域打成强烈棋盘格噪点。
+function adaptiveBayerStrength(paletteSize: number): number {
+  if (paletteSize <= 16) return 148;
+  if (paletteSize <= 48) return 108;
+  if (paletteSize <= 120) return 76;
+  return 52;
+}
 
 function quantizeWithBayer(
   grid: SampledGrid,
   palette: PaletteColor[],
   settings: ConversionSettings
 ): BeadMatrix {
+  const strength = adaptiveBayerStrength(palette.length);
   const matrix: BeadMatrix = [];
   for (let y = 0; y < grid.height; y += 1) {
     const row: Array<string | null> = [];
@@ -985,7 +1039,7 @@ function quantizeWithBayer(
         row.push(null);
         continue;
       }
-      const offset = ((BAYER_4[y % 4][x % 4] + 0.5) / 16 - 0.5) * BAYER_STRENGTH;
+      const offset = ((BAYER_4[y % 4][x % 4] + 0.5) / 16 - 0.5) * strength;
       const dithered: Rgb = {
         r: clamp(cell.r + offset, 0, 255),
         g: clamp(cell.g + offset, 0, 255),

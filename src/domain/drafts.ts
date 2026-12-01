@@ -78,7 +78,10 @@ export function loadDesignDrafts(validCodes: ReadonlySet<string>): BeadDesign[] 
 export function persistDesignDrafts(drafts: BeadDesign[]): boolean {
   if (typeof window === "undefined") return false;
   try {
-    window.localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(drafts.slice(0, MAX_LOCAL_DRAFTS)));
+    window.localStorage.setItem(
+      DRAFTS_STORAGE_KEY,
+      JSON.stringify(drafts.slice(0, MAX_LOCAL_DRAFTS).map(serializeDraft))
+    );
     return true;
   } catch {
     return false;

@@ -27,9 +27,6 @@ type BoardPickerProps = {
   generatedSize?: { width: number; height: number } | null;
 };
 
-// 标准 5mm 拼豆的豆距约 5mm，用于估算成品尺寸。
-const BEAD_PITCH_MM = 5;
-
 export function getSizeMode(settings: UiSettings, sizeOptions?: DesignSizeOption[]): SizeMode {
   if (settings.boardPreset === "smart") return "smart";
   if (settings.boardPreset === "custom") {
@@ -55,6 +52,9 @@ export function BoardPicker({
   const isPresetPins = BOARD_PIN_OPTIONS.some((option) => option.pins === pins);
   const [otherPinsOpen, setOtherPinsOpen] = useState(!isPresetPins);
   const showOtherPins = otherPinsOpen || !isPresetPins;
+
+  const beadPitchMm = settings.beadPitchMm ?? 2.6;
+  const toggleBeadPitch = () => onChange({ ...settings, beadPitchMm: beadPitchMm === 2.6 ? 5 : 2.6 });
 
   const size = mode === "smart" && settings.boardPreset === "smart"
     ? generatedSize ?? null
@@ -240,7 +240,18 @@ export function BoardPicker({
           <>
             <strong>{size.width} × {size.height}</strong> 格
             {needed && <> · {needed.cols * needed.rows} 块 {pins} 针板（{needed.cols} × {needed.rows}）</>}
-            <span>成品约 {formatCm(size.width)} × {formatCm(size.height)} cm · 最多 {size.width * size.height} 颗</span>
+            <span>
+              成品约 {formatCm(size.width, beadPitchMm)} × {formatCm(size.height, beadPitchMm)} cm（
+              <button
+                type="button"
+                className="link-button"
+                onClick={toggleBeadPitch}
+                title={`点击切换为 ${beadPitchMm === 2.6 ? "5" : "2.6"}mm 豆尺寸`}
+              >
+                {beadPitchMm}mm 豆
+              </button>
+              ） · 最多 {size.width * size.height} 颗
+            </span>
           </>
         ) : (
           <>尺寸将在生成后按图片自动确定</>
@@ -250,8 +261,8 @@ export function BoardPicker({
   );
 }
 
-function formatCm(pins: number): string {
-  const cm = (pins * BEAD_PITCH_MM) / 10;
+function formatCm(pins: number, pitchMm: number): string {
+  const cm = (pins * pitchMm) / 10;
   return Number.isInteger(cm) ? String(cm) : cm.toFixed(1);
 }
 

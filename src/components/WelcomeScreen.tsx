@@ -18,8 +18,88 @@ type WelcomeScreenProps = {
 const STEPS = [
   { title: "像素化", body: "按拼豆板针数把图片分成格子，每格取一个颜色，边缘不会混出脏色。" },
   { title: "匹配色号", body: "用感知色差逐格匹配到你手上的 MARD 套装，并清理零散杂豆。" },
-  { title: "编辑与导出", body: "逐格修改、制作打卡，导出带坐标的高清图纸、分板 PDF 和采购清单。" }
+  { title: "编辑与导出", body: "逐格修改、制作打卡，导出带坐标的高清图纸、分板 PDF、矢量 SVG 和采购清单。" }
 ];
+
+// 内置免版权示例图案（纯前端生成 PNG File），零门槛体验转换、抠图与打卡流程。
+function createSampleFile(kind: "duck" | "heart"): Promise<File | null> {
+  return new Promise((resolve) => {
+    const grid = kind === "duck"
+      ? [
+        "................",
+        "......YYYY......",
+        ".....YYYYYY.....",
+        "....YYKYYYY.....",
+        "...OYYYYYYYY....",
+        "..OOYYYYYYYY....",
+        "....YYYYYYY.....",
+        ".....YYYYYYYY...",
+        "....YYYYYYYYY...",
+        "...YYYYWYYYYY...",
+        "...YYYYYYYYY....",
+        "....YYYYYYY.....",
+        ".....OO..OO.....",
+        "....OOO..OOO....",
+        "................",
+        "................"
+      ]
+      : [
+        "................",
+        "...RRR....RRR...",
+        "..RRRRR..RRRRR..",
+        ".RRPRRRR.RRRRRR.",
+        ".RPPPRRRRRRRRRR.",
+        ".RRRRRRRRRRRRRR.",
+        "..RRRRRRRRRRRR..",
+        "...RRRRRRRRRR...",
+        "....OOOOOOOO....",
+        ".....YYYYYY.....",
+        "......GGGG......",
+        ".......BB.......",
+        "................",
+        "................",
+        "................",
+        "................"
+      ];
+    const colors: Record<string, string> = {
+      Y: "#facc15",
+      O: "#f97316",
+      K: "#111827",
+      W: "#ffffff",
+      R: "#ef4444",
+      P: "#fda4af",
+      G: "#22c55e",
+      B: "#3b82f6"
+    };
+    const scale = 16;
+    const canvas = document.createElement("canvas");
+    canvas.width = 16 * scale;
+    canvas.height = 16 * scale;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      resolve(null);
+      return;
+    }
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    for (let y = 0; y < grid.length; y += 1) {
+      for (let x = 0; x < grid[y].length; x += 1) {
+        const ch = grid[y][x];
+        if (colors[ch]) {
+          ctx.fillStyle = colors[ch];
+          ctx.fillRect(x * scale, y * scale, scale, scale);
+        }
+      }
+    }
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        resolve(null);
+        return;
+      }
+      const name = kind === "duck" ? "示例-像素小鸭.png" : "示例-彩虹心形.png";
+      resolve(new File([blob], name, { type: "image/png" }));
+    }, "image/png");
+  });
+}
 
 /** 还没有任何图纸时的首屏：只突出“上传”，并让用户先确认拼豆板和色卡套装。 */
 export function WelcomeScreen({ onFiles, isProcessing, boardPins, onBoardPinsChange, kits, kitId, onKitChange, onImportProject }: WelcomeScreenProps) {
@@ -36,6 +116,25 @@ export function WelcomeScreen({ onFiles, isProcessing, boardPins, onBoardPinsCha
 
       <div className="welcome-upload">
         <UploadPanel onFiles={onFiles} isProcessing={isProcessing} variant="hero" />
+        <div className="welcome-samples" aria-label="免上传体验示例">
+          <span>手头没有图？一键试用：</span>
+          <button
+            type="button"
+            className="button small secondary"
+            disabled={isProcessing}
+            onClick={() => { void createSampleFile("duck").then((f) => f && onFiles([f])); }}
+          >
+            像素小鸭
+          </button>
+          <button
+            type="button"
+            className="button small secondary"
+            disabled={isProcessing}
+            onClick={() => { void createSampleFile("heart").then((f) => f && onFiles([f])); }}
+          >
+            彩虹心形
+          </button>
+        </div>
         <div className="welcome-prefs" aria-label="生成前的偏好">
           <div className="welcome-pref">
             <span>我的拼豆板</span>

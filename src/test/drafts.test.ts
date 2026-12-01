@@ -154,4 +154,14 @@ describe("loadDesignDrafts / persistDesignDrafts", () => {
     expect(restored[0].id).toBe("draft-valid");
     expect(restored[0].fileName).toBe("有效草稿");
   });
+
+  it("strips pixelated and colorCounts via serializeDraft when persisting", () => {
+    const withPixelated = makeDesign({
+      pixelated: { width: 2, height: 2, data: new Uint8ClampedArray(16) }
+    });
+    expect(persistDesignDrafts([withPixelated])).toBe(true);
+    const raw = window.localStorage.getItem(DRAFTS_STORAGE_KEY) ?? "";
+    expect(raw).not.toContain("pixelated");
+    expect(raw).not.toContain("colorCounts");
+  });
 });

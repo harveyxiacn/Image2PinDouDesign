@@ -24,6 +24,8 @@ export type UiSettings = {
   boardRows?: number;
   cleanupNoise?: boolean;
   mergeRareColors?: number;
+  // 默认拼豆规格（毫米），统一尺寸选择器与画布底部成品尺寸估算口径。
+  beadPitchMm?: 2.6 | 5;
 };
 
 export const DEFAULT_SETTINGS: UiSettings = {
@@ -32,7 +34,8 @@ export const DEFAULT_SETTINGS: UiSettings = {
   autoFrame: true, dither: false, ditherMode: "floyd-steinberg",
   adjustments: { brightness: 0, contrast: 0, saturation: 0 }, smooth: 0,
   outline: false, ignoreWhiteBg: true,
-  boardPins: 52, boardCols: 1, boardRows: 1, cleanupNoise: true, mergeRareColors: 0
+  boardPins: 52, boardCols: 1, boardRows: 1, cleanupNoise: true, mergeRareColors: 0,
+  beadPitchMm: 2.6
 };
 
 /** 当前设置对应的拼板方式；旧版固定板型（52/104/52x104…）换算成针数与块数。 */
