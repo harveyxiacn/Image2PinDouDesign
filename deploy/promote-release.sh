@@ -44,3 +44,18 @@ systemctl reload nginx
 
 trap - ERR
 echo "Promoted $site_dir (rollback: $backup_dir)"
+
+# 每次发布都会留下一份完整站点副本（含 bg-model 时约 130M）。只保留最近几份，
+# 避免 10G 小盘被历史备份慢慢吃满；备份目录名带 yyyymmdd-HHMMSS，按名称排序即时间顺序。
+keep_backups="${KEEP_BACKUPS:-3}"
+[[ "$keep_backups" =~ ^[0-9]+$ ]] || keep_backups=3
+if (( keep_backups < 1 )); then
+  keep_backups=1
+fi
+shopt -s nullglob
+backups=( "$site_parent/$(basename "$site_dir").backup-"* )
+prune_count=$(( ${#backups[@]} - keep_backups ))
+for ((i = 0; i < prune_count; i++)); do
+  echo "Pruning old backup: ${backups[$i]}"
+  rm -rf -- "${backups[$i]}" || echo "Warning: could not remove ${backups[$i]}" >&2
+done
