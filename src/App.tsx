@@ -11,6 +11,8 @@ import { INSPECTOR_TABS, Inspector, type InspectorTab } from "./components/Inspe
 import { PalettePanel } from "./components/PalettePanel";
 import { ColorSettings, EffectSettings, RecommendDiffList, RecommendationCard, SizeSettings, type UiSettings } from "./components/SettingsPanel";
 import { InventoryFitCard, type FitTolerance } from "./components/InventoryFitCard";
+import { PatternEstimateCard } from "./components/PatternEstimateCard";
+import { PatternHealthCard } from "./components/PatternHealthCard";
 import { SmartAdvisorCard } from "./components/SmartAdvisorCard";
 import { fitDesignToInventory } from "./domain/inventoryFit";
 import { adviseForSource } from "./domain/smartAdvisor";
@@ -25,6 +27,7 @@ import { translateEdits } from "./domain/matting";
 import { DEFAULT_SETTINGS, resolveBoardSize, resolveTilePins, toConversionSettings } from "./domain/settings";
 import { getDesignSizeOptions, getSmartSizeDescription, type DesignSizeOption } from "./domain/designSizing";
 import { autoCropToContent, cropPixelSource, rectFromFractions } from "./domain/crop";
+import { applyCleanupStrokes, type CleanupStroke } from "./domain/sourceCleanup";
 import { countsToCsv, downloadBlob, downloadSvg, downloadTextFile, openPrintableSheet } from "./domain/exporters";
 import { applyConversionMessage, cancelConversionTask, createConversionCoordinator, type ConversionCoordinatorState, type ConversionTaskProgress } from "./domain/conversionCoordinator";
 import { loadDesignDrafts, persistDesignDrafts, DRAFTS_STORAGE_KEY, MAX_LOCAL_DRAFTS } from "./domain/drafts";
@@ -39,7 +42,7 @@ import type { BeadBrandId } from "./domain/paletteBrands";
 import { PALETTE_KITS, getPaletteKit, loadPaletteKitId, paletteForKit, persistPaletteKitId, resolveAllowedCodes } from "./domain/paletteKits";
 import { getHighResolutionCellSize, renderDesignToBlob } from "./domain/rendering";
 import type { BeadDesign, PixelSource } from "./domain/types";
-import { applyCellPatch, mirrorDesignHorizontally, replaceDesignCell, replaceDesignCells, type CellPatch } from "./domain/workbench";
+import { applyCellPatch, designWithMatrix, mirrorDesignHorizontally, replaceDesignCell, replaceDesignCells, type CellPatch } from "./domain/workbench";
 import { replaceInventoryFromHub } from "./domain/hubInventory";
 import { PROJECT_FILE_EXTENSION, buildProjectFile, inventoryToCsv, parseInventoryCsv, parseProjectFile } from "./domain/projectFile";
 import type { ConversionRequest, ConversionResponse } from "./worker/conversion.worker";
@@ -655,7 +658,7 @@ export default function App() {
   };
 
   // 从一张图框选/抠图，生成一张独立的新图纸（支持把一张总图拆成多个主体）。
-  const addCroppedDesign = async (rect: CropFractions | null, removeBg: boolean, focus: FocusPoint, matting?: MattingSettings) => {
+  const addCroppedDesign = async (rect: CropFractions | null, removeBg: boolean, focus: FocusPoint, matting?: MattingSettings, cleanup?: CleanupStroke[]) => {
     const sourceImage = images.find((image) => image.id === cropImageId);
     if (!sourceImage) {
       return;
@@ -664,23 +667,27 @@ export default function App() {
     setCropProgress(null);
     setError(null);
     try {
+      // 先去水印 / 文字（在整张原图上擦除），再裁剪和抠图；三步的坐标系一致。
+      const baseSource = cleanup && cleanup.length > 0
+        ? applyCleanupStrokes(sourceImage.source, cleanup)
+        : sourceImage.source;
       let derived: PixelSource;
       let cropOrigin = { x: 0, y: 0 };
       if (rect) {
-        const pixelRect = rectFromFractions(sourceImage.source, rect.fx, rect.fy, rect.fw, rect.fh);
+        const pixelRect = rectFromFractions(baseSource, rect.fx, rect.fy, rect.fw, rect.fh);
         cropOrigin = { x: pixelRect.x, y: pixelRect.y };
-        derived = cropPixelSource(sourceImage.source, pixelRect);
+        derived = cropPixelSource(baseSource, pixelRect);
       } else if (settings.fit === "cover") {
         const coverRect = computeCropRect(
-          sourceImage.source,
+          baseSource,
           focus,
           "cover",
           boardSize.width / boardSize.height
         );
         cropOrigin = { x: coverRect.x, y: coverRect.y };
-        derived = cropPixelSource(sourceImage.source, coverRect);
+        derived = cropPixelSource(baseSource, coverRect);
       } else {
-        derived = sourceImage.source;
+        derived = baseSource;
       }
 
       if (removeBg) {
@@ -1103,6 +1110,27 @@ export default function App() {
             )}
             {inspectorTab === "beads" && (
               <div className="beads-tab">
+                {activeDesign && (
+                  <PatternHealthCard
+                    design={activeDesign}
+                    palette={MARD_PALETTE}
+                    onApply={(result) => {
+                      commitActiveDesign(designWithMatrix(activeDesign, result.matrix));
+                      const parts: string[] = [];
+                      if (result.mergedPairs) parts.push(`合并 ${result.mergedPairs} 组近似色`);
+                      if (result.mergedRareColors) parts.push(`合并 ${result.mergedRareColors} 个零散色`);
+                      if (result.cleanedIsolated) parts.push(`清理 ${result.cleanedIsolated} 颗孤豆`);
+                      notify(`已优化图纸：${parts.join("、") || `调整 ${result.changedCells} 格`}，可按 Ctrl+Z 撤销`);
+                    }}
+                  />
+                )}
+                {activeDesign && (
+                  <PatternEstimateCard
+                    design={activeDesign}
+                    pins={resolveTilePins(settings)}
+                    pitch={settings.beadPitchMm ?? 2.6}
+                  />
+                )}
                 {inventoryFit ? (
                   <InventoryFitCard
                     fit={inventoryFit}
@@ -1240,7 +1268,7 @@ export default function App() {
             busy={cropBusy}
             progress={cropProgress}
             onCancel={() => { if (!cropBusy) setCropImageId(null); }}
-            onSubmit={(rect, removeBg, focus, matting) => { void addCroppedDesign(rect, removeBg, focus, matting); }}
+            onSubmit={(rect, removeBg, focus, matting, cleanup) => { void addCroppedDesign(rect, removeBg, focus, matting, cleanup); }}
           />
         );
       })()}

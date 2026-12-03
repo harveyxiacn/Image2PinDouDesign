@@ -166,14 +166,29 @@ try {
     const canvasOk = await evaluate("(() => { const c = document.querySelector('[data-matting-preview]'); return !!c && c.width > 0 && c.height > 0; })()");
     await shot("09c-matting-panel");
     console.log("matting line", await evaluate("document.querySelector('[data-matting-line]')?.textContent"));
+    // 擦除水印：切到擦除步骤，拖一笔，确认轨迹被记录，再回到抠图步骤提交。
+    await evaluate(`document.querySelector('[data-crop-step="cleanup"]')?.click()`);
+    await waitFor("!!document.querySelector('[data-cleanup-panel]')", 15000);
+    const cleanupBox = await evaluate(`(() => { const c = document.querySelector('[data-cleanup-canvas]'); c.scrollIntoView({ block: 'center' }); const r = c.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x: cleanupBox.x + cleanupBox.w * 0.35, y: cleanupBox.y + cleanupBox.h * 0.15, button: "left", clickCount: 1 });
+    for (let i = 1; i <= 5; i += 1) {
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: cleanupBox.x + cleanupBox.w * (0.35 + i * 0.06), y: cleanupBox.y + cleanupBox.h * 0.15, button: "left", buttons: 1 });
+    }
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: cleanupBox.x + cleanupBox.w * 0.65, y: cleanupBox.y + cleanupBox.h * 0.15, button: "left", clickCount: 1 });
+    await sleep(700);
+    const cleanupNote = await evaluate("document.querySelector('[data-cleanup-note]')?.textContent ?? ''");
+    const cleanupCanvasOk = await evaluate("(() => { const c = document.querySelector('[data-cleanup-canvas]'); return !!c && c.width > 0 && c.height > 0; })()");
+    await shot("09c2-cleanup-panel");
+    await evaluate(`(() => { const b = [...document.querySelectorAll('.crop-step-switch button')].find((el) => el.textContent.includes('抠图微调')); if (b) b.click(); })()`);
+    await waitFor("!!document.querySelector('[data-matting-panel]')", 15000);
     await evaluate(`(() => { const el = document.querySelector('[data-matting-local]'); const box = el?.matches('input') ? el : el?.querySelector('input'); if (box && !box.checked) box.click(); })()`);
     await sleep(200);
     await click("添加为新图纸");
     await waitFor("!document.querySelector('.crop-overlay') && !document.querySelector('.converting-banner')", 90000);
     await sleep(800);
     const after = await evaluate("document.querySelectorAll('.design-card').length");
-    console.log("designs before/after matting", before, after);
-    return canvasOk && after === before + 1 && !(await evaluate("!!document.querySelector('.error-banner, [role=alert].error')"));
+    console.log("designs before/after matting", before, after, "cleanup", cleanupNote);
+    return canvasOk && cleanupCanvasOk && cleanupNote.includes("1 笔") && after === before + 1 && !(await evaluate("!!document.querySelector('.error-banner, [role=alert].error')"));
   });
   await shot("09d-after-matting");
   await evaluate("document.querySelector('.design-card-select')?.click()");
@@ -350,6 +365,16 @@ try {
   await step("tab 用豆", () => click("用豆", "[role=tab]"));
   await sleep(300);
   await shot("08-inspector-beads", ".inspector");
+
+  await step("pattern health & build estimate", async () => {
+    const healthVisible = await evaluate("!!document.querySelector('[data-pattern-health]')");
+    const estimateVisible = await evaluate("!!document.querySelector('[data-pattern-estimate]')");
+    const score = await evaluate("Number((document.querySelector('[data-health-score]')?.textContent ?? '').trim())");
+    const packs = await evaluate("document.querySelector('[data-estimate-packs]')?.textContent ?? ''");
+    const minutes = (await evaluate("document.querySelector('[data-estimate-minutes]')?.textContent ?? ''")).trim();
+    await shot("08b-pattern-tools", ".inspector");
+    return healthVisible && estimateVisible && Number.isFinite(score) && score >= 0 && score <= 100 && /\d+\s*包/.test(packs) && minutes.length > 0;
+  });
 
   await step("save draft toast", async () => {
     await click("保存本机草稿");

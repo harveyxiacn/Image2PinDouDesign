@@ -5,7 +5,9 @@ import { cropPixelSource, rectFromFractions } from "../domain/crop";
 import { computeCropRect, estimateFocus, type FocusPoint } from "../domain/focus";
 import { translateEdits } from "../domain/matting";
 import type { FitMode, PixelSource } from "../domain/types";
+import type { CleanupStroke } from "../domain/sourceCleanup";
 import { BackgroundMattingPanel, DEFAULT_MATTING, type MattingSettings } from "./BackgroundMattingPanel";
+import { SourceCleanupPanel } from "./SourceCleanupPanel";
 import { IconClose, IconTrash } from "./icons";
 
 export type CropFractions = { fx: number; fy: number; fw: number; fh: number };
@@ -19,12 +21,12 @@ type CropDialogProps = {
   busy: boolean;
   progress: RemovalProgress | null;
   onCancel: () => void;
-  onSubmit: (rect: CropFractions | null, removeBg: boolean, focus: FocusPoint, matting?: MattingSettings) => void;
+  onSubmit: (rect: CropFractions | null, removeBg: boolean, focus: FocusPoint, matting?: MattingSettings, cleanup?: CleanupStroke[]) => void;
 };
 
 type DragRect = { x: number; y: number; w: number; h: number };
 type CropTool = "focus" | "selection";
-type CropStep = "both" | "crop" | "matting";
+type CropStep = "both" | "crop" | "matting" | "cleanup";
 
 export function CropDialog({
   previewUrl,
@@ -42,6 +44,7 @@ export function CropDialog({
   const [selectionFractions, setSelectionFractions] = useState<CropFractions | null>(null);
   const [removeBg, setRemoveBg] = useState(true);
   const [matting, setMatting] = useState<MattingSettings>(DEFAULT_MATTING);
+  const [cleanupStrokes, setCleanupStrokes] = useState<CleanupStroke[]>([]);
   const [tool, setTool] = useState<CropTool>("focus");
   const [step, setStep] = useState<CropStep>("both");
   const autoFocus = useMemo(() => estimateFocus(source), [source]);
@@ -229,7 +232,7 @@ export function CropDialog({
 
   const submit = () => {
     const fractions = computeFractionsFromRect(rect) ?? selectionFractions;
-    onSubmit(fractions, removeBg, focus, matting);
+    onSubmit(fractions, removeBg, focus, matting, cleanupStrokes);
   };
 
   const progressPercent = progress ? Math.round(progress.ratio * 100) : null;
@@ -286,19 +289,24 @@ export function CropDialog({
             </div>
           )}
 
-          {removeBg && (
-            <div className="crop-step-switch" role="group" aria-label="裁剪与抠图步骤">
+          <div className="crop-step-switch" role="group" aria-label="裁剪、抠图与擦除步骤">
+            {removeBg && (
               <button type="button" aria-pressed={step === "both"} onClick={() => setStep("both")} disabled={busy}>
                 联动视图
               </button>
-              <button type="button" aria-pressed={step === "crop"} onClick={() => setStep("crop")} disabled={busy}>
-                1. 裁剪取景
-              </button>
+            )}
+            <button type="button" aria-pressed={step === "crop"} onClick={() => setStep("crop")} disabled={busy}>
+              1. 裁剪取景
+            </button>
+            {removeBg && (
               <button type="button" aria-pressed={step === "matting"} onClick={() => setStep("matting")} disabled={busy}>
                 2. 抠图微调
               </button>
-            </div>
-          )}
+            )}
+            <button type="button" aria-pressed={step === "cleanup"} onClick={() => setStep("cleanup")} disabled={busy} data-crop-step="cleanup">
+              3. 擦除水印
+            </button>
+          </div>
         </div>
 
         {showCropStage && (
@@ -380,6 +388,22 @@ export function CropDialog({
               disabled={busy}
               onChange={handleLocalMattingChange}
             />
+          </div>
+        )}
+
+        {step === "cleanup" && (
+          <div className="crop-cleanup-wrap">
+            <SourceCleanupPanel
+              source={source}
+              strokes={cleanupStrokes}
+              disabled={busy}
+              onChange={setCleanupStrokes}
+            />
+            {cleanupStrokes.length > 0 && (
+              <p className="crop-focus-status" data-cleanup-note>
+                已标记 {cleanupStrokes.length} 笔擦除；生成时会先擦除，再按上面的选框 / 焦点裁剪和抠图。
+              </p>
+            )}
           </div>
         )}
 

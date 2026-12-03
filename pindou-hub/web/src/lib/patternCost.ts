@@ -93,3 +93,93 @@ export function totalCompletedCost(patterns: Pattern[], txns: Txn[]): { works: n
   }
   return { works, totalCost: Math.round(totalCost * 100) / 100 };
 }
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+export type ColorValueRow = {
+  code: string;
+  unitPrice: number;
+  stock: number;
+  value: number;
+};
+
+export type CostStats = {
+  /** 是否至少有一条带价格的入库记录 */
+  hasPricing: boolean;
+  /** 累计采购花费（元） */
+  totalSpent: number;
+  /** 有价格的采购颗数 */
+  purchasedBeads: number;
+  /** 平均每千颗价格（元） */
+  avgPerThousand: number | null;
+  /** 当前库存估值：优先用该色号自己的加权均价，没有时用全站均价（元） */
+  stockValue: number;
+  /** 用了本色号自己价格的库存颗数 */
+  stockPricedBeads: number;
+  /** 库存总颗数 */
+  stockBeads: number;
+  /** 有库存的色号数 */
+  stockColors: number;
+  /** 库存估值的价格覆盖率 0–1 */
+  stockCoverage: number;
+  /** 已完成作品数与累计材料成本 */
+  completedWorks: number;
+  completedCost: number;
+  avgCostPerWork: number | null;
+  /** 库存里最值钱的色号（只列有自己价格的） */
+  topColors: ColorValueRow[];
+};
+
+/**
+ * 成本与库存估值：只统计未删除、带正单价的入库流水。
+ * 库存估值先用每个色号自己的移动加权均价，没有价格记录的色号用全站均价兜底；
+ * coverage 表示有多少颗库存是按“自己的价格”算的，用来提示估值精度。
+ */
+export function costStats(patterns: Pattern[], txns: Txn[], stock: Record<string, number>): CostStats {
+  const { byCode, fallbackPrice } = unitPriceByCode(txns);
+  let totalSpent = 0;
+  let purchasedBeads = 0;
+  for (const t of txns) {
+    if (t.deleted || t.kind !== "purchase" || t.delta <= 0) continue;
+    if (typeof t.unitPrice !== "number" || !Number.isFinite(t.unitPrice) || t.unitPrice <= 0) continue;
+    totalSpent += t.delta * t.unitPrice;
+    purchasedBeads += t.delta;
+  }
+
+  let stockValue = 0;
+  let stockBeads = 0;
+  let stockPricedBeads = 0;
+  let stockColors = 0;
+  const rows: ColorValueRow[] = [];
+  for (const [code, raw] of Object.entries(stock)) {
+    const qty = Math.max(0, Math.round(raw || 0));
+    if (qty <= 0) continue;
+    stockBeads += qty;
+    stockColors += 1;
+    const price = byCode[code] ?? fallbackPrice;
+    if (price != null) stockValue += qty * price;
+    if (byCode[code] != null) {
+      stockPricedBeads += qty;
+      rows.push({ code, unitPrice: byCode[code], stock: qty, value: qty * byCode[code] });
+    }
+  }
+
+  const completed = totalCompletedCost(patterns, txns);
+  rows.sort((a, b) => b.value - a.value || b.unitPrice - a.unitPrice || a.code.localeCompare(b.code));
+
+  return {
+    hasPricing: fallbackPrice !== null,
+    totalSpent: round2(totalSpent),
+    purchasedBeads,
+    avgPerThousand: purchasedBeads > 0 ? round2((totalSpent / purchasedBeads) * 1000) : null,
+    stockValue: round2(stockValue),
+    stockPricedBeads,
+    stockBeads,
+    stockColors,
+    stockCoverage: stockBeads > 0 ? stockPricedBeads / stockBeads : 0,
+    completedWorks: completed.works,
+    completedCost: completed.totalCost,
+    avgCostPerWork: completed.works > 0 && completed.totalCost > 0 ? round2(completed.totalCost / completed.works) : null,
+    topColors: rows.slice(0, 5)
+  };
+}

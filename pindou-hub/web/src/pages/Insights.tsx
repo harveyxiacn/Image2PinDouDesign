@@ -4,9 +4,11 @@ import { fmt } from "../components/ui";
 import { useData } from "../lib/db";
 import { stockByCode, isActive } from "../lib/inventory";
 import { demandRanking, familyBreakdown, monthlyActivity, readiness, recognitionQuality, stockHealth } from "../lib/insights";
+import { costStats } from "../lib/patternCost";
 import { InsightEmpty, InsightPanel } from "../components/insights/Panel";
 import { ForecastPanel } from "../components/insights/ForecastPanel";
 import { DeliveryAlerts } from "../components/insights/DeliveryAlerts";
+import { CostPanel } from "../components/insights/CostPanel";
 import { NextUpPanel } from "../components/insights/NextUpPanel";
 import { ReadyList } from "../components/insights/ReadyList";
 import { DemandBars } from "../components/insights/DemandBars";
@@ -33,6 +35,7 @@ export default function Insights() {
   const activity = useMemo(() => monthlyActivity(txns, { months: range, patterns }), [txns, range, patterns]);
   const hasActivity = activity.hasTxns || activity.months.some((m) => m.completed > 0);
   const quality = useMemo(() => recognitionQuality(patterns), [patterns]);
+  const costs = useMemo(() => costStats(patterns, txns, stock), [patterns, txns, stock]);
 
   const readyCount = ready.filter((r) => r.complete).length;
   const nearCount = ready.filter((r) => !r.complete && r.missingColors <= 2).length;
@@ -93,6 +96,13 @@ export default function Insights() {
           takeaway={!hasActivity ? `最近 ${range} 个月没有出入库或完工记录。` : `最近 ${range} 个月入库 ${fmt(activity.months.reduce((s, m) => s + m.purchased, 0))} 颗，消耗 ${fmt(activity.months.reduce((s, m) => s + m.consumed, 0))} 颗${activity.hasPrice ? `，已记录花费 ¥${activity.totalSpent.toLocaleString("zh-CN", { maximumFractionDigits: 2 })}` : ""}。`}
           aside={<div className="ins-seg" role="group" aria-label="时间范围">{([6, 12] as const).map((n) => <button key={n} type="button" className="btn btn-sm" aria-pressed={range === n} onClick={() => setRange(n)}>{n} 个月</button>)}</div>}>
           {hasActivity ? <><TrendChart months={activity.months} hasPrice={activity.hasPrice} /><p className="meta" data-trend-caption style={{ marginTop: 8 }}>{activity.estimatedCompleted ? `“完成图纸”按你标记完成时记下的日期统计；其中 ${activity.estimatedCompleted} 张是旧记录，没有完成日期，暂按扣库存的日期估算。在图纸详情里补一条完工记录就会变准。` : "“完成图纸”按你标记完成时记下的完成日期统计。"} <a href="#/works">看作品集</a></p></> : <InsightEmpty title="所选时段没有记录" text="入库、完成图纸后，这里会按月显示进出。" href="#/history" action="看记录" />}
+        </InsightPanel>
+
+        <InsightPanel id="ins-cost" title="成本与库存估值"
+          takeaway={!costs.hasPricing
+            ? "还没有价格记录；入库时填一下这次花了多少钱，或在记录页给旧批次补价格，这里会算库存估值和作品成本。"
+            : `库存约值 ¥${costs.stockValue.toFixed(2)}（${Math.round(costs.stockCoverage * 100)}% 的颗数按本色号入库价），累计采购 ¥${costs.totalSpent.toFixed(2)}${costs.avgCostPerWork != null ? `，作品平均材料成本 ¥${costs.avgCostPerWork.toFixed(2)}` : ""}。`}>
+          <CostPanel stats={costs} />
         </InsightPanel>
 
         <InsightPanel id="ins-quality" title="识别质量"

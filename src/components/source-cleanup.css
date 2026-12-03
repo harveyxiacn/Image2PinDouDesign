@@ -1,0 +1,102 @@
+/* 原图擦除（去水印）面板：画布 + 轨迹叠层 + 笔刷控制。 */
+.source-cleanup {
+  display: grid;
+  gap: 10px;
+}
+
+.source-cleanup-line {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.6;
+}
+
+.source-cleanup-stage {
+  position: relative;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid #dbe4f0;
+  background:
+    repeating-conic-gradient(#f1f5f9 0 25%, #ffffff 0 50%) 50% / 18px 18px;
+}
+
+.source-cleanup-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.source-cleanup-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.source-cleanup-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.source-cleanup-brush {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 220px;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 800;
+}
+
+.source-cleanup-brush input[type="range"] {
+  flex: 1 1 90px;
+  min-width: 70px;
+}
+
+.source-cleanup-brush b {
+  min-width: 44px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.source-cleanup-seg {
+  display: inline-flex;
+  border: 1px solid #dbe4f0;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.source-cleanup-seg button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  background: #fff;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.source-cleanup-seg button[aria-pressed="true"] {
+  background: var(--accent);
+  color: #fff;
+}
+
+.source-cleanup-seg button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.source-cleanup-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.55;
+}

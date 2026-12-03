@@ -4591,6 +4591,7 @@ body {
 
 .crop-step-switch {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 4px;
   border: 1px solid #dbe3eb;
@@ -4619,6 +4620,11 @@ body {
 }
 
 .crop-matting-wrap {
+  display: grid;
+  gap: 6px;
+}
+
+.crop-cleanup-wrap {
   display: grid;
   gap: 6px;
 }

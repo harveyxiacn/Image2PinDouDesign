@@ -206,7 +206,14 @@ try {
     await shot("04-recognize-result");
     recognizedText = await evaluate("document.querySelector('main').innerText");
     if (!/格内色号 [\d,]+\/[\d,]+ (色|格)/.test(recognizedText)) throw new Error("in-cell code chip missing");
-    if (!recognizedText.includes("11,128")) throw new Error("total 11,128 not shown");
+    // 测试图纸可替换：不写死总颗数，改为核对“抬头总数”和“合计行总数”是否一致。
+    const header = recognizedText.match(/抬头写着[：:]\s*(\d+)\s*[×x]\s*(\d+)\s*格[，,]\s*(\d+)\s*色[，,]\s*([\d,]+)\s*颗/);
+    const totalRow = recognizedText.match(/合计\s*(\d+)\s*色\s*([\d,]+)/);
+    if (!totalRow) throw new Error("total row missing");
+    const total = Number(totalRow[2].replace(/,/g, ""));
+    if (!(total > 0)) throw new Error("recognized total is zero");
+    if (header && Number(header[4].replace(/,/g, "")) !== total) throw new Error(`header ${header[4]} != total ${totalRow[2]}`);
+    console.log("recognized total", totalRow[2], header ? `header ${header[1]}x${header[2]}, ${header[3]} colors` : "no header");
     return recognizedText.match(/读取格内色号[^\n]*\n[^\n]*/)?.[0] ?? recognizedText.slice(0, 400);
   });
   // ---- 信任工具：色号高亮 / 复原预览 / 图上标注 ----
@@ -752,6 +759,24 @@ try {
     if (!warn) throw new Error("no over-allocation warning");
     return warn.replace(/\s+/g, " ").slice(0, 100);
   });
+  await step("costs: insights values stock from priced purchases and lists top colours", async () => {
+    await go("#/insights");
+    await waitFor(`document.querySelector('[data-cost-panel]')`, 8000, "cost panel");
+    await sleep(400);
+    const stockValue = await evaluate(`document.querySelector('[data-cost-stock-value]')?.innerText ?? ''`);
+    const spent = await evaluate(`document.querySelector('[data-cost-spent]')?.innerText ?? ''`);
+    const perWork = await evaluate(`document.querySelector('[data-cost-per-work]')?.innerText ?? ''`);
+    const top = await evaluate(`document.querySelectorAll('.cost-top tbody tr').length`);
+    const coverage = await evaluate(`document.querySelector('.cost-coverage')?.innerText ?? ''`);
+    await evaluate(`document.querySelector('[data-cost-panel]').scrollIntoView({ block: 'start' })`);
+    await shot("42b-cost-panel");
+    await noHorizontalScroll("#/insights costs");
+    if (!/^¥[\d,]+\.\d{2}$/.test(stockValue) || stockValue === "¥0.00") throw new Error("stock value: " + stockValue);
+    if (spent !== "¥3.26") throw new Error("spend total: " + spent);
+    if (!/^¥[\d,]+\.\d{2}$/.test(perWork) && perWork !== "—") throw new Error("per-work value: " + perWork);
+    if (!top) throw new Error("no top colour rows");
+    return `stock ${stockValue} · spent ${spent} · per work ${perWork} · rows ${top} · ${coverage.replace(/\s+/g, " ").slice(0, 60)}`;
+  });
   await step("forecast: panel, horizon selector, method line, dashboard card", async () => {
     await go("#/insights");
     await waitFor(`document.querySelector('[data-forecast-panel]')`, 8000, "forecast panel");
@@ -1161,12 +1186,13 @@ try {
     await step(`mobile ${hash}`, async () => { await go(hash); await shot(name); await noHorizontalScroll(hash); return "ok"; });
   }
 
-  await step("mobile: 更多 sheet reaches 采购方案 / 数据洞察 / 记录 / 设置", async () => {
+  await step("mobile: 更多 sheet reaches 接下来拼 / 采购方案 / 数据洞察 / 作品集 / 记录 / 设置", async () => {
     await go("#/");
     await evaluate(`document.querySelector('.tab-more').click()`);
     await waitFor(`document.querySelector('.sheet-backdrop')`, 5000, "更多 sheet");
     const labels = await evaluate(`[...document.querySelectorAll('.sheet-backdrop a.more-row')].map(a => a.getAttribute('href') + ' ' + (a.textContent || '').trim().slice(0, 12))`);
-    for (const h of ["#/shopping", "#/purchase", "#/insights", "#/history", "#/settings"]) if (!labels.some((l) => l.startsWith(h + " "))) throw new Error(`更多 sheet lacks ${h}: ${labels.join(" | ")}`);
+    // 采购清单已经提升为底栏一级入口，不在「更多」里。
+    for (const h of ["#/queue", "#/purchase", "#/insights", "#/works", "#/history", "#/settings"]) if (!labels.some((l) => l.startsWith(h + " "))) throw new Error(`更多 sheet lacks ${h}: ${labels.join(" | ")}`);
     await shot("m9-more-sheet");
     await evaluate(`document.querySelector('.sheet-backdrop a[href="#/insights"]').click()`);
     await sleep(900);

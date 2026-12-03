@@ -13,7 +13,7 @@ function source(width: number, height: number): PixelSource {
   return { width, height, data };
 }
 
-describe("CropDialog focus control", () => {
+describe("CropDialog focus and cleanup", () => {
   it("supports pointer and keyboard focal-point adjustment and submits it", () => {
     const onSubmit = vi.fn();
     render(
@@ -48,5 +48,41 @@ describe("CropDialog focus control", () => {
     expect(removeBg).toBe(true);
     expect(focus.x).toBeGreaterThan(50);
     expect(focus.y).toBeCloseTo(24.75, 1);
+  });
+
+  it("collects watermark-erase strokes and submits them with the crop", () => {
+    const onSubmit = vi.fn();
+    render(
+      <CropDialog
+        previewUrl="data:image/png;base64,AA=="
+        source={source(200, 100)}
+        title="测试图片"
+        fitMode="contain"
+        targetAspect={1}
+        busy={false}
+        progress={null}
+        onCancel={vi.fn()}
+        onSubmit={onSubmit}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "3. 擦除水印" }));
+    const canvas = screen.getByRole("img", { name: "擦除后的原图预览" });
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 200, bottom: 100,
+      width: 200, height: 100, toJSON: () => ({})
+    });
+
+    fireEvent.pointerDown(canvas, { clientX: 40, clientY: 20, pointerId: 1 });
+    fireEvent.pointerMove(canvas, { clientX: 120, clientY: 40, pointerId: 1 });
+    fireEvent.pointerUp(canvas, { clientX: 120, clientY: 40, pointerId: 1 });
+    expect(screen.getByText(/已擦除 1 笔/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "添加为新图纸" }));
+    expect(onSubmit).toHaveBeenCalledOnce();
+    const cleanup = onSubmit.mock.calls[0][4];
+    expect(cleanup).toHaveLength(1);
+    expect(cleanup[0].points.length).toBeGreaterThanOrEqual(2);
+    expect(cleanup[0].radius).toBeGreaterThan(0);
   });
 });

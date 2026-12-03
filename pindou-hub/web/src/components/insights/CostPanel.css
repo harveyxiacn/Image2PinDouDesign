@@ -1,0 +1,24 @@
+/* 成本与库存估值：三块数字 + 覆盖说明 + 最值钱色号表。 */
+.cost-tiles {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.cost-tiles .ins-tile b {
+  font-size: var(--t-h3);
+  overflow-wrap: anywhere;
+}
+
+.cost-coverage {
+  padding-top: 8px;
+  line-height: 1.5;
+}
+
+.cost-top {
+  margin-top: 4px;
+}
+
+@media (max-width: 560px) {
+  .cost-tiles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

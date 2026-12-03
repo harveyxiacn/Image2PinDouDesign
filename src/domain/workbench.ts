@@ -1,4 +1,15 @@
-import type { BeadDesign } from "./types";
+import type { BeadDesign, BeadMatrix } from "./types";
+
+/** 用一整张新矩阵替换图纸内容，并重算每种色号的颗数。 */
+export function designWithMatrix(design: BeadDesign, matrix: BeadMatrix): BeadDesign {
+  const colorCounts: Record<string, number> = {};
+  for (const row of matrix) {
+    for (const code of row) {
+      if (code) colorCounts[code] = (colorCounts[code] ?? 0) + 1;
+    }
+  }
+  return { ...design, matrix, colorCounts };
+}
 
 export function replaceDesignCell(
   design: BeadDesign,

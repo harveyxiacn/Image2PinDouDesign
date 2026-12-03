@@ -39,6 +39,7 @@ pindou-hub/pindou-eval-*.json
 .vscode/
 .lody/
 analysis/
+smoke-out/
 
 # 拼豆仓本地编译缓存与数据库备份
 pindou-hub/node-compile-cache/

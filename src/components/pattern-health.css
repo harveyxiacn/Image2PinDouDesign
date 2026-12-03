@@ -1,0 +1,183 @@
+/* 图纸体检：得分 + 问题列表 + 勾选优化。窄屏保持单列，复选框与文字同一行不溢出。 */
+.pattern-health {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid #eadfd5;
+  border-radius: 16px;
+  background: #fdf8f3;
+}
+
+.pattern-health-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pattern-health-head > div:first-child {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pattern-health-head strong {
+  color: var(--brand-dark);
+}
+
+.pattern-health-head small,
+.pattern-health-note,
+.pattern-health-clean {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.pattern-health-score {
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  min-width: 64px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid #e7d9cc;
+  background: #fff;
+}
+
+.pattern-health-score b {
+  font-size: 1.35rem;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.pattern-health-score span {
+  color: var(--muted);
+  font-size: 0.68rem;
+  white-space: nowrap;
+}
+
+.pattern-health-score.good b { color: var(--success); }
+.pattern-health-score.ok b { color: #b45309; }
+.pattern-health-score.low b { color: #b91c1c; }
+
+.pattern-health-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.pattern-health-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pattern-health-list > li {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid #efe4da;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.pattern-health-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 32px;
+  cursor: pointer;
+}
+
+.pattern-health-item input {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  flex: none;
+}
+
+.pattern-health-chip {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 800;
+  line-height: 1.6;
+}
+
+.pattern-health-chip.high { background: #fee2e2; color: #b91c1c; }
+.pattern-health-chip.medium { background: #fef3c7; color: #92400e; }
+.pattern-health-chip.low { background: #e0f2fe; color: #075985; }
+
+.pattern-health-copy {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.pattern-health-copy b {
+  font-size: 0.82rem;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.pattern-health-copy small {
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.pattern-health-fix {
+  flex: none;
+  align-self: center;
+  color: var(--accent);
+  font-size: 0.68rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.pattern-health-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding-left: 26px;
+}
+
+.pattern-health-swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.pattern-health-swatch i {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid rgba(15, 23, 42, 0.15);
+}
+
+.pattern-health-more {
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+
+.pattern-health-apply {
+  justify-self: start;
+}
+
+.pattern-health-clean {
+  padding: 8px 0 0;
+  color: var(--success);
+  font-weight: 700;
+}

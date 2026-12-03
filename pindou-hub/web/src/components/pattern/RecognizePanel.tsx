@@ -310,6 +310,15 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
     if (!result?.checks?.length || !result.checks.some((c) => c.legend !== null)) return null;
     return Object.fromEntries(result.checks.map((c) => [c.code, { status: c.status, delta: Math.abs((c.legend ?? 0) - c.read), legend: c.legend, read: c.read, source: c.source }]));
   }, [result]);
+  // 一键清除非图例杂色（典型场景：空白底上的作者水印/文字被识别成图例里压根没有的色号）。
+  // 必须和其余 hook 一起放在“没选图”的提前 return 之前：选图前后 hook 数量要一致。
+  const nonLegendCodes = useMemo(() => {
+    if (!matrix || !result?.legend?.counts) return [];
+    const legendSet = new Set(Object.keys(result.legend.counts).filter((c) => (result.legend!.counts[c] ?? 0) > 0));
+    if (legendSet.size === 0) return [];
+    const present = countMatrixColors(matrix);
+    return Object.keys(present).filter((c) => !legendSet.has(c) && (present[c] ?? 0) > 0);
+  }, [matrix, result?.legend]);
   const mismatches = result ? mismatchCount(result) : 0;
   const comparable = result ? comparableMismatchCount(result) : 0;
   const cap = result ? gridCapacity(result) : null;
@@ -476,14 +485,6 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
     if (!sourceCode || !codes.includes(sourceCode)) setSourceCode(codes[0] ?? null);
   };
   // 一键清除非图例杂色（典型场景：空白底上的作者水印/文字被识别成图例里压根没有的色号）
-  const nonLegendCodes = useMemo(() => {
-    if (!matrix || !result?.legend?.counts) return [];
-    const legendSet = new Set(Object.keys(result.legend.counts).filter((c) => (result.legend!.counts[c] ?? 0) > 0));
-    if (legendSet.size === 0) return [];
-    const present = countMatrixColors(matrix);
-    return Object.keys(present).filter((c) => !legendSet.has(c) && (present[c] ?? 0) > 0);
-  }, [matrix, result?.legend]);
-
   const clearNonLegendColors = () => {
     if (!matrix || nonLegendCodes.length === 0) return;
     const dropSet = new Set(nonLegendCodes);

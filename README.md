@@ -15,7 +15,7 @@ Turn any image into a **perler / fuse-bead (拼豆) pattern chart** — entirely
 
 欢迎使用 **Pixel Beads Designer（拼豆图纸工坊）**！本仓库采用 Monorepo 组织，包含两个配合使用的开源模块：
 
-1. **拼豆图纸工坊（根目录）**：100% 纯浏览器端运行的图片转拼豆图纸工具，支持离线 PWA、本地/WASM 智能抠图、CIEDE2000 精准配色、像素级交互编辑、按板制作打卡与高清 PNG / 矢量 SVG / 分板 PDF / CSV 导出。
+1. **拼豆图纸工坊（根目录）**：100% 纯浏览器端运行的图片转拼豆图纸工具，支持离线 PWA、本地/WASM 智能抠图、原图水印擦除、CIEDE2000 精准配色、像素级交互编辑、图纸体检与整包用量估算、按板制作打卡与高清 PNG / 矢量 SVG / 分板 PDF / CSV 导出。
 2. **拼豆仓（[`pindou-hub/`](pindou-hub/README.md)）**：本地 + 家庭局域网的拼豆图纸识别（离线 OCR）、豆盒库存台账、采购比价方案、完工作品集与多设备同步中心（Node.js + SQLite + Web + Capacitor Android）。
 
 | 快速导航 | 说明 | 链接 |
@@ -79,6 +79,9 @@ Everything runs **client-side** — images never leave the device, and the built
 - Per-image and whole-**project** color/count aggregation, filterable by project or local draft, with inventory shortfall and purchase-list CSV export.
 - Adjustments: brightness/contrast, color simplification, dithering (Floyd-Steinberg or Bayer ordered), and non-destructive outer H7 black outlining.
 - **Smart background removal** in the crop dialog: plain, two-tone and gradient backgrounds are removed locally (Lab color distance, adaptive tolerance, shadow and fringe clean-up, thin enclosed gaps removed while eyes / white clothing are kept) with no model download; busy photo backgrounds use the on-device matting model, and fall back to the local method when the model cannot load. Strength presets (保守 / 标准 / 强力), before/after preview, tap-to-remove / tap-to-keep corrections with undo.
+- **Watermark / clutter eraser** in the same crop dialog (step 3): brush over a watermark, caption or unwanted object and the covered area is inpainted from its surroundings before conversion; before/after toggle, brush-size control, per-stroke undo and full reset. Only the generated copy changes — the uploaded original is untouched.
+- **Pattern health check** (用豆 tab): flags near-duplicate colors (CIEDE2000 ≤ 4), rare colors (≤ 3 beads with a close common alternative) and isolated single beads, scores the pattern 0–100, and applies only the fixes you tick — merging colors or clearing stray beads as one undoable step.
+- **Build & pack estimate** (用豆 tab): estimated build time from bead count, colors and boards; how many 500 / 1200 / 4000-bead packs to buy per color with minimum overage; total beads to purchase and board count.
 - **Keyboard, mouse and touch operation**: paste an image with Ctrl+V; tool keys V / B / G / I / E / M, `+` `-` `0` zoom, `C` toggles cell codes, `?` opens the shortcut list; Ctrl+wheel zooms at the cursor (50–400%), middle-button or view-mode drag pans; two-finger pinch and pan on touch screens. Regenerating a pattern keeps hand edits on the undo stack.
 - Installable **PWA** (works offline once loaded) that prompts you to refresh when a new version is available; the on-device matting model (`@imgly/background-removal` 1.7.0, `isnet_fp16`) is fetched once at install time by `scripts/copy-bg-assets.mjs` (pinned URL, SHA-256-checked, about 100 MB into the git-ignored `public/bg-model/`), the app makes no third-party requests at run time, and after its first use the files are cached so the feature also works offline. If that download is skipped or fails, the app falls back to the library's default online location. Check the library's `LICENSE.md` (copied to `bg-model/LICENSE.md`) for redistribution terms. Local background removal never needs the model.
 

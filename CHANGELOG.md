@@ -4,6 +4,22 @@
 
 ---
 
+## [Unreleased] - 2026-12-03
+
+### Added（新增）
+
+- **原图擦除 / 去水印（`src/domain/sourceCleanup.ts` + `src/components/SourceCleanupPanel.tsx`）**：裁剪对话框新增「3. 擦除水印」步骤，涂抹水印、文字或杂物后按四周颜色修复；支持画笔粗细、原图 / 擦除后对比、逐笔撤销与全部还原，只修改本次生成的副本。
+- **图纸体检（`src/domain/patternHealth.ts` + `src/components/PatternHealthCard.tsx`）**：在「用豆」页检测近似色（CIEDE2000 ≤ 4）、零散色（≤ 3 颗且有相近常用色）与孤豆，给出 0–100 健康分，并可按勾选项合并/清理，整步可撤销。
+- **制作与整包估算（`src/domain/patternEstimate.ts` + `src/components/PatternEstimateCard.tsx`）**：按颗数、颜色数与分板数估算拼装工时；按 500 / 1200 / 4000 颗整包为每个色号选择最少溢出的购买方案，汇总购买量、溢出颗数与所需拼豆板。
+- **拼豆仓成本与库存估值（`pindou-hub`）**：`patternCost.ts` 新增 `costStats`，按色号移动加权入库均价计算库存估值、累计采购、每千颗均价、已完成作品平均材料成本与最值钱色号；「数据洞察」新增「成本与库存估值」面板，无价格时提示补填而不是显示 0。
+
+### Fixed（修复）
+
+- **拼豆仓识别面板 Hooks 顺序（React #310）**：`RecognizePanel` 的 `nonLegendCodes` `useMemo` 原先位于「未选图」提前 return 之后，选图后 hook 数量变化会导致整页崩溃；已移到所有 hook 区域并加注释说明。
+- **冒烟覆盖**：工坊冒烟新增擦除水印拖笔与图纸体检 / 制作估算检查；拼豆仓冒烟新增成本面板检查。
+
+---
+
 ## [1.0.0] - 2026-12-01
 
 首个正式开源交付版本，涵盖纯客户端「拼豆图纸工坊」与局域网伴侣应用「拼豆仓（pindou-hub）」，并完善开源工程与 CI 基础设施。
