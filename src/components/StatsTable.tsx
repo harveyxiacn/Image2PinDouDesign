@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { findBrandEquivalent, getBeadBrand, type BeadBrandId, type BrandColorMatch } from "../domain/paletteBrands";
 import type { PaletteColor } from "../domain/types";
 import type { StatsSourceFilter } from "../domain/projectStats";
+import { ColorShareBar } from "./ColorShareBar";
 
 type StatsTableProps = {
   title: string;
@@ -145,6 +146,8 @@ export function StatsTable({
       {rows.length === 0 ? (
         <p className="muted">暂无统计数据。</p>
       ) : (
+        <>
+        <ColorShareBar counts={counts} palette={palette} />
         <div className="table-wrap">
           <table>
             <thead>
@@ -219,6 +222,7 @@ export function StatsTable({
             </tbody>
           </table>
         </div>
+        </>
       )}
     </section>
   );

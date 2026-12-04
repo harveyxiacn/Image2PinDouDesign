@@ -376,6 +376,15 @@ try {
     return healthVisible && estimateVisible && Number.isFinite(score) && score >= 0 && score <= 100 && /\d+\s*包/.test(packs) && minutes.length > 0;
   });
 
+  await step("colour share bar in 用豆", async () => {
+    const bars = await evaluate("document.querySelectorAll('[data-color-share]').length");
+    const summary = await evaluate("document.querySelector('[data-color-share-summary]')?.textContent ?? ''");
+    const segs = await evaluate("[...document.querySelectorAll('[data-color-share-seg]')].map((s) => s.getAttribute('data-color-share-seg'))");
+    const label = await evaluate("document.querySelector('[data-color-share-seg]')?.getAttribute('aria-label') ?? ''");
+    if (!bars || !/\d+\s*色/.test(summary) || !segs.length || !label.includes(segs[0])) throw new Error(`bars ${bars} · ${summary} · ${segs} · ${label}`);
+    return `${bars} bars · ${summary.trim()} · segs ${segs.join(",")}`;
+  });
+
   await step("save draft toast", async () => {
     await click("保存本机草稿");
     await sleep(300);
@@ -383,6 +392,18 @@ try {
   });
   await sleep(200);
   await shot("09-toast-desktop");
+
+  // 草稿存到 IndexedDB（RLE），本地存储里的旧键在写入成功后删除。
+  const readIdbDrafts = `new Promise((res) => { const rq = indexedDB.open('image2pindou-drafts'); rq.onerror = () => res(-1);
+    rq.onsuccess = () => { const db = rq.result; if (!db.objectStoreNames.contains('kv')) { db.close(); return res(-2); }
+      const g = db.transaction('kv').objectStore('kv').get('drafts'); g.onsuccess = () => { db.close(); res(g.result?.drafts?.length ?? 0); }; g.onerror = () => res(-3); }; })`;
+  await step("draft persisted in IndexedDB", async () => {
+    let n = 0;
+    for (let i = 0; i < 20 && n < 1; i += 1) { await sleep(250); n = await evaluate(readIdbDrafts); }
+    const ls = await evaluate("localStorage.getItem('image2pindou:design-drafts:v1')");
+    if (n < 1) throw new Error("idb drafts " + n);
+    return `idb drafts ${n} · localStorage key ${ls === null ? "removed" : "present (" + ls.length + " chars)"}`;
+  });
 
   await step("shortcut help opens and closes", async () => {
     await evaluate(`document.querySelector('button[aria-label="快捷键说明"]')?.click()`);
@@ -472,6 +493,17 @@ try {
   await step("mobile nav opens 用豆", () => click("用豆", ".mobile-nav button"));
   await sleep(600);
   await shot("12-mobile-full", null, true);
+
+  await step("draft survives reload (IndexedDB)", async () => {
+    await send("Page.reload", { ignoreCache: true });
+    await sleep(2500);
+    await waitFor("document.readyState === 'complete'", 15000);
+    let badge = 0;
+    for (let i = 0; i < 20 && !badge; i += 1) { await sleep(250); badge = await evaluate("[...document.querySelectorAll('.design-card-badge')].filter((b) => b.textContent.includes('草稿')).length"); }
+    const n = await evaluate(readIdbDrafts);
+    if (n < 1 || !badge) throw new Error(`idb ${n} · draft badges ${badge}`);
+    return `idb drafts ${n} · draft badges ${badge}`;
+  });
 } catch (error) {
   errors.push("smoke failure: " + error.message);
 } finally {

@@ -1,4 +1,5 @@
 import { probeLocalModel } from "./bgAssets";
+import { refineMask } from "./mask";
 import { blobToPixelSource, pixelSourceToBlob } from "./image";
 import {
   analyzeBackground,
@@ -173,72 +174,6 @@ function tightenAiMatte(source: PixelSource): PixelSource {
       data[index - 1] = 0;
     }
   }
-  return { ...source, data: dropSmallIslands(data, source.width, source.height) };
-}
-
-// AI 抠图结果里的零星小块（相对最大主体 < 1%）清掉。
-function dropSmallIslands(data: Uint8ClampedArray, width: number, height: number): Uint8ClampedArray {
-  const n = width * height;
-  const visited = new Uint8Array(n);
-  const queue = new Int32Array(n);
-  const sizes: { start: number; size: number }[] = [];
-  let largest = 0;
-  for (let start = 0; start < n; start += 1) {
-    if (visited[start] || data[start * 4 + 3] < 16) continue;
-    let head = 0;
-    let tail = 0;
-    queue[tail++] = start;
-    visited[start] = 1;
-    while (head < tail) {
-      const i = queue[head++];
-      const x = i % width;
-      const y = (i - x) / width;
-      for (let dy = -1; dy <= 1; dy += 1) {
-        const ny = y + dy;
-        if (ny < 0 || ny >= height) continue;
-        for (let dx = -1; dx <= 1; dx += 1) {
-          const nx = x + dx;
-          if (nx < 0 || nx >= width) continue;
-          const j = ny * width + nx;
-          if (!visited[j] && data[j * 4 + 3] >= 16) {
-            visited[j] = 1;
-            queue[tail++] = j;
-          }
-        }
-      }
-    }
-    sizes.push({ start, size: tail });
-    if (tail > largest) largest = tail;
-  }
-  const minimum = Math.max(2, Math.floor(largest * 0.01));
-  const small = new Set(sizes.filter((entry) => entry.size < minimum).map((entry) => entry.start));
-  if (small.size === 0) return data;
-  const seen = new Uint8Array(n);
-  for (const { start } of sizes) {
-    if (!small.has(start)) continue;
-    let head = 0;
-    let tail = 0;
-    queue[tail++] = start;
-    seen[start] = 1;
-    while (head < tail) {
-      const i = queue[head++];
-      data.fill(0, i * 4, i * 4 + 4);
-      const x = i % width;
-      const y = (i - x) / width;
-      for (let dy = -1; dy <= 1; dy += 1) {
-        const ny = y + dy;
-        if (ny < 0 || ny >= height) continue;
-        for (let dx = -1; dx <= 1; dx += 1) {
-          const nx = x + dx;
-          if (nx < 0 || nx >= width) continue;
-          const j = ny * width + nx;
-          if (!seen[j] && data[j * 4 + 3] >= 16) {
-            seen[j] = 1;
-            queue[tail++] = j;
-          }
-        }
-      }
-    }
-  }
-  return data;
+  // 形态学细化：清杂点/远处小岛、补针眼；只整块处理，半透明软边保持不变（见 mask.ts）。
+  return refineMask({ ...source, data });
 }

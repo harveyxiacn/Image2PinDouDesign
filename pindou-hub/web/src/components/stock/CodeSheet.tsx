@@ -6,6 +6,8 @@ import { demandByCode, stockByCode, stocktakeTxn, isActive } from "../../lib/inv
 import { STATUS_LABEL, uid } from "../../lib/model";
 import { levelOf } from "../../lib/stockview";
 import { parseFen, perThousandText, unitFromFen, yuanText } from "../../lib/pricing";
+import { colorStats } from "../../lib/colorStats";
+import { Sparkline } from "../insights/Sparkline";
 import { addTxns, deviceId } from "./actions";
 import "./stock.css";
 
@@ -23,6 +25,8 @@ export function CodeSheet({ code, onClose }: { code: string; onClose: () => void
   const level = levelOf(have, floor);
   const recent = useMemo(() => data.txns.filter((t) => t.code === code).slice(0, 8), [data.txns, code]);
   const using = useMemo(() => data.patterns.filter((p) => (p.counts[code] ?? 0) > 0 && p.status !== "idea"), [data.patterns, code]);
+
+  const stats = useMemo(() => colorStats(code, data.txns, data.patterns), [code, data.txns, data.patterns]);
 
   const [actual, setActual] = useState("");
   const [buyQty, setBuyQty] = useState("");
@@ -77,6 +81,8 @@ export function CodeSheet({ code, onClose }: { code: string; onClose: () => void
       <div className="sk-quick" style={{ marginTop: 14 }}>
         {[100, 500, 1000, -100].map((d) => <button key={d} className="btn" onClick={() => quick(d)}>{d > 0 ? `+${d}` : `−${-d}`}</button>)}
       </div>
+
+      <ColorData code={code} stats={stats} />
 
       <div className="sk-sec">
         <span className="label">盘点（数一数盒里实际有多少）</span>
@@ -140,5 +146,27 @@ export function CodeSheet({ code, onClose }: { code: string; onClose: () => void
         <button className="btn btn-ghost btn-sm" style={{ marginTop: 8 }} onClick={() => { onClose(); navigate(`/history?code=${code}`); }}>查看全部记录</button>
       </div>
     </Sheet>
+  );
+}
+
+const days = (n: number) => (n > 365 ? "一年以上" : `约 ${fmt(n)} 天`);
+
+/** “这个颜色的数据”：库存走势 + 月均用量、够用多久、单价。数据少就直说，不画没意义的图。 */
+function ColorData({ code, stats: s }: { code: string; stats: ReturnType<typeof colorStats> }) {
+  const label = `${code} 近几个月库存走势：从 ${fmt(s.series[0].qty)} 颗到现在 ${fmt(s.stock)} 颗，最低 ${fmt(s.seriesMin)}，最高 ${fmt(s.seriesMax)}。`;
+  const price = s.price;
+  const perK = (v: number) => `¥${(v * 1000).toFixed(1)}/千颗`;
+  return (
+    <div className="sk-sec" data-color-data>
+      <span className="label">这个颜色的数据</span>
+      {s.thin ? <p className="meta" data-color-thin>记录太少，先用一段时间再看。</p> : <Sparkline points={s.series} min={s.seriesMin} max={s.seriesMax} label={label} />}
+      <dl className="sk-facts">
+        <div data-fact="use"><dt>月均用量</dt><dd>{s.monthlyUse === null ? <span className="meta">记录太少</span> : s.monthlyUse === 0 ? <span className="meta">最近没用过</span> : <><b className="num">{fmt(s.monthlyUse)}</b> 颗/月</>}</dd></div>
+        <div data-fact="cover"><dt>按现在的用法还够用</dt><dd>{s.stock <= 0 ? <span className="meta">没有库存</span> : s.daysOfCover === null ? <span className="meta">{s.monthlyUse === null ? "记录太少" : "最近没在用"}</span> : <b className="num">{days(s.daysOfCover)}</b>}</dd></div>
+        <div data-fact="price"><dt>平均单价</dt><dd>{price ? <><b className="num">{perK(price.avg)}</b>{price.count > 1 ? <span className="meta">（{price.count} 次入库，最低 {perK(price.min)}）</span> : null}</> : <span className="meta">没记过价格</span>}</dd></div>
+        <div data-fact="last"><dt>最近单价</dt><dd>{price ? <b className="num">{perK(price.last)}</b> : <span className="meta">—</span>}</dd></div>
+      </dl>
+      {s.planned > 0 ? <p className="meta">计划中的图纸一共要用 {fmt(s.planned)} 颗（未含损耗）。</p> : null}
+    </div>
   );
 }

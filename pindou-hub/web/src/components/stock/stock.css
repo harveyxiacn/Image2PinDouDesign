@@ -66,3 +66,14 @@
 .sk-packs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .sk-packs .btn { min-height: 44px; }
 .sk-derive { margin-top: 6px; }
+
+/* 这个颜色的数据 */
+.sk-spark { margin: 0 0 10px; color: var(--ink-2); }
+.sk-spark svg { display: block; width: 100%; height: 56px; background: var(--rule-soft); border-radius: var(--r-ctl); }
+.sk-spark figcaption { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 2px 8px; margin-top: 4px; }
+.sk-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.sk-facts > div { min-width: 0; padding: 8px 10px; border: 1px solid var(--rule-soft); border-radius: var(--r-ctl); }
+.sk-facts dt { font-size: var(--t-meta); color: var(--ink-3); }
+.sk-facts dd { margin: 2px 0 0; font-size: var(--t-small); overflow-wrap: anywhere; }
+.sk-facts dd b { font-size: var(--t-body); font-weight: 600; }
+.sk-facts + .meta { margin-top: 8px; }

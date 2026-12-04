@@ -5,6 +5,9 @@ import { useData } from "../lib/db";
 import { stockByCode, isActive } from "../lib/inventory";
 import { demandRanking, familyBreakdown, monthlyActivity, readiness, recognitionQuality, stockHealth } from "../lib/insights";
 import { costStats } from "../lib/patternCost";
+import { slowMovers, SLOW_DAYS, SLOW_MIN_STOCK } from "../lib/colorStats";
+import { CodeSheet } from "../components/stock/CodeSheet";
+import { SlowMovers } from "../components/insights/SlowMovers";
 import { InsightEmpty, InsightPanel } from "../components/insights/Panel";
 import { ForecastPanel } from "../components/insights/ForecastPanel";
 import { DeliveryAlerts } from "../components/insights/DeliveryAlerts";
@@ -22,6 +25,7 @@ export default function Insights() {
   const data = useData();
   const { patterns, txns, prefs } = data;
   const [range, setRange] = useState<6 | 12>(6);
+  const [openCode, setOpenCode] = useState<string | null>(null);
   const inventoryReady = !!prefs.inventoryStartedAt || txns.some((t) => !t.deleted);
   const loss = prefs.lossRate;
   const stock = useMemo(() => stockByCode(txns), [txns]);
@@ -36,6 +40,9 @@ export default function Insights() {
   const hasActivity = activity.hasTxns || activity.months.some((m) => m.completed > 0);
   const quality = useMemo(() => recognitionQuality(patterns), [patterns]);
   const costs = useMemo(() => costStats(patterns, txns, stock), [patterns, txns, stock]);
+
+  const slow = useMemo(() => slowMovers(txns, patterns), [txns, patterns]);
+  const slowValue = slow.reduce((sum, r) => sum + (r.value ?? 0), 0);
 
   const readyCount = ready.filter((r) => r.complete).length;
   const nearCount = ready.filter((r) => !r.complete && r.missingColors <= 2).length;
@@ -92,6 +99,12 @@ export default function Insights() {
           {inventoryReady ? <HealthTiles health={health} /> : noInv}
         </InsightPanel>
 
+        <InsightPanel id="ins-slow" title="压箱底的颜色"
+          takeaway={!inventoryReady ? "库存未录入。" : !slow.length ? "没有压箱底的颜色。" : `${slow.length} 个色号共 ${fmt(slow.reduce((n, r) => n + r.stock, 0))} 颗压了很久${slowValue > 0 ? `，估值约 ¥${slowValue.toLocaleString("zh-CN", { maximumFractionDigits: 0 })}` : ""}。`}>
+          {!inventoryReady ? noInv : slow.length ? <SlowMovers rows={slow} onOpen={setOpenCode} /> : <p className="meta" data-slow-empty>现在没有：有库存的色号最近都动过，或者有计划图纸要用。</p>}
+          <p className="meta" data-slow-rule style={{ marginTop: 8 }}>规则：库存不少于 {SLOW_MIN_STOCK} 颗，最近 {SLOW_DAYS} 天既没消耗也没入库，且没有“计划拼 / 制作中”的图纸要用。</p>
+        </InsightPanel>
+
         <InsightPanel id="ins-trend" title="进出趋势"
           takeaway={!hasActivity ? `最近 ${range} 个月没有出入库或完工记录。` : `最近 ${range} 个月入库 ${fmt(activity.months.reduce((s, m) => s + m.purchased, 0))} 颗，消耗 ${fmt(activity.months.reduce((s, m) => s + m.consumed, 0))} 颗${activity.hasPrice ? `，已记录花费 ¥${activity.totalSpent.toLocaleString("zh-CN", { maximumFractionDigits: 2 })}` : ""}。`}
           aside={<div className="ins-seg" role="group" aria-label="时间范围">{([6, 12] as const).map((n) => <button key={n} type="button" className="btn btn-sm" aria-pressed={range === n} onClick={() => setRange(n)}>{n} 个月</button>)}</div>}>
@@ -110,6 +123,7 @@ export default function Insights() {
           {quality.total ? <QualityBars q={quality} /> : <InsightEmpty title="还没有图纸" text="添加图纸后可查看核对进度。" href="#/add" action="添加图纸" />}
         </InsightPanel>
       </div>
+      {openCode ? <CodeSheet code={openCode} onClose={() => setOpenCode(null)} /> : null}
     </div>
   );
 }

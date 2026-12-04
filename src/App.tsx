@@ -30,7 +30,7 @@ import { autoCropToContent, cropPixelSource, rectFromFractions } from "./domain/
 import { applyCleanupStrokes, type CleanupStroke } from "./domain/sourceCleanup";
 import { countsToCsv, downloadBlob, downloadSvg, downloadTextFile, openPrintableSheet } from "./domain/exporters";
 import { applyConversionMessage, cancelConversionTask, createConversionCoordinator, type ConversionCoordinatorState, type ConversionTaskProgress } from "./domain/conversionCoordinator";
-import { loadDesignDrafts, persistDesignDrafts, DRAFTS_STORAGE_KEY, MAX_LOCAL_DRAFTS } from "./domain/drafts";
+import { loadDesignDrafts, DraftPersister, DRAFTS_STORAGE_KEY, MAX_LOCAL_DRAFTS } from "./domain/drafts";
 import { imageFileToPixelSource, pixelSourceToDataUrl } from "./domain/image";
 import { computeCropRect, type FocusPoint } from "./domain/focus";
 import { aggregateCounts, countDesignsBySource, type StatsSourceFilter } from "./domain/projectStats";
@@ -108,6 +108,10 @@ export default function App() {
   const localDraftsRef = useRef<BeadDesign[]>(designs);
   const localDraftIdsRef = useRef(new Set(designs.map((design) => design.id)));
   const savedCopyIdsRef = useRef(new Map<string, string>());
+  // 草稿持久化：IndexedDB 可用时防抖写入，否则与旧版一样同步写 localStorage。
+  const draftPersisterRef = useRef<DraftPersister | null>(null);
+  if (draftPersisterRef.current === null) draftPersisterRef.current = new DraftPersister();
+  const draftPersister = draftPersisterRef.current;
   const convertedInputsRef = useRef(new Map<string, { source: PixelSource; key: string }>());
 
   const activeDesign = designs.find((design) => design.id === activeId)
@@ -132,6 +136,42 @@ export default function App() {
   useEffect(() => {
     persistPaletteKitId(paletteKitId);
   }, [paletteKitId]);
+
+  // 草稿存储升级：启动后从 IndexedDB 读取（并把旧 localStorage 草稿迁移进去），
+  // 页面隐藏/关闭时冲刷未写入的编辑。IndexedDB 不可用时整段为空操作。
+  useEffect(() => {
+    if (!draftPersister.available) return undefined;
+    let cancelled = false;
+    void draftPersister.load(VALID_COLOR_CODES).then((loaded) => {
+      if (cancelled) return;
+      const knownIds = localDraftIdsRef.current;
+      const extras = loaded.filter((draft) => !knownIds.has(draft.id))
+        .slice(0, Math.max(0, MAX_LOCAL_DRAFTS - localDraftsRef.current.length));
+      if (extras.length === 0) return;
+      const oldIds = knownIds;
+      localDraftsRef.current = [...localDraftsRef.current, ...extras];
+      localDraftIdsRef.current = new Set(localDraftsRef.current.map((draft) => draft.id));
+      setDesigns((current) => [
+        ...current.filter((design) => oldIds.has(design.id)),
+        ...extras,
+        ...current.filter((design) => !oldIds.has(design.id))
+      ]);
+      // 启动前已有编辑排队时，保证最终写入的是合并后的完整集合。
+      draftPersister.schedule(localDraftsRef.current);
+    });
+    const flush = () => draftPersister.flush();
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", onVisibility);
+      flush();
+    };
+  }, [draftPersister]);
 
   const boardSize = resolveBoardSize(settings);
   // v2 库存：限制模式开启时取 owned>0 的色号集合；引用随 inventory 变化，保持转换 effect 依赖稳定。
@@ -321,7 +361,7 @@ export default function App() {
   const persistDraftMutation = (nextDesign: BeadDesign) => {
     if (!localDraftIdsRef.current.has(nextDesign.id)) return;
     localDraftsRef.current = localDraftsRef.current.map((draft) => draft.id === nextDesign.id ? nextDesign : draft);
-    persistDesignDrafts(localDraftsRef.current);
+    draftPersister.schedule(localDraftsRef.current);
   };
 
   const commitActiveDesign = (nextDesign: BeadDesign) => {
@@ -468,7 +508,14 @@ export default function App() {
     localDraftsRef.current = [snapshot, ...withoutCurrent].slice(0, MAX_LOCAL_DRAFTS);
     localDraftIdsRef.current = new Set(localDraftsRef.current.map((draft) => draft.id));
     savedCopyIdsRef.current.set(activeDesign.id, draftId);
-    const persisted = persistDesignDrafts(localDraftsRef.current);
+    const saved = draftPersister.saveNow(localDraftsRef.current);
+    // IndexedDB 为异步写入：先乐观成功，失败（含 localStorage 回退也失败）时再提示。
+    const persisted = typeof saved === "boolean" ? saved : true;
+    if (typeof saved !== "boolean") {
+      void saved.then((ok) => {
+        if (!ok) notify("本机存储空间不足或被浏览器禁用，草稿未保存（可用“导出图纸文件”备份）");
+      });
+    }
     setDesigns((current) => current.filter((design) =>
       !design.id.startsWith("draft-") || localDraftIdsRef.current.has(design.id)));
     if (!persisted) {
@@ -504,7 +551,13 @@ export default function App() {
       }
       localDraftsRef.current = [...accepted, ...localDraftsRef.current];
       localDraftIdsRef.current = new Set(localDraftsRef.current.map((draft) => draft.id));
-      const persisted = persistDesignDrafts(localDraftsRef.current);
+      const saved = draftPersister.saveNow(localDraftsRef.current);
+      const persisted = typeof saved === "boolean" ? saved : true;
+      if (typeof saved !== "boolean") {
+        void saved.then((ok) => {
+          if (!ok) notify("本机存储空间不足，刚导入的图纸刷新后不会保留（可用“导出图纸文件”备份）");
+        });
+      }
       setDesigns((current) => [...accepted, ...current]);
       setActiveId(accepted[0].id);
       const notImported = imported.length - accepted.length + skipped;
@@ -638,7 +691,7 @@ export default function App() {
     if (localDraftIdsRef.current.has(id)) {
       localDraftsRef.current = localDraftsRef.current.filter((draft) => draft.id !== id);
       localDraftIdsRef.current.delete(id);
-      persistDesignDrafts(localDraftsRef.current);
+      draftPersister.schedule(localDraftsRef.current);
     }
     setEditHistories((current) => {
       if (!current[id]) return current;

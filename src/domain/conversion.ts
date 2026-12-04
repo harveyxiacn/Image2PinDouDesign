@@ -5,6 +5,7 @@ import { clamp, findNearestCodeByLab, findNearestPaletteColor, rgbToLab } from "
 import { autoFramePixelSource } from "./crop";
 import { computeCropRect, estimateFocus } from "./focus";
 import { preparePalette } from "./palette";
+import { protectSemanticColors } from "./saliency";
 import { medianSmoothGrid } from "./simplify";
 import { isFlatIllustration } from "./sourceStyle";
 import type {
@@ -27,6 +28,8 @@ export { preparePalette };
 // 用交叉类型 + 可选字段保持向后兼容：未提供时默认仍走 Floyd-Steinberg。
 export type ConversionSettingsWithDither = ConversionSettings & {
   ditherMode?: "floyd-steinberg" | "bayer";
+  // 语义颜色保护（肤色/高光）：默认开启，仅“优先保留”；显式 false 关闭（对比测试用）。
+  semanticProtect?: boolean;
 };
 
 
@@ -844,6 +847,15 @@ function selectActivePalette(
       return (byCode.get(leftCode)?.sortOrder ?? 0) - (byCode.get(rightCode)?.sortOrder ?? 0);
     });
 
+  // 肤色/高光等小面积关键色：选完后再检查一遍，最多换入 2 个，色数不变。
+  const protect = (chosen: PaletteColor[]): PaletteColor[] =>
+    (settings as ConversionSettingsWithDither).semanticProtect === false
+      ? chosen
+      : protectSemanticColors({
+        cells: matchingCells, width: grid.width, height: grid.height,
+        nearestCodes, counts, chosen, colorByCode: byCode
+      });
+
   if (preserveColorDiversity) {
     // 数量的平方根平衡主色与小面积特征色，再按未覆盖的 Lab 色差选色。
     // 近似肤色/黄色不再耗尽名额，把眼睛、徽章等稀少但独特的颜色挤掉。
@@ -862,7 +874,7 @@ function selectActivePalette(
         if (score > bestScore) { bestScore = score; next = candidate; }
       }
     }
-    return chosen;
+    return protect(chosen);
   }
 
   // 少量高对比色往往是眼睛、高光、徽章等识别关键。为它们保留少数名额，
@@ -914,7 +926,7 @@ function selectActivePalette(
     .map((code) => byCode.get(code))
     .filter((color): color is PaletteColor => Boolean(color));
 
-  return sorted.length > 0 ? sorted : pool.slice(0, settings.maxColors);
+  return sorted.length > 0 ? protect(sorted) : pool.slice(0, settings.maxColors);
 }
 
 function restrictPaletteByAllowed(palette: PaletteColor[], allowed?: string[] | null): PaletteColor[] {

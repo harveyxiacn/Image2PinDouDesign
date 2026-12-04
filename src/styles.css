@@ -4638,3 +4638,130 @@ body {
   font-size: 0.8rem;
   font-weight: 700;
 }
+
+/* W3 UI 修整（2026-12-04） */
+
+/* 白底面板里的次要按钮没有边框，会“消失”成纯文字 */
+.button.secondary {
+  box-shadow: inset 0 0 0 1px #cfd8e3;
+}
+
+/* 图纸底部说明与导出按钮：说明文字占满剩余宽度，不被挤成两行 */
+.canvas-footer figcaption {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.canvas-footer-actions {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* 用豆占比条 */
+.color-share {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0 0 14px;
+}
+
+.color-share-summary {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.color-share-summary strong {
+  color: var(--ink);
+}
+
+.color-share-bar {
+  display: flex;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: hidden;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.16);
+}
+
+.color-share-seg {
+  min-width: 4px;
+  cursor: help;
+  transition: filter var(--dur-slow, 0.2s) ease;
+}
+
+.color-share-seg + .color-share-seg {
+  box-shadow: -1px 0 0 rgba(255, 255, 255, 0.7);
+}
+
+.color-share-seg:hover,
+.color-share-seg:focus-visible {
+  filter: brightness(1.08) saturate(1.1);
+  outline: 3px solid rgba(61, 90, 128, 0.55);
+  outline-offset: -3px;
+  border-radius: 999px;
+}
+
+.color-share-rest {
+  background: repeating-linear-gradient(45deg, #e2e8f0 0 4px, #f8fafc 4px 8px);
+}
+
+.color-share-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.78rem;
+}
+
+.color-share-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.color-share-legend .swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+}
+
+.color-share-legend small {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 720px) {
+  .stats-brand-select select {
+    min-height: 44px;
+  }
+
+  .stats-brand-select {
+    min-width: 0;
+  }
+
+  /* 裁剪对话框的步骤切换：2×2 网格，避免换行成参差的三行 */
+  .crop-step-switch {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .crop-step-switch button {
+    min-height: 44px;
+  }
+
+  .color-share-bar {
+    height: 28px;
+  }
+}
+
+@media (pointer: coarse) {
+  .slider-row input[type="range"] {
+    min-height: 44px;
+  }
+}

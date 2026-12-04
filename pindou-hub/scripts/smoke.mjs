@@ -777,6 +777,19 @@ try {
     if (!top) throw new Error("no top colour rows");
     return `stock ${stockValue} · spent ${spent} · per work ${perWork} · rows ${top} · ${coverage.replace(/\s+/g, " ").slice(0, 60)}`;
   });
+  await step("slow movers: panel with rule line, list or empty state", async () => {
+    await go("#/insights");
+    await waitFor(`document.querySelector('#ins-slow-h')`, 8000, "slow movers panel");
+    const rule = await evaluate(`document.querySelector('[data-slow-rule]')?.innerText ?? ''`);
+    const rows = await evaluate(`document.querySelectorAll('[data-slow-code]').length`);
+    const empty = await evaluate(`!!document.querySelector('[data-slow-empty]')`);
+    const noInv = await evaluate(`!document.querySelector('[data-slow-list]') && !document.querySelector('[data-slow-empty]')`);
+    await evaluate(`document.querySelector('#ins-slow-h').scrollIntoView({ block: 'start' })`);
+    await shot("42c-slow-movers");
+    await noHorizontalScroll("#/insights slow movers");
+    if (!rows && !empty && !noInv) throw new Error("slow movers: neither rows nor empty state");
+    return `rule "${rule.replace(/\s+/g, " ").slice(0, 50)}" · rows ${rows} · empty ${empty}`;
+  });
   await step("forecast: panel, horizon selector, method line, dashboard card", async () => {
     await go("#/insights");
     await waitFor(`document.querySelector('[data-forecast-panel]')`, 8000, "forecast panel");
@@ -826,6 +839,9 @@ try {
     await setInput('[data-buy-paid]', '1.26');
     await sleep(300);
     const derived = await evaluate(`document.querySelector('[data-buy-derived]')?.innerText ?? ''`);
+    const colorData = await evaluate(`(() => { const s = document.querySelector('[data-color-data]'); if (!s) return null; return { spark: !!s.querySelector('[data-stock-spark]'), thin: !!s.querySelector('[data-color-thin]'), facts: [...s.querySelectorAll('[data-fact]')].map((f) => f.getAttribute('data-fact') + '=' + f.innerText.replace(/\\s+/g, ' ').slice(0, 40)) }; })()`);
+    if (!colorData || (!colorData.spark && !colorData.thin)) throw new Error("code sheet colour data: " + JSON.stringify(colorData));
+    console.log("code sheet colour data", JSON.stringify(colorData));
     await shot("44-code-sheet-price");
     await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
