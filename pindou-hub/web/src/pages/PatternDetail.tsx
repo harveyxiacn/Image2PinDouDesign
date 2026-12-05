@@ -20,6 +20,7 @@ import { parseTags } from "../components/pattern/SaveForm";
 import { WorkFields, draftToInput, newDraft, type WorkDraft } from "../components/worklog/WorkFields";
 import { WorkPanel } from "../components/worklog/WorkPanel";
 import { StockRecolorCard } from "../components/pattern/StockRecolor";
+import { ShortageSwapEntry } from "../components/pattern/ShortageSwap";
 import { AddToQueueButton } from "../components/queue/AddToQueueButton";
 import { completedPattern, withCompletionUndone } from "../lib/worklog";
 import { estimatePatternCost } from "../lib/patternCost";
@@ -356,6 +357,8 @@ export default function PatternDetail({ id }: { id: string }) {
             </div>
             {editing ? <CountsEditor counts={editing} onChange={setEditing} /> : <DetailTable counts={editingCells && liveCounts ? liveCounts : pattern.counts} copies={copies} stock={stock} inventoryReady={inventoryReady} focusCode={focus} onPick={(c) => setFocus((f) => (f === c ? null : c))} />}
           </div>
+
+          <ShortageSwapEntry pattern={pattern} inventoryReady={inventoryReady} />
 
           <StockRecolorCard pattern={pattern} />
 

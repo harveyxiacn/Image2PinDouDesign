@@ -184,6 +184,10 @@ export function restoreRecolor(pattern: Pattern, now: number): Partial<Pattern> 
     const flags = decodeDone(pattern.build.done, cur, d.w, d.h);
     patch.build = { ...pattern.build, done: encodeDone(orig, flags, d.w, d.h), colorIndex: 0, updatedAt: Math.max(now, pattern.build.updatedAt + 1) };
   }
+  if (rec.addedReasons?.length) {
+    const rest = (pattern.reviewReasons ?? []).filter((r) => !rec.addedReasons!.includes(r));
+    patch.reviewReasons = rest.length ? rest : undefined;
+  }
   if (rec.origPreviewId) patch.previewId = rec.origPreviewId;
   else if (rec.previewAdded) patch.previewId = undefined;
   return patch;

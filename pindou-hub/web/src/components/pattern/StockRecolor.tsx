@@ -97,7 +97,7 @@ export function StockRecolorCard({ pattern }: { pattern: Pattern }) {
         <p>这张图纸有 <b className="num">{outside.length}</b> 种颜色不在你的套装/库存里（共 <b className="num">{fmt(outsideBeads)}</b> 颗）：{outside.slice(0, 6).map((o) => o.code).join("、")}{outside.length > 6 ? " 等" : ""}</p>
       ) : <p>这张图纸已经按你的库存换过色了。</p>}
       {block ? <p className="meta" data-recolor-blocked>{BLOCK_TEXT[block]}。</p> : null}
-      {rec ? <p className="meta">换过 {rec.map.length} 种颜色，可以恢复成原来的样子。</p> : null}
+      {rec ? <p className="meta">换过 {new Set([...rec.map.map(([f]) => f), ...(rec.swaps ?? []).map((s) => s.from)]).size} 种颜色，可以恢复成原来的样子。</p> : null}
       <div className="row">
         {outside.length && !block ? <button className="btn btn-primary" data-recolor-open onClick={() => { setAck(false); setOpen(true); }}>按库存换色…</button> : null}
         {rec ? <button className="btn" data-recolor-restore onClick={() => void restore()}>恢复原色</button> : null}

@@ -1061,6 +1061,31 @@ try {
     return JSON.stringify(out);
   });
   // ---- 按库存颜色：手动录入一张用到套装外色号的图纸 → 换色预览 → 确认 → 恢复 → 图库批量换色；库存导出按钮；“下一张拼什么” ----
+  await step("shortage swap: short colour offers stocked look-alikes in a sheet", async () => {
+    if (!recognizedHash) throw new Error("no saved pattern");
+    await go(recognizedHash);
+    await sleep(800);
+    const short = await evaluate(`[...document.querySelectorAll('main td, main .num, main span')].some((el) => /^缺\\s*[\\d,]+$/.test(el.textContent.trim()))`);
+    const entry = await evaluate(`!!document.querySelector('[data-swap-entry]')`);
+    if (!short) return entry ? "no shortfall shown but entry present (ok)" : "no shortfall on this pattern — entry hidden as expected";
+    if (!entry) throw new Error("pattern shows a shortfall but no [data-swap-entry]");
+    if (await evaluate(`!!document.querySelector('[data-swap-none]') && !document.querySelector('[data-swap-open]')`)) return "shortfall, no stocked look-alike ([data-swap-none])";
+    await evaluate(`document.querySelector('[data-swap-open]')?.click()`);
+    await waitFor(`document.querySelector('[data-swap-sheet]')`, 5000, "swap sheet");
+    await sleep(400);
+    const shorts = await evaluate(`document.querySelectorAll('[data-swap-short]').length`);
+    const cands = await evaluate(`[...document.querySelectorAll('[data-swap-cand]')].map((c) => c.getAttribute('data-swap-cand'))`);
+    const summary = await evaluate(`document.querySelector('[data-swap-summary]')?.innerText ?? ''`);
+    const preview = await evaluate(`!!document.querySelector('[data-swap-preview] canvas')`);
+    await shot("46-shortage-swap");
+    await noHorizontalScroll("shortage swap sheet");
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await sleep(400);
+    if (!shorts) throw new Error("sheet has no short colour rows");
+    if (cands.length && !summary) throw new Error("candidates but no summary line");
+    return `short rows ${shorts} · candidates ${cands.join(",") || "none"} · preview ${preview} · ${summary.replace(/\s+/g, " ").slice(0, 60)}`;
+  });
   await step("stock colours: outside-kit hint, recolor preview/apply/restore, gallery batch, export button, next-up", async () => {
     const out = {};
     await go("#/add?mode=manual");

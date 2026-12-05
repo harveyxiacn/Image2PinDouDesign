@@ -71,6 +71,10 @@ export type StockRecolor = {
   /** 换色前的“已核对”时间和颜色匹配度：换色时清掉，恢复原色时放回 */
   origVerifiedAt?: number;
   origColorMatch?: number;
+  /** “缺色用库存代替”做过的换色（可累计多次；整色换色不记）。cells = 每份换了多少格。旧版本会忽略这个字段，恢复原色仍靠 origMatrixRle。 */
+  swaps?: Array<{ from: string; to: string; cells: number; strategy: "all" | "partial" }>;
+  /** 换色时写进 reviewReasons 的说明；恢复原色时拿掉 */
+  addedReasons?: string[];
 };
 
 /** 一次完工。at = 完成时间（毫秒）；photoId 是 images 集合里的成品照片（和图纸原图同一套存储与同步）。 */
