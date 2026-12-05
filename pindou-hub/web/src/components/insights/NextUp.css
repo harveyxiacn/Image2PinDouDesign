@@ -27,3 +27,9 @@
   .nu-item .nu-go { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { .nu-main { transition: none; } }
+
+/* V3 手机：“就拼这张”不再通栏黑条，靠右自适应宽度；小按钮触控至少 40px */
+@media (max-width: 520px) {
+  .nu-item .nu-go { width: auto; justify-self: end; }
+}
+.nu-card .btn-sm, .nu-item .btn-sm { min-height: 40px; }

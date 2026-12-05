@@ -13,7 +13,7 @@
     "build": "tsc -p web/tsconfig.json --noEmit && vite build --config web/vite.config.ts",
     "start": "node server/hub.mjs",
     "test": "vitest --run --config web/vite.config.ts",
-    "test:server": "node --test server/store.test.mjs server/hub.test.mjs",
+    "test:server": "node --test server/store.test.mjs server/hub.test.mjs server/sellerid.test.mjs",
     "android:sync": "npm run build && cap sync android",
     "android:open": "cap open android"
   },

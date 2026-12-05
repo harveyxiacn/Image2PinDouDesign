@@ -18,3 +18,9 @@
 .wk-cost-row { display: flex; margin-top: 2px; }
 .wk-cost { font-size: 12px; padding: 1px 7px; }
 @media (max-width: 380px) { .wk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } }
+
+/* V3 手机：数值和单位同一行（件 / 颗），四个汇总卡矮一截 */
+@media (max-width: 480px) {
+  .wk-totals .panel:not([data-works-total-cost]) { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 6px; align-items: baseline; align-content: start; }
+  .wk-totals .panel:not([data-works-total-cost]) > .meta:first-child { grid-column: 1 / -1; }
+}

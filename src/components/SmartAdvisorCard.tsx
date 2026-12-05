@@ -1,3 +1,4 @@
+import { useId, useState } from "react";
 import type { ReactNode } from "react";
 import type { SmartAdvice } from "../domain/smartAdvisor";
 import type { PaletteColor } from "../domain/types";
@@ -36,15 +37,31 @@ export function SmartAdvisorCard({
   const colorsMatch = currentMaxColors === advice.colors.recommended;
   const size = advice.size;
   const sizeMatch = Boolean(size && currentSize && currentSize.width === size.width && currentSize.height === size.height);
+  // 默认收成一行摘要，免得顶掉下面的设置标签；展开后才看理由和逐项采用。
+  const [open, setOpen] = useState(false);
+  const bodyId = useId();
+  const summary = [`推荐 ${advice.colors.recommended} 色`, size ? `${size.width} × ${size.height} 格` : null].filter(Boolean).join(" · ");
 
   return (
-    <section className="advisor-card" aria-labelledby="advisor-title">
+    <section className={`advisor-card ${open ? "is-open" : "is-collapsed"}`} aria-labelledby="advisor-title">
       <div className="advisor-head">
         <span id="advisor-title"><IconSparkles className="button-icon" />智能分析</span>
-        {(!colorsMatch || !sizeMatch) && (
-          <button type="button" className="button small recommend-apply" onClick={onApplyAll}>一键采用</button>
-        )}
+        <div className="advisor-head-actions">
+          {(!colorsMatch || !sizeMatch) && (
+            <button type="button" className="button small recommend-apply" onClick={onApplyAll}>一键采用</button>
+          )}
+          <button
+            type="button"
+            className="button small advisor-toggle"
+            aria-expanded={open}
+            aria-controls={bodyId}
+            onClick={() => setOpen((current) => !current)}
+          >
+            {open ? "收起" : "查看建议"}
+          </button>
+        </div>
       </div>
+      <p className="advisor-summary">{summary}{colorsMatch && sizeMatch ? "（已采用）" : ""}</p>
 
       <div className="composition" aria-label={`颜色组成（按 ${kitName} 匹配）`}>
         <div className="composition-bar" role="img" aria-label={top.map((entry) => `${entry.code} ${Math.round(entry.share * 100)}%`).join("，")}>
@@ -57,12 +74,13 @@ export function SmartAdvisorCard({
           ))}
           {rest > 0.005 && <span className="composition-rest" style={{ flexGrow: rest }} title={`其他 ${(rest * 100).toFixed(1)}%`} />}
         </div>
-        <small>
+        <small hidden={!open}>
           主色：{top.slice(0, 4).map((entry) => `${entry.code} ${Math.round(entry.share * 100)}%`).join(" · ")}
           {" "}· 共约 {advice.colors.composition.length} 色，{advice.colors.colorsFor95} 色覆盖 95% 面积
         </small>
       </div>
 
+      <div className="advisor-body" id={bodyId} hidden={!open}>
       <div className="advisor-row">
         <div>
           <strong>推荐 {advice.colors.recommended} 色</strong>
@@ -93,6 +111,7 @@ export function SmartAdvisorCard({
           {details}
         </details>
       )}
+      </div>
     </section>
   );
 }

@@ -47,3 +47,9 @@
 .fc-mini-foot { padding: 6px 16px 14px; overflow-wrap: anywhere; }
 .fc-mini-empty { padding: 20px; }
 .fc-card { margin-top: 16px; }
+
+/* V3 手机：数字条两列对齐，数值靠右成列 */
+@media (max-width: 480px) {
+  .dash-strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; }
+  .dash-strip div { justify-content: space-between; }
+}

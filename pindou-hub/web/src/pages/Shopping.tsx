@@ -10,9 +10,10 @@ import { OrdersSection } from "../components/orders/OrdersSection";
 import { cancelOne, recordPlacedOrder, useTransit } from "../components/orders/store";
 import { TransitNote } from "../components/orders/TransitNote";
 import { isOpen, statusOf, subtractTransit } from "../lib/orders";
-import { currentSeller, withPrice1200 } from "../lib/sellers";
+import { currentSeller, defaultSellerId, withPrice1200 } from "../lib/sellers";
 import { excludeForTag, shareText } from "../lib/stockview";
 import { commitPurchase } from "../components/stock/actions";
+import { SellerPick } from "../components/stock/SellerPick";
 import { normalizePrice1200, price1200Of } from "../lib/forecast";
 import { PriceNote } from "../components/stock/PriceNote";
 import { allocatePrices, parseFen } from "../lib/pricing";
@@ -245,7 +246,7 @@ export default function Shopping() {
     if (!ok) { toast("复制失败，请手动选择文字"); return; }
     // 同时记为一张在途订单：到货后按订单入库，清单也会扣掉已在路上的
     try {
-      const id = await recordPlacedOrder({ items, planId: applied?.id, cost: grand, seller: seller.builtin ? undefined : seller.name });
+      const id = await recordPlacedOrder({ items, planId: applied?.id, cost: grand, seller: seller.builtin ? undefined : seller.name, sellerId: seller.id });
       toast("已复制采购文本，并记为在途订单", id ? { label: "撤销", run: () => { void cancelOne(id, true); } } : undefined);
     } catch { toast("已复制采购文本，但没记成在途订单"); }
   };
@@ -457,6 +458,9 @@ function ReceiveSheet({ items, openOrders, onClose, onDone, remaining }: { items
   const [rows, setRows] = useState(() => receiveRows(items));
   const [total, setTotal] = useState("");
   const [note, setNote] = useState("");
+  const { prefs: sheetPrefs, txns: sheetTxns } = useData();
+  const [pickedSeller, setPickedSeller] = useState<string | null>(null);
+  const sellerId = pickedSeller ?? defaultSellerId(sheetPrefs, sheetTxns);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Array<{ code: string; qty: number }> | null>(null);
   const chosen = rows.filter((r) => r.on).map((r) => ({ code: r.code, qty: Math.round(Number(r.q)) || 0, amount: parseFen(r.amt) !== undefined ? Number(r.amt) : undefined })).filter((r) => r.qty > 0);
@@ -484,7 +488,7 @@ function ReceiveSheet({ items, openOrders, onClose, onDone, remaining }: { items
     <Sheet title="买回来了 → 入库" onClose={onClose} footer={
       <>
         <button className="btn" onClick={onClose}>取消</button>
-        <button className="btn btn-iron" disabled={!chosen.length || busy} onClick={async () => { setBusy(true); try { await commitPurchase(chosen, { note, totalPrice: parseFen(total) !== undefined ? Number(total) : undefined }); onDone(); setResult(chosen); } finally { setBusy(false); } }}>
+        <button className="btn btn-iron" disabled={!chosen.length || busy} onClick={async () => { setBusy(true); try { await commitPurchase(chosen, { note, totalPrice: parseFen(total) !== undefined ? Number(total) : undefined, sellerId: sellerId || undefined }); onDone(); setResult(chosen); } finally { setBusy(false); } }}>
           入库 {chosen.length} 色 · {fmt(sum)} 颗
         </button>
       </>
@@ -506,6 +510,7 @@ function ReceiveSheet({ items, openOrders, onClose, onDone, remaining }: { items
           <label className="field"><span>订单总价（元，选填）</span><input className="input num" type="number" inputMode="decimal" min={0} step="0.01" value={total} onChange={(e) => setTotal(e.target.value)} placeholder="没填金额的行按颗数分" data-receive-total /></label>
           <label className="field"><span>备注（选填）</span><input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="如：淘宝订单" /></label>
         </div>
+        <SellerPick value={sellerId} onChange={setPickedSeller} label="从哪个卖家买的（选填）" />
         <PriceNote alloc={alloc} beads={sum} />
       </div>
     </Sheet>

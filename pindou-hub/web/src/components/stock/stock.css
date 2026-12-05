@@ -14,6 +14,8 @@
 .sk-qty { font-size: var(--t-h3); font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .sk-mark { position: absolute; top: 6px; right: 6px; font-size: var(--t-meta); font-weight: 600; color: var(--iron-ink); }
 .sk-mark::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 3px; border-radius: 50%; background: var(--iron); vertical-align: 1px; }
+/* 窄格子里“缺 N”会压住色号：改到数量条下面单独一行 */
+@media (max-width: 560px) { .sk-mark { position: static; display: block; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; } }
 .sk-cell .meter { height: 4px; }
 
 .sk-big { display: flex; align-items: center; gap: 14px; }
@@ -77,3 +79,6 @@
 .sk-facts dd { margin: 2px 0 0; font-size: var(--t-small); overflow-wrap: anywhere; }
 .sk-facts dd b { font-size: var(--t-body); font-weight: 600; }
 .sk-facts + .meta { margin-top: 8px; }
+.sk-seller { flex: 1; min-width: 110px; }
+.sk-seller .select { width: 100%; min-width: 0; }
+.sk-cheapest { margin-top: 8px; }

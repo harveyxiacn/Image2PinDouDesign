@@ -775,6 +775,9 @@ try {
     if (spent !== "¥3.26") throw new Error("spend total: " + spent);
     if (!/^¥[\d,]+\.\d{2}$/.test(perWork) && perWork !== "—") throw new Error("per-work value: " + perWork);
     if (!top) throw new Error("no top colour rows");
+    const sellers = await evaluate(`(() => { const t = document.querySelector('[data-cost-sellers]'); if (t) return 'rows ' + t.querySelectorAll('[data-cost-seller]').length; return document.querySelector('[data-cost-sellers-empty]') ? 'empty' : null; })()`);
+    if (!sellers) throw new Error("cost panel: no 按卖家 table or empty line");
+    console.log("cost by seller", sellers);
     return `stock ${stockValue} · spent ${spent} · per work ${perWork} · rows ${top} · ${coverage.replace(/\s+/g, " ").slice(0, 60)}`;
   });
   await step("slow movers: panel with rule line, list or empty state", async () => {
@@ -841,6 +844,8 @@ try {
     const derived = await evaluate(`document.querySelector('[data-buy-derived]')?.innerText ?? ''`);
     const colorData = await evaluate(`(() => { const s = document.querySelector('[data-color-data]'); if (!s) return null; return { spark: !!s.querySelector('[data-stock-spark]'), thin: !!s.querySelector('[data-color-thin]'), facts: [...s.querySelectorAll('[data-fact]')].map((f) => f.getAttribute('data-fact') + '=' + f.innerText.replace(/\\s+/g, ' ').slice(0, 40)) }; })()`);
     if (!colorData || (!colorData.spark && !colorData.thin)) throw new Error("code sheet colour data: " + JSON.stringify(colorData));
+    const sellerPick = await evaluate(`(() => { const s = document.querySelector('.sheet [data-buy-seller]'); return s ? s.options.length : -1; })()`);
+    if (sellerPick < 1) throw new Error("no seller picker in the stock-in row");
     console.log("code sheet colour data", JSON.stringify(colorData));
     await shot("44-code-sheet-price");
     await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });

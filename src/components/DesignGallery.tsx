@@ -1,7 +1,20 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { ConversionTaskProgress } from "../domain/conversionCoordinator";
 import type { BeadDesign, PaletteColor, PixelSource } from "../domain/types";
+import type { RemovalProgress } from "../domain/backgroundRemoval";
 import { IconClose } from "./icons";
+
+/** 图纸卡上的“去背景 / 恢复原图”动作：只有仍保留原图像素的图纸才能抠图。 */
+export type GalleryBackgroundActions = {
+  // 仍有原图的图纸 id（草稿等只剩色号矩阵的图纸没有）。
+  sourceIds: ReadonlySet<string>;
+  busyId: string | null;
+  progress: RemovalProgress | null;
+  // 抠图结果 id → 原图 id；有对应关系的卡片显示“恢复原图”。
+  originIds: Readonly<Record<string, string>>;
+  onRemoveBackground: (id: string) => void;
+  onRestoreOriginal: (id: string) => void;
+};
 
 type DesignGalleryProps = {
   designs: BeadDesign[];
@@ -11,13 +24,14 @@ type DesignGalleryProps = {
   progress: Record<string, ConversionTaskProgress>;
   onSelect: (id: string) => void;
   onRemove: (id: string) => void;
+  backgroundActions?: GalleryBackgroundActions;
 };
 
 /**
  * 图纸画廊：每张图纸一张缩略卡（色号矩阵直接绘制），显示尺寸、用豆数、草稿 / 生成中状态。
  * 首次生成中、尚无结果的图片显示占位卡；取消后占位卡随进度一起消失。
  */
-export function DesignGallery({ designs, activeId, palette, draftIds, progress, onSelect, onRemove }: DesignGalleryProps) {
+export function DesignGallery({ designs, activeId, palette, draftIds, progress, onSelect, onRemove, backgroundActions }: DesignGalleryProps) {
   const designIds = new Set(designs.map((design) => design.id));
   const pending = Object.entries(progress).filter(([id]) => !designIds.has(id));
   if (designs.length === 0 && pending.length === 0) {
@@ -57,6 +71,7 @@ export function DesignGallery({ designs, activeId, palette, draftIds, progress, 
             >
               <IconClose />
             </button>
+            {backgroundActions && <CardBackgroundActions design={design} actions={backgroundActions} />}
           </div>
         );
       })}
@@ -71,6 +86,54 @@ export function DesignGallery({ designs, activeId, palette, draftIds, progress, 
           </span>
         </div>
       ))}
+    </div>
+  );
+}
+
+function CardBackgroundActions({ design, actions }: { design: BeadDesign; actions: GalleryBackgroundActions }) {
+  const { sourceIds, busyId, progress, originIds, onRemoveBackground, onRestoreOriginal } = actions;
+  const canRemove = sourceIds.has(design.id);
+  const restorable = Boolean(originIds[design.id]);
+  if (!canRemove && !restorable) return null;
+  const busy = busyId === design.id;
+  // 与裁剪对话框同一套阶段：识别 / 本机清理之外都是 AI 模型（含首次下载模型）。
+  const aiStage = Boolean(progress) && !["analyze", "solid-background", "already-transparent"].includes(progress!.stage);
+  const percent = progress ? Math.round(progress.ratio * 100) : 0;
+  return (
+    <div className="design-card-actions">
+      {busy ? (
+        <span className="design-card-bg-status" role="status">
+          <span className="bead-loader" aria-hidden="true"><i /><i /><i /><i /></span>
+          {aiStage ? `AI 抠图中 ${percent}%` : "正在识别背景…"}
+        </span>
+      ) : (
+        <>
+          {canRemove && (
+            <button
+              type="button"
+              className="design-card-action"
+              disabled={busyId !== null}
+              aria-label={`去背景：${design.fileName}`}
+              title="自动识别并去掉背景，结果作为新图片加入，原图保留"
+              onClick={() => onRemoveBackground(design.id)}
+            >
+              去背景
+            </button>
+          )}
+          {restorable && (
+            <button
+              type="button"
+              className="design-card-action"
+              disabled={busyId !== null}
+              aria-label={`恢复原图：${design.fileName}`}
+              title="删除这张去背景的结果，回到原图"
+              onClick={() => onRestoreOriginal(design.id)}
+            >
+              恢复原图
+            </button>
+          )}
+        </>
+      )}
     </div>
   );
 }

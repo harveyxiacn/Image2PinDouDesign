@@ -1,4 +1,5 @@
 import type { BeadDesign, PaletteColor } from "./types";
+import { rectToCellRange, type PixelRect } from "./canvasLayers";
 import {
   compareColorCodes, computeSheetLayout, gridLineKind, gridLineStyle, isEmphasisedIndex, labelFontSize,
   lineStart, sheetPixels, shouldDrawLabels
@@ -28,7 +29,8 @@ const MAX_EXPORT_PIXELS = 24_000_000;
 const GUTTER_RATIO = 1.4;
 const MIN_GUTTER = 16;
 
-function gutterFor(options: RenderOptions): number {
+/** 预览画布左 / 上坐标尺的宽度（不画坐标时为 0）。 */
+export function chartGutter(options: Pick<RenderOptions, "cellSize" | "showCoordinates">): number {
   return options.showCoordinates ? Math.max(MIN_GUTTER, Math.round(options.cellSize * GUTTER_RATIO)) : 0;
 }
 
@@ -43,7 +45,7 @@ export function renderDesignToCanvas(
     return;
   }
   options = { ...options, boardLineEvery: safeLineEvery(options.boardLineEvery) };
-  const gutter = gutterFor(options);
+  const gutter = chartGutter(options);
   const gridWidth = design.boardWidth * options.cellSize;
   const gridHeight = design.boardHeight * options.cellSize;
   canvas.width = gridWidth + gutter;
@@ -56,6 +58,27 @@ export function renderDesignToCanvas(
 
   context.fillStyle = "#f8fafc";
   context.fillRect(0, 0, canvas.width, canvas.height);
+  paintCellRange(context, design, palette, options, gutter,
+    { x0: 0, y0: 0, x1: design.boardWidth - 1, y1: design.boardHeight - 1 });
+
+  if (options.gridStyle !== "none") drawGrid(context, design, options, gutter);
+  drawRegionOutline(context, options, gutter);
+  if (options.showCoordinates) {
+    drawCoordinates(context, design, options, gutter);
+  }
+}
+
+type CellRange = { x0: number; y0: number; x1: number; y1: number };
+
+// 画一段格子（色块、色号、制作模式的淡化 / 勾选）；整图重绘与增量重绘共用，保证逐像素一致。
+function paintCellRange(
+  context: CanvasRenderingContext2D,
+  design: BeadDesign,
+  palette: PaletteColor[],
+  options: RenderOptions,
+  gutter: number,
+  range: CellRange
+): void {
   context.textAlign = "center";
   context.textBaseline = "middle";
   const fontFor = (length: number) => `700 ${labelFontSize(options.cellSize, length)}px ui-monospace, Menlo, Consolas, monospace`;
@@ -65,8 +88,8 @@ export function renderDesignToCanvas(
 
   const byCode = new Map(palette.map((color) => [color.code, color]));
 
-  for (let y = 0; y < design.boardHeight; y += 1) {
-    for (let x = 0; x < design.boardWidth; x += 1) {
+  for (let y = range.y0; y <= range.y1; y += 1) {
+    for (let x = range.x0; x <= range.x1; x += 1) {
       const code = design.matrix[y]?.[x] ?? null;
       const left = gutter + x * options.cellSize;
       const top = gutter + y * options.cellSize;
@@ -111,18 +134,50 @@ export function renderDesignToCanvas(
       }
     }
   }
+}
 
-  if (options.gridStyle !== "none") drawGrid(context, design, options, gutter);
-  if (options.region) {
-    const { x, y, width, height } = options.region;
-    context.lineWidth = 3;
-    context.strokeStyle = "#e76f51";
-    context.strokeRect(gutter + x * options.cellSize + 1.5, gutter + y * options.cellSize + 1.5,
-      width * options.cellSize - 3, height * options.cellSize - 3);
+function drawRegionOutline(context: CanvasRenderingContext2D, options: RenderOptions, gutter: number): void {
+  if (!options.region) return;
+  const { x, y, width, height } = options.region;
+  context.lineWidth = 3;
+  context.strokeStyle = "#e76f51";
+  context.strokeRect(gutter + x * options.cellSize + 1.5, gutter + y * options.cellSize + 1.5,
+    width * options.cellSize - 3, height * options.cellSize - 3);
+}
+
+/**
+ * 增量重绘：只重画 rects（画布像素坐标，须在格子区域内）覆盖的部分，其余像素原样保留。
+ * 与整图重绘逐像素一致：每个矩形先裁剪，再按同样的顺序重画其中的格子、格线与分板描边。
+ * 画布尺寸与 options 推出的尺寸不符时返回 false，调用方应整图重绘。
+ */
+export function repaintDesignRects(
+  canvas: HTMLCanvasElement,
+  design: BeadDesign,
+  palette: PaletteColor[],
+  options: RenderOptions,
+  rects: PixelRect[]
+): boolean {
+  if (options.sheet) return false;
+  options = { ...options, boardLineEvery: safeLineEvery(options.boardLineEvery) };
+  const gutter = chartGutter(options);
+  if (canvas.width !== design.boardWidth * options.cellSize + gutter ||
+    canvas.height !== design.boardHeight * options.cellSize + gutter) return false;
+  const context = canvas.getContext("2d");
+  // 不支持裁剪的上下文（例如测试桩）无法局部重绘，交给调用方整图重绘。
+  if (!context || typeof context.save !== "function" || typeof context.clip !== "function" ||
+    typeof context.rect !== "function" || typeof context.restore !== "function") return false;
+  const layout = { boardWidth: design.boardWidth, boardHeight: design.boardHeight, cellSize: options.cellSize, gutter };
+  for (const rect of rects) {
+    context.save();
+    context.beginPath();
+    context.rect(rect.x, rect.y, rect.width, rect.height);
+    context.clip();
+    paintCellRange(context, design, palette, options, gutter, rectToCellRange(rect, layout));
+    if (options.gridStyle !== "none") drawGrid(context, design, options, gutter, rect);
+    drawRegionOutline(context, options, gutter);
+    context.restore();
   }
-  if (options.showCoordinates) {
-    drawCoordinates(context, design, options, gutter);
-  }
+  return true;
 }
 
 export function renderDesignToDataUrl(design: BeadDesign, palette: PaletteColor[], options: RenderOptions): string {
@@ -165,16 +220,21 @@ function drawGrid(
   context: CanvasRenderingContext2D,
   design: BeadDesign,
   options: RenderOptions,
-  gutter: number
+  gutter: number,
+  // 只在增量重绘时传入：跳过与该矩形无关的线（被裁剪的部分本来就看不见）。
+  bounds?: PixelRect
 ): void {
   const gridWidth = design.boardWidth * options.cellSize;
   const gridHeight = design.boardHeight * options.cellSize;
+  const xNear = (position: number) => !bounds || (position >= bounds.x - 2 && position <= bounds.x + bounds.width + 2);
+  const yNear = (position: number) => !bounds || (position >= bounds.y - 2 && position <= bounds.y + bounds.height + 2);
 
   context.lineWidth = 1;
   context.strokeStyle = "rgba(15, 23, 42, 0.18)";
 
   for (let x = 0; x <= design.boardWidth; x += 1) {
     const position = gutter + x * options.cellSize + 0.5;
+    if (!xNear(position)) continue;
     context.beginPath();
     context.moveTo(position, gutter);
     context.lineTo(position, gutter + gridHeight);
@@ -183,6 +243,7 @@ function drawGrid(
 
   for (let y = 0; y <= design.boardHeight; y += 1) {
     const position = gutter + y * options.cellSize + 0.5;
+    if (!yNear(position)) continue;
     context.beginPath();
     context.moveTo(gutter, position);
     context.lineTo(gutter + gridWidth, position);
@@ -194,16 +255,19 @@ function drawGrid(
     context.strokeStyle = "rgba(61, 90, 128, 0.36)";
     for (let x = options.guideLineEvery; x < design.boardWidth; x += options.guideLineEvery) {
       const position = gutter + x * options.cellSize + 0.5;
+      if (!xNear(position)) continue;
       context.beginPath(); context.moveTo(position, gutter); context.lineTo(position, gutter + gridHeight); context.stroke();
     }
     for (let y = options.guideLineEvery; y < design.boardHeight; y += options.guideLineEvery) {
       const position = gutter + y * options.cellSize + 0.5;
+      if (!yNear(position)) continue;
       context.beginPath(); context.moveTo(gutter, position); context.lineTo(gutter + gridWidth, position); context.stroke();
     }
   }
   context.strokeStyle = "rgba(15, 23, 42, 0.58)";
   for (let x = options.boardLineEvery; x < design.boardWidth; x += options.boardLineEvery) {
     const position = gutter + x * options.cellSize + 0.5;
+    if (!xNear(position)) continue;
     context.beginPath();
     context.moveTo(position, gutter);
     context.lineTo(position, gutter + gridHeight);
@@ -211,6 +275,7 @@ function drawGrid(
   }
   for (let y = options.boardLineEvery; y < design.boardHeight; y += options.boardLineEvery) {
     const position = gutter + y * options.cellSize + 0.5;
+    if (!yNear(position)) continue;
     context.beginPath();
     context.moveTo(gutter, position);
     context.lineTo(gutter + gridWidth, position);

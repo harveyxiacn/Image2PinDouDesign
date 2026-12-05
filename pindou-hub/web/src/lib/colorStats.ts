@@ -19,6 +19,20 @@ export type PriceInfo = {
   min: number;
   /** 带价格的入库次数 */
   count: number;
+  /** 按卖家分开的单价（只含记了卖家的入库）；没有记过卖家时为空数组。均价低的在前。 */
+  sellers: SellerPrice[];
+  /** 没记卖家的带价入库次数（旧记录或没选卖家） */
+  unrecordedCount: number;
+};
+export type SellerPrice = {
+  sellerId: string;
+  /** 加权平均单价（元/颗） */
+  avg: number;
+  last: number;
+  lastAt: number;
+  /** 最低的一次单价 */
+  min: number;
+  count: number;
 };
 export type ColorStats = {
   stock: number;
@@ -45,7 +59,25 @@ export function priceInfo(txns: Txn[], code: string): PriceInfo | null {
   if (!rows.length) return null;
   const last = rows.reduce((a, b) => (b.at > a.at || (b.at === a.at && b.id > a.id) ? b : a));
   const avg = unitPriceByCode(rows).byCode[code];
-  return { last: last.unitPrice!, lastAt: last.at, avg, min: Math.min(...rows.map((t) => t.unitPrice!)), count: rows.length };
+  return { last: last.unitPrice!, lastAt: last.at, avg, min: Math.min(...rows.map((t) => t.unitPrice!)), count: rows.length, sellers: priceBySeller(rows), unrecordedCount: rows.filter((t) => !t.sellerId).length };
+}
+
+/** 一个色号（或任意一组入库流水）按卖家的单价统计；只看记了卖家的带价入库，不猜没记的。 */
+export function priceBySeller(txns: Txn[]): SellerPrice[] {
+  const groups = new Map<string, Txn[]>();
+  for (const t of txns) {
+    if (!t.sellerId || !validPrice(t)) continue;
+    const list = groups.get(t.sellerId);
+    if (list) list.push(t); else groups.set(t.sellerId, [t]);
+  }
+  const out: SellerPrice[] = [];
+  for (const [sellerId, rows] of groups) {
+    const last = rows.reduce((a, b) => (b.at > a.at || (b.at === a.at && b.id > a.id) ? b : a));
+    const qty = rows.reduce((a, t) => a + t.delta, 0);
+    const cost = rows.reduce((a, t) => a + t.delta * t.unitPrice!, 0);
+    out.push({ sellerId, avg: cost / qty, last: last.unitPrice!, lastAt: last.at, min: Math.min(...rows.map((t) => t.unitPrice!)), count: rows.length });
+  }
+  return out.sort((a, b) => a.avg - b.avg || (a.sellerId < b.sellerId ? -1 : 1));
 }
 
 /** 没被“放回库存”冲掉的最近一次消耗时间。 */

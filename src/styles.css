@@ -3889,6 +3889,49 @@ body {
   color: var(--brand);
 }
 
+.advisor-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.advisor-head-actions .button.small {
+  min-height: 36px;
+  white-space: nowrap;
+}
+
+.advisor-toggle {
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  color: var(--accent);
+}
+
+.advisor-summary {
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.82rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.advisor-card.is-open .advisor-summary {
+  display: none;
+}
+
+.advisor-card.is-collapsed {
+  gap: 6px;
+  padding: 10px 12px;
+}
+
+.advisor-card.is-collapsed .composition-bar {
+  height: 10px;
+}
+
+.advisor-body {
+  display: grid;
+  gap: 10px;
+}
+
 .composition {
   display: grid;
   gap: 6px;
@@ -4764,4 +4807,95 @@ body {
   .slider-row input[type="range"] {
     min-height: 44px;
   }
+}
+
+/* ---- 图纸卡：去背景 / 恢复原图 ---- */
+.design-card {
+  flex-wrap: wrap;
+}
+
+.design-card-actions {
+  display: flex;
+  flex: 0 0 100%;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 8px 8px;
+}
+
+.design-card-action {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  background: #fff;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.design-card-action:hover:not(:disabled) {
+  border-color: var(--brand);
+  color: var(--brand-ink);
+}
+
+.design-card-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.design-card-action:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.design-card-bg-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+/* ---- 图纸区提示：悬浮，不占文档流，避免出现时图纸跳动 ---- */
+.stage-notices {
+  position: sticky;
+  top: 8px;
+  z-index: 30;
+  height: 0;
+  margin-bottom: -12px;
+  pointer-events: none;
+}
+
+.stage-notices > * {
+  margin-bottom: 8px;
+  pointer-events: auto;
+  box-shadow: 0 10px 28px rgba(41, 50, 65, 0.16);
+}
+
+.stage .error-box > span {
+  display: grid;
+  gap: 4px;
+}
+
+.stage .error-box small {
+  color: #7f1d1d;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.stage-notices .converting-banner {
+  background: #f1f7fc;
+}
+
+.design-card .design-card-select {
+  flex: 1 1 0;
+}
+
+.design-card .design-card-remove {
+  align-self: stretch;
 }

@@ -128,7 +128,37 @@ export type CostStats = {
   avgCostPerWork: number | null;
   /** 库存里最值钱的色号（只列有自己价格的） */
   topColors: ColorValueRow[];
+  /** 按卖家的采购花费（只含带价格的入库）；没记卖家的归到 sellerId=null 那一行，放最后 */
+  bySeller: SellerSpend[];
 };
+
+export type SellerSpend = {
+  /** null = 未记录卖家 */
+  sellerId: string | null;
+  spent: number;
+  beads: number;
+  /** 平均每千颗价格（元） */
+  perThousand: number;
+  /** 带价入库的条数 */
+  count: number;
+};
+
+/** 带价格的入库按卖家汇总：花了多少、买了多少颗、平均每千颗多少。花得多的在前，“未记录卖家”永远在最后。 */
+export function spendBySeller(txns: Txn[]): SellerSpend[] {
+  const map = new Map<string | null, { spent: number; beads: number; count: number }>();
+  for (const t of txns) {
+    if (t.deleted || t.kind !== "purchase" || t.delta <= 0) continue;
+    if (typeof t.unitPrice !== "number" || !Number.isFinite(t.unitPrice) || t.unitPrice <= 0) continue;
+    const key = t.sellerId || null;
+    const row = map.get(key) ?? { spent: 0, beads: 0, count: 0 };
+    row.spent += t.delta * t.unitPrice;
+    row.beads += t.delta;
+    row.count += 1;
+    map.set(key, row);
+  }
+  const rows: SellerSpend[] = [...map].map(([sellerId, r]) => ({ sellerId, spent: round2(r.spent), beads: r.beads, perThousand: round2((r.spent / r.beads) * 1000), count: r.count }));
+  return rows.sort((a, b) => (a.sellerId === null ? 1 : 0) - (b.sellerId === null ? 1 : 0) || b.spent - a.spent || String(a.sellerId).localeCompare(String(b.sellerId)));
+}
 
 /**
  * 成本与库存估值：只统计未删除、带正单价的入库流水。
@@ -180,6 +210,7 @@ export function costStats(patterns: Pattern[], txns: Txn[], stock: Record<string
     completedWorks: completed.works,
     completedCost: completed.totalCost,
     avgCostPerWork: completed.works > 0 && completed.totalCost > 0 ? round2(completed.totalCost / completed.works) : null,
-    topColors: rows.slice(0, 5)
+    topColors: rows.slice(0, 5),
+    bySeller: spendBySeller(txns)
   };
 }

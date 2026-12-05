@@ -263,3 +263,36 @@ export function freeShippingGap(seller: Pick<Seller, "shipping" | "freeShipping"
   if (!(goods > 0) || !(seller.shipping > 0) || seller.freeShipping == null) return 0;
   return Math.max(0, Math.round((seller.freeShipping - goods) * 100) / 100);
 }
+
+// ---------- 入库记卖家 ----------
+
+/** 找不到卖家（已删除 / 别的设备上的）时显示的名字。 */
+export const GONE_SELLER_LABEL = "已删除的卖家";
+export const UNRECORDED_SELLER_LABEL = "未记录卖家";
+
+/** 卖家 id → 名字（包含默认卖家，即使被隐藏也认得）。 */
+export function sellerNameMap(prefs: (SellerFields & { price1200?: number }) | null | undefined): Record<string, string> {
+  const map: Record<string, string> = {};
+  const builtin = builtinSeller(prefs?.price1200 === 1.5 ? 1.5 : BASE_PRICE_1200);
+  map[builtin.id] = builtin.name;
+  for (const s of customSellers(prefs)) map[s.id] = s.name;
+  return map;
+}
+
+/**
+ * 单色入库默认选哪个卖家：最近一次记过卖家的入库（卖家还在才算）；没有就用偏好里明确选过的卖家；都没有就不记。
+ * 不会因为“默认卖家排第一”就替用户记上。
+ */
+export function defaultSellerId(
+  prefs: (SellerFields & { price1200?: number }) | null | undefined,
+  txns: Array<{ kind: string; delta: number; sellerId?: string; deleted?: boolean; at: number }>
+): string {
+  const alive = new Set(listSellers(prefs).map((s) => s.id));
+  let best: { at: number; id: string } | null = null;
+  for (const t of txns) {
+    if (t.deleted || t.kind !== "purchase" || !(t.delta > 0) || !t.sellerId || !alive.has(t.sellerId)) continue;
+    if (!best || t.at > best.at) best = { at: t.at, id: t.sellerId };
+  }
+  if (best) return best.id;
+  return prefs?.sellerId && alive.has(prefs.sellerId) ? prefs.sellerId : "";
+}

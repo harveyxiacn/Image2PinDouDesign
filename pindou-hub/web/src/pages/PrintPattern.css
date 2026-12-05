@@ -55,3 +55,8 @@
   .pp-pages { display: block; }
   .pp-page { zoom: 1; box-shadow: none; margin: 0; width: var(--pw); height: calc(var(--ph) - 0.5mm); min-height: 0; }
 }
+
+/* V3 手机：两个勾选项各占一行，不再和下拉框错位 */
+@media (max-width: 560px) {
+  .pp-opts .pp-check { grid-column: 1 / -1; min-height: 40px; }
+}

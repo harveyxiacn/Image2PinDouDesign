@@ -65,3 +65,12 @@
 .purchase-left b { color: var(--ink); font-weight: 600; }
 .purchase-controls .seg { flex-wrap: wrap; }
 @media (pointer: coarse) { .purchase-controls .seg button { height: 40px; } }
+
+/* V3 手机：方案对比表的第一列不再被挤成一字一行；小节标题和说明上下排 */
+.purchase-plans th, .purchase-plans td { font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+  .purchase-plans th:first-child, .purchase-plans td:first-child { min-width: 168px; }
+  .purchase-plans th, .purchase-plans td { padding-left: 10px; padding-right: 10px; }
+  .purchase-section > .panel-head, .purchase-section .panel-head { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .purchase-controls .btn { min-height: 44px; }
+}

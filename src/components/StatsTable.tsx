@@ -144,7 +144,13 @@ export function StatsTable({
         </details> : <p className="stats-scope-note">当前统计范围内的用豆已备齐。</p>
       )}
       {rows.length === 0 ? (
-        <p className="muted">暂无统计数据。</p>
+        <p className="muted" data-stats-empty>
+          {sourceFilter === "drafts"
+            ? "还没有本机草稿。点图纸区的「保存本机草稿」后会出现在这里。"
+            : sourceFilter === "projects"
+              ? "还没有正式项目。上传图片生成图纸后会出现在这里。"
+              : "图纸生成后，这里显示每种颜色用了多少颗。"}
+        </p>
       ) : (
         <>
         <ColorShareBar counts={counts} palette={palette} />

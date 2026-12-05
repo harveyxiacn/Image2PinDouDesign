@@ -405,6 +405,34 @@ try {
     return `idb drafts ${n} · localStorage key ${ls === null ? "removed" : "present (" + ls.length + " chars)"}`;
   });
 
+  await step("advisor collapsed, expands on toggle", async () => {
+    // 智能分析卡只对有原图的图纸显示（草稿没有原图），且用豆页不显示：先选回原图图纸、切到尺寸页。
+    await evaluate(`(() => { const card = [...document.querySelectorAll('.design-card')].find((c) => c.querySelector('button[aria-label^="去背景："]')); card?.querySelector('.design-card-select')?.click(); })()`);
+    await sleep(400);
+    await click("尺寸", "[role=tab]");
+    await sleep(400);
+    const collapsed = await evaluate("!!document.querySelector('.advisor-toggle[aria-expanded=false]')");
+    await evaluate("document.querySelector('.advisor-toggle')?.click()");
+    await sleep(300);
+    const open = await evaluate("(() => { const b = document.querySelector('.advisor-body'); return !!b && !b.hidden && b.getBoundingClientRect().height > 0; })()");
+    await evaluate("document.querySelector('.advisor-toggle[aria-expanded=true]')?.click()");
+    await sleep(200);
+    if (!collapsed || !open) throw new Error(`collapsed ${collapsed} · open ${open}`);
+    return "collapsed → open → collapsed";
+  });
+
+  await step("rail 去背景 adds a matted copy, 恢复原图 removes it", async () => {
+    const before = await evaluate("document.querySelectorAll('.design-card').length");
+    const clicked = await evaluate(`(() => { const b = [...document.querySelectorAll('button[aria-label^="去背景："]')].find((el) => el.offsetParent !== null && !el.disabled); if (!b) return false; b.click(); return true; })()`);
+    if (!clicked) throw new Error("no visible 去背景 button");
+    await waitFor(`document.querySelectorAll('.design-card').length === ${before + 1}`, 60000);
+    await waitFor(`!!document.querySelector('button[aria-label^="恢复原图："]')`, 20000);
+    await shot("09c-rail-matted");
+    await evaluate(`document.querySelector('button[aria-label^="恢复原图："]').click()`);
+    await waitFor(`document.querySelectorAll('.design-card').length === ${before}`, 10000);
+    return `cards ${before} → ${before + 1} → ${before}`;
+  });
+
   await step("shortcut help opens and closes", async () => {
     await evaluate(`document.querySelector('button[aria-label="快捷键说明"]')?.click()`);
     await sleep(400);
@@ -478,6 +506,12 @@ try {
   console.log("mobile horizontal overflow px", await overflow());
   await step("mobile no overflow", async () => (await overflow()) <= 0);
   await shot("11-mobile-top");
+  await step("mobile: inspector tabs not pushed down by the advisor", async () => {
+    const top = await evaluate("(() => { const t = document.querySelector('.inspector-tabs'); if (!t) return null; const a = document.querySelector('.advisor-card'); return { tabs: Math.round(t.getBoundingClientRect().top - (a ? a.getBoundingClientRect().top : t.getBoundingClientRect().top)) }; })()");
+    if (!top) { console.log("mobile: inspector not on this screen, skipped"); return true; }
+    if (top.tabs > 160) throw new Error("tabs start " + top.tabs + "px below the advisor top");
+    return `tabs ${top.tabs}px below advisor top`;
+  });
   await step("mobile: matting panel fits 390px", async () => {
     const opened = await evaluate(`(() => { const b = [...document.querySelectorAll('button')].find((el) => el.textContent.includes('裁剪 / 去背景') && el.offsetParent !== null); if (!b) return null; b.click(); return true; })()`);
     if (!opened) { console.log("mobile: crop button not visible, skipped"); return true; }

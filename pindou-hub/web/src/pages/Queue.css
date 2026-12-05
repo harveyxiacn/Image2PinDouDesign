@@ -64,3 +64,14 @@
   .qu-buy-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .qu-buy-code { grid-column: 1 / -1; }
 }
+
+/* V3 手机：补货明细每个色号 2×2 紧凑排，标签放在数值前面而不是上面 */
+@media (max-width: 640px) {
+  .qu-buy-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2px 12px; padding: 8px 16px; }
+  .qu-buy-code { grid-column: 1; grid-row: 1; }
+  .qu-buy-row > .qu-buy-cell:nth-of-type(2) { grid-column: 2; grid-row: 1; justify-self: end; }
+  .qu-buy-cell { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; }
+  .qu-buy-cell .meta { font-size: var(--t-small); }
+  .qu-miss .btn { min-height: 40px; }
+}
+.qu-buy-cell b, .qu-budget-item b, .qu-budget-summary b { font-variant-numeric: tabular-nums; }

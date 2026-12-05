@@ -86,6 +86,10 @@ export default function App() {
   const [cropImageId, setCropImageId] = useState<string | null>(null);
   const [cropBusy, setCropBusy] = useState(false);
   const [cropProgress, setCropProgress] = useState<RemovalProgress | null>(null);
+  // 图纸栏一键去背景：正在处理的图片 id、进度，以及“抠图结果 → 原图”的对应（用于恢复原图）。
+  const [bgBusyId, setBgBusyId] = useState<string | null>(null);
+  const [bgProgress, setBgProgress] = useState<RemovalProgress | null>(null);
+  const [bgOrigins, setBgOrigins] = useState<Record<string, string>>({});
   const [isExportingPng, setIsExportingPng] = useState(false);
   const [editHistories, setEditHistories] = useState<Record<string, EditHistory>>({});
   const [conversionProgress, setConversionProgress] = useState<Record<string, ConversionTaskProgress>>({});
@@ -710,7 +714,68 @@ export default function App() {
     setActiveId((current) => (current === id ? null : current));
   };
 
-  // 从一张图框选/抠图，生成一张独立的新图纸（支持把一张总图拆成多个主体）。
+  // 从一张图框选/抠图，生成一张独立的新图片（支持把一张总图拆成多个主体）。
+  // 裁剪对话框与图纸栏的“去背景”共用这一条流水线：去水印 → 裁剪 → 抠图 → 自动收边。
+  const buildDerivedImage = async (
+    sourceImage: UploadedImage,
+    options: {
+      rect: CropFractions | null;
+      removeBg: boolean;
+      focus: FocusPoint;
+      matting?: MattingSettings;
+      cleanup?: CleanupStroke[];
+      onProgress: (progress: RemovalProgress) => void;
+    }
+  ): Promise<UploadedImage> => {
+    const { rect, removeBg, focus, matting, cleanup } = options;
+    // 先去水印 / 文字（在整张原图上擦除），再裁剪和抠图；三步的坐标系一致。
+    const baseSource = cleanup && cleanup.length > 0
+      ? applyCleanupStrokes(sourceImage.source, cleanup)
+      : sourceImage.source;
+    let derived: PixelSource;
+    let cropOrigin = { x: 0, y: 0 };
+    if (rect) {
+      const pixelRect = rectFromFractions(baseSource, rect.fx, rect.fy, rect.fw, rect.fh);
+      cropOrigin = { x: pixelRect.x, y: pixelRect.y };
+      derived = cropPixelSource(baseSource, pixelRect);
+    } else if (settings.fit === "cover") {
+      const coverRect = computeCropRect(
+        baseSource,
+        focus,
+        "cover",
+        boardSize.width / boardSize.height
+      );
+      cropOrigin = { x: coverRect.x, y: coverRect.y };
+      derived = cropPixelSource(baseSource, coverRect);
+    } else {
+      derived = baseSource;
+    }
+
+    if (removeBg) {
+      const removal = await removeBackgroundSmart(derived, {
+        strength: matting?.strength,
+        method: matting?.method,
+        edits: matting ? translateEdits(matting.edits, cropOrigin, derived) : undefined,
+        onProgress: options.onProgress
+      });
+      derived = removal.source;
+      // 没能抠出来（used: none）时用错误色提示，别让用户以为已经去掉了背景。
+      notify(removal.message, removal.used === "none" ? "error" : "success");
+      derived = autoCropToContent(derived);
+    }
+
+    const base = stripExtension(sourceImage.fileName);
+    const ordinal = images.filter((image) => image.fileName.startsWith(`${base}-`)).length + 1;
+    const id = `${sourceImage.id}-crop-${ordinal}-${Math.random().toString(36).slice(2, 7)}`;
+    return {
+      id,
+      fileName: `${base}-${ordinal}.png`,
+      source: derived,
+      previewUrl: pixelSourceToDataUrl(derived),
+      settings: { ...sourceImage.settings }
+    };
+  };
+
   const addCroppedDesign = async (rect: CropFractions | null, removeBg: boolean, focus: FocusPoint, matting?: MattingSettings, cleanup?: CleanupStroke[]) => {
     const sourceImage = images.find((image) => image.id === cropImageId);
     if (!sourceImage) {
@@ -720,53 +785,9 @@ export default function App() {
     setCropProgress(null);
     setError(null);
     try {
-      // 先去水印 / 文字（在整张原图上擦除），再裁剪和抠图；三步的坐标系一致。
-      const baseSource = cleanup && cleanup.length > 0
-        ? applyCleanupStrokes(sourceImage.source, cleanup)
-        : sourceImage.source;
-      let derived: PixelSource;
-      let cropOrigin = { x: 0, y: 0 };
-      if (rect) {
-        const pixelRect = rectFromFractions(baseSource, rect.fx, rect.fy, rect.fw, rect.fh);
-        cropOrigin = { x: pixelRect.x, y: pixelRect.y };
-        derived = cropPixelSource(baseSource, pixelRect);
-      } else if (settings.fit === "cover") {
-        const coverRect = computeCropRect(
-          baseSource,
-          focus,
-          "cover",
-          boardSize.width / boardSize.height
-        );
-        cropOrigin = { x: coverRect.x, y: coverRect.y };
-        derived = cropPixelSource(baseSource, coverRect);
-      } else {
-        derived = baseSource;
-      }
-
-      if (removeBg) {
-        const removal = await removeBackgroundSmart(derived, {
-          strength: matting?.strength,
-          method: matting?.method,
-          edits: matting ? translateEdits(matting.edits, cropOrigin, derived) : undefined,
-          onProgress: setCropProgress
-        });
-        derived = removal.source;
-        notify(removal.message);
-        derived = autoCropToContent(derived);
-      }
-
-      const base = stripExtension(sourceImage.fileName);
-      const ordinal = images.filter((image) => image.fileName.startsWith(`${base}-`)).length + 1;
-      const id = `${sourceImage.id}-crop-${ordinal}-${Math.random().toString(36).slice(2, 7)}`;
-      const newImage: UploadedImage = {
-        id,
-        fileName: `${base}-${ordinal}.png`,
-        source: derived,
-        previewUrl: pixelSourceToDataUrl(derived),
-        settings: { ...sourceImage.settings }
-      };
+      const newImage = await buildDerivedImage(sourceImage, { rect, removeBg, focus, matting, cleanup, onProgress: setCropProgress });
       setImages((current) => [...current, newImage]);
-      setActiveId(id);
+      setActiveId(newImage.id);
       setCropImageId(null);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "裁剪/抠图失败。");
@@ -774,6 +795,44 @@ export default function App() {
       setCropBusy(false);
       setCropProgress(null);
     }
+  };
+
+  // 图纸栏一键去背景：整张图走同一条抠图流水线，结果作为新图片加入（与裁剪对话框一致），原图保留。
+  const removeBackgroundQuick = async (id: string) => {
+    const sourceImage = images.find((image) => image.id === id);
+    if (!sourceImage || bgBusyId) return;
+    setBgBusyId(id);
+    setBgProgress(null);
+    setError(null);
+    try {
+      const newImage = await buildDerivedImage(sourceImage, {
+        rect: { fx: 0, fy: 0, fw: 1, fh: 1 },
+        removeBg: true,
+        focus: { x: 0.5, y: 0.5 },
+        onProgress: setBgProgress
+      });
+      setImages((current) => [...current, newImage]);
+      setBgOrigins((current) => ({ ...current, [newImage.id]: sourceImage.id }));
+      setActiveId(newImage.id);
+    } catch (caught) {
+      setError(`「${sourceImage.fileName}」去背景失败：${caught instanceof Error ? caught.message : "未知原因"}。原图没有改动，可以重试，或在「裁剪 / 去背景」里用本地方式。`);
+    } finally {
+      setBgBusyId(null);
+      setBgProgress(null);
+    }
+  };
+
+  // 撤销一键去背景：移除抠图结果，回到原图。
+  const restoreOriginalImage = (derivedId: string) => {
+    const originId = bgOrigins[derivedId];
+    removeDesign(derivedId);
+    setBgOrigins((current) => {
+      const next = { ...current };
+      delete next[derivedId];
+      return next;
+    });
+    if (originId) setActiveId(originId);
+    notify("已恢复原图");
   };
 
   const selectSize = (option: DesignSizeOption) => {
@@ -1005,6 +1064,14 @@ export default function App() {
               progress={conversionProgress}
               onSelect={setActiveId}
               onRemove={removeDesign}
+              backgroundActions={{
+                sourceIds: new Set(images.map((image) => image.id)),
+                busyId: bgBusyId,
+                progress: bgProgress,
+                originIds: bgOrigins,
+                onRemoveBackground: (id) => { void removeBackgroundQuick(id); },
+                onRestoreOriginal: restoreOriginalImage
+              }}
             />
             <div className="data-tools" aria-label="图纸文件">
               <button type="button" className="button small" onClick={exportDesignsFile} disabled={designs.length === 0}>导出图纸文件</button>
@@ -1014,35 +1081,42 @@ export default function App() {
           </aside>
 
           <section className="stage" aria-label="图纸">
-            {error && (
-              <div className="error-box" role="alert">
-                <span>{error}</span>
-                <button type="button" className="link-button" onClick={() => setError(null)}>知道了</button>
-              </div>
-            )}
-            {isConverting && (
-              <div className="converting-banner" role="status">
-                <span className="bead-loader" aria-hidden="true"><i /><i /><i /><i /></span>
-                <strong>正在像素化并匹配色号…</strong>
-                {Object.keys(conversionProgress).length > 0 && (
-                  <ul className="conversion-task-list">
-                    {Object.entries(conversionProgress).map(([id, task]) => (
-                      <li key={id} className="conversion-task">
-                        <span className="conversion-task-name" title={task.fileName}>{task.fileName}</span>
-                        <progress
-                          className="conversion-task-bar"
-                          value={task.percent}
-                          max={100}
-                          aria-label={`${task.fileName} 转换进度 ${task.percent}%`}
-                        />
-                        <span className="conversion-task-percent">{task.percent}%</span>
-                        <button type="button" className="conversion-cancel" onClick={() => cancelConversion(id)}>取消</button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
+            {/* 浮在图纸上方，出现 / 消失时不会把图纸顶上顶下 */}
+            <div className="stage-notices">
+              {error && (
+                <div className="error-box" role="alert">
+                  <span>
+                    {error}
+                    <small>可以换一张图、在「尺寸」里减小格数，或稍后再试；已有图纸不受影响。</small>
+                  </span>
+                  <button type="button" className="link-button" onClick={() => setError(null)}>知道了</button>
+                </div>
+              )}
+              {isConverting && (
+                <div className="converting-banner" role="status">
+                  <span className="bead-loader" aria-hidden="true"><i /><i /><i /><i /></span>
+                  <strong>正在像素化并匹配色号…</strong>
+                  {Object.keys(conversionProgress).length > 0 && (
+                    <ul className="conversion-task-list">
+                      {Object.entries(conversionProgress).map(([id, task]) => (
+                        <li key={id} className="conversion-task">
+                          <span className="conversion-task-name" title={task.fileName}>{task.fileName}</span>
+                          <progress
+                            className="conversion-task-bar"
+                            value={task.percent}
+                            max={100}
+                            aria-label={`${task.fileName} 转换进度 ${task.percent}%`}
+                          />
+                          <span className="conversion-task-percent">{task.percent}%</span>
+                          <button type="button" className="conversion-cancel" onClick={() => cancelConversion(id)}>取消</button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
+            </div>
 
             <DesignPreview
               design={activeDesign}

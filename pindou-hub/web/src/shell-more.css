@@ -39,3 +39,6 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; text-align: cent
 .kb-open { width: 100%; border: 0; background: none; font: inherit; cursor: pointer; text-align: left; margin-bottom: 4px; }
 .kb-open kbd { min-width: 20px; padding: 0 5px; }
 @media (max-width: 520px) { .kb-row { grid-template-columns: 1fr; gap: 2px; } }
+
+/* V3 触屏：小按钮（btn-sm）至少 40px 高，手指好点 */
+@media (pointer: coarse) { .btn.btn-sm { min-height: 40px; } }

@@ -22,3 +22,10 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.cost-sellers { margin-top: 4px; }
+
+.cost-sellers-empty {
+  padding-top: 4px;
+  line-height: 1.5;
+}

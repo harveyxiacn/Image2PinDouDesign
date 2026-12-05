@@ -165,7 +165,7 @@ export default function Purchase() {
     toast(ok ? "已复制采购清单" : "复制失败，请手动选择文字");
     if (!ok) return;
     const items = Object.entries(applyPlanToEdits(plan)).map(([code, qty]) => ({ code, qty }));
-    try { await recordPlacedOrder({ items, planId: plan.id, cost: plan.totalCost, seller: seller.builtin ? undefined : seller.name }); } catch { toast("订单没登记成功，到货时请在采购清单里手动记一张"); }
+    try { await recordPlacedOrder({ items, planId: plan.id, cost: plan.totalCost, seller: seller.builtin ? undefined : seller.name, sellerId: seller.id }); } catch { toast("订单没登记成功，到货时请在采购清单里手动记一张"); }
   };
   const featured = [recommended, best, leastWaste].filter((p, i, arr) => p && arr.findIndex((x) => x?.id === p.id) === i);
   const set221 = plans.find((p) => p.id === "plan-set221-185") ?? (seller.builtin ? best : plans.find((p) => p.setOffer));

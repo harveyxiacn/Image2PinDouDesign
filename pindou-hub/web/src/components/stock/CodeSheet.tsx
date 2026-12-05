@@ -8,6 +8,8 @@ import { levelOf } from "../../lib/stockview";
 import { parseFen, perThousandText, unitFromFen, yuanText } from "../../lib/pricing";
 import { colorStats } from "../../lib/colorStats";
 import { Sparkline } from "../insights/Sparkline";
+import { defaultSellerId, sellerNameMap, GONE_SELLER_LABEL } from "../../lib/sellers";
+import { SellerPick } from "./SellerPick";
 import { addTxns, deviceId } from "./actions";
 import "./stock.css";
 
@@ -31,6 +33,11 @@ export function CodeSheet({ code, onClose }: { code: string; onClose: () => void
   const [actual, setActual] = useState("");
   const [buyQty, setBuyQty] = useState("");
   const [paid, setPaid] = useState("");
+  // 默认：最近一次记过的卖家 → 偏好里明确选的卖家 → 不记。用户改过就以用户为准。
+  const defaultSeller = useMemo(() => defaultSellerId(data.prefs, data.txns), [data.prefs, data.txns]);
+  const [pickedSeller, setPickedSeller] = useState<string | null>(null);
+  const sellerId = pickedSeller ?? defaultSeller;
+  const sellerNames = useMemo(() => sellerNameMap(data.prefs), [data.prefs]);
   const [min, setMin] = useState(data.prefs.minStock[code] !== undefined ? String(data.prefs.minStock[code]) : "");
 
   const quick = async (delta: number) => {
@@ -49,7 +56,7 @@ export function CodeSheet({ code, onClose }: { code: string; onClose: () => void
     const at = Date.now();
     const fen = parseFen(paid);
     const unit = fen !== undefined ? unitFromFen(fen, qty) : undefined; // 元/颗：这次花的钱 ÷ 这次入库的颗数
-    await addTxns([{ id: uid("t"), code, delta: qty, kind: "purchase", unitPrice: unit, device: deviceId(), at, updatedAt: at }], `${code} 入库 ${fmt(qty)}${fen !== undefined ? ` · ${yuanText(fen)}` : ""}`);
+    await addTxns([{ id: uid("t"), code, delta: qty, kind: "purchase", unitPrice: unit, ...(sellerId ? { sellerId } : {}), device: deviceId(), at, updatedAt: at }], `${code} 入库 ${fmt(qty)}${fen !== undefined ? ` · ${yuanText(fen)}` : ""}${sellerId ? ` · ${sellerNames[sellerId] ?? GONE_SELLER_LABEL}` : ""}`);
     setBuyQty(""); setPaid("");
   };
   const qtyNow = Math.round(Number(buyQty)) || 0;
@@ -82,7 +89,7 @@ export function CodeSheet({ code, onClose }: { code: string; onClose: () => void
         {[100, 500, 1000, -100].map((d) => <button key={d} className="btn" onClick={() => quick(d)}>{d > 0 ? `+${d}` : `−${-d}`}</button>)}
       </div>
 
-      <ColorData code={code} stats={stats} />
+      <ColorData code={code} stats={stats} names={sellerNames} />
 
       <div className="sk-sec">
         <span className="label">盘点（数一数盒里实际有多少）</span>
@@ -97,6 +104,7 @@ export function CodeSheet({ code, onClose }: { code: string; onClose: () => void
         <div className="sk-inline">
           <label className="field"><span>数量</span><input className="input num" type="number" inputMode="numeric" min={0} value={buyQty} onChange={(e) => setBuyQty(e.target.value)} /></label>
           <label className="field"><span>这次花了多少钱（元，选填）</span><input className="input num" type="number" inputMode="decimal" min={0} step="0.01" value={paid} onChange={(e) => setPaid(e.target.value)} placeholder="买这些一共付了多少" data-buy-paid /></label>
+          <SellerPick value={sellerId} onChange={setPickedSeller} />
           <button className="btn btn-primary" disabled={!(Number(buyQty) > 0)} onClick={buy}>入库</button>
         </div>
         <div className="sk-packs" role="group" aria-label="按包装加数量">
@@ -152,10 +160,12 @@ export function CodeSheet({ code, onClose }: { code: string; onClose: () => void
 const days = (n: number) => (n > 365 ? "一年以上" : `约 ${fmt(n)} 天`);
 
 /** “这个颜色的数据”：库存走势 + 月均用量、够用多久、单价。数据少就直说，不画没意义的图。 */
-function ColorData({ code, stats: s }: { code: string; stats: ReturnType<typeof colorStats> }) {
+function ColorData({ code, stats: s, names }: { code: string; stats: ReturnType<typeof colorStats>; names: Record<string, string> }) {
   const label = `${code} 近几个月库存走势：从 ${fmt(s.series[0].qty)} 颗到现在 ${fmt(s.stock)} 颗，最低 ${fmt(s.seriesMin)}，最高 ${fmt(s.seriesMax)}。`;
   const price = s.price;
   const perK = (v: number) => `¥${(v * 1000).toFixed(1)}/千颗`;
+  // 至少两个卖家有价格才比较；按各卖家的加权均价，最低的就是“最便宜”
+  const cheapest = price && price.sellers.length >= 2 ? price.sellers[0] : null;
   return (
     <div className="sk-sec" data-color-data>
       <span className="label">这个颜色的数据</span>
@@ -166,6 +176,7 @@ function ColorData({ code, stats: s }: { code: string; stats: ReturnType<typeof 
         <div data-fact="price"><dt>平均单价</dt><dd>{price ? <><b className="num">{perK(price.avg)}</b>{price.count > 1 ? <span className="meta">（{price.count} 次入库，最低 {perK(price.min)}）</span> : null}</> : <span className="meta">没记过价格</span>}</dd></div>
         <div data-fact="last"><dt>最近单价</dt><dd>{price ? <b className="num">{perK(price.last)}</b> : <span className="meta">—</span>}</dd></div>
       </dl>
+      {cheapest ? <p className="meta sk-cheapest" data-cheapest-seller={cheapest.sellerId}>最便宜：{names[cheapest.sellerId] ?? GONE_SELLER_LABEL} {perK(cheapest.avg)}（{cheapest.count} 次）{price!.unrecordedCount > 0 ? `；另有 ${price!.unrecordedCount} 次没记卖家` : ""}</p> : null}
       {s.planned > 0 ? <p className="meta">计划中的图纸一共要用 {fmt(s.planned)} 颗（未含损耗）。</p> : null}
     </div>
   );

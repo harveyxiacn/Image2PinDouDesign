@@ -34,6 +34,8 @@ export type Order = {
   /** 下单时间 */
   at: number;
   seller?: string;
+  /** 下单时选的卖家 id（lib/sellers.ts，默认卖家是 "default"）；到货入库时记进库存流水。手填卖家名的订单没有。旧版本忽略。 */
+  sellerId?: string;
   note?: string;
   items: OrderItem[];
   /** 预计总价（元） */
@@ -178,6 +180,7 @@ export type NewOrderInput = {
   now?: number;
   id?: string;
   seller?: string;
+  sellerId?: string;
   note?: string;
   cost?: number;
   planId?: string;
@@ -198,6 +201,7 @@ export function makeOrder(input: NewOrderInput): Order | null {
   const seller = input.seller?.trim();
   const note = input.note?.trim();
   if (seller) order.seller = seller;
+  if (input.sellerId?.trim()) order.sellerId = input.sellerId.trim();
   if (note) order.note = note;
   if (input.cost !== undefined && Number.isFinite(input.cost) && input.cost > 0) order.cost = Math.round(input.cost * 100) / 100;
   if (input.planId) order.planId = input.planId;
@@ -221,6 +225,7 @@ export function recordOrder(orders: Order[], input: NewOrderInput, live?: LiveBa
   const merged: Order = { ...dup, at: fresh.at, updatedAt: stamp(dup.updatedAt, fresh.at) };
   if (fresh.cost !== undefined) merged.cost = fresh.cost;
   if (fresh.planId) merged.planId = fresh.planId;
+  if (fresh.sellerId) merged.sellerId = fresh.sellerId;
   return { orders: orders.map((o) => (o.id === dup.id ? merged : o)), order: merged, refreshed: true };
 }
 
@@ -284,7 +289,12 @@ export function editItems(order: Order, items: Array<{ code: string; qty: number
 /** 改卖家 / 备注 / 预计总价（传空串清除）。 */
 export function editMeta(order: Order, meta: { seller?: string; note?: string; cost?: number | null }, now: number, live?: LiveBatches): Order {
   const next: Order = { ...order };
-  if (meta.seller !== undefined) { const s = meta.seller.trim(); if (s) next.seller = s; else delete next.seller; }
+  if (meta.seller !== undefined) {
+    const s = meta.seller.trim();
+    // 手改了卖家名：原来记的卖家 id 不再可信，去掉（不猜）
+    if (s !== (order.seller ?? "")) delete next.sellerId;
+    if (s) next.seller = s; else delete next.seller;
+  }
   if (meta.note !== undefined) { const s = meta.note.trim(); if (s) next.note = s; else delete next.note; }
   if (meta.cost !== undefined) {
     if (meta.cost !== null && Number.isFinite(meta.cost) && meta.cost > 0) next.cost = Math.round(meta.cost * 100) / 100;
@@ -380,6 +390,7 @@ export function normalizeOrder(raw: unknown): Order | null {
     updatedAt: Number.isFinite(updatedAt) ? updatedAt : Number.isFinite(at) ? at : 0
   };
   if (typeof r.seller === "string" && r.seller.trim()) order.seller = r.seller.trim();
+  if (typeof r.sellerId === "string" && r.sellerId.trim()) order.sellerId = r.sellerId.trim().slice(0, 80);
   if (typeof r.note === "string" && r.note.trim()) order.note = r.note.trim();
   if (typeof r.cost === "number" && Number.isFinite(r.cost) && r.cost > 0) order.cost = r.cost;
   if (typeof r.planId === "string" && r.planId) order.planId = r.planId;

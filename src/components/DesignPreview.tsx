@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { renderDesignToCanvas } from "../domain/rendering";
+import { chartGutter, renderDesignToCanvas, repaintDesignRects } from "../domain/rendering";
+import { flattenMatrix, planCanvasUpdate, type CanvasSnapshot } from "../domain/canvasLayers";
 import { labelsReadableOnScreen, zoomForReadableLabels } from "../domain/sheetLayout";
 import type { BeadDesign, PaletteColor } from "../domain/types";
 import { BEAD_PITCH_MM, physicalSizeCm } from "../domain/boards";
@@ -113,6 +114,9 @@ export function DesignPreview({
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const previousZoomRef = useRef<PreviewZoom>("fit");
   const renderCellSizeRef = useRef(22);
+  // 画布增量重绘：上一次绘制的快照，以及画笔预览直接画在画布上、需要在下次重绘时还原的格子。
+  const paintedRef = useRef<{ canvas: HTMLCanvasElement; snapshot: CanvasSnapshot } | null>(null);
+  const previewDirtyRef = useRef(new Set<number>());
   const [zoom, setZoom] = useState<PreviewZoom>("fit");
   // 画布内格宽 × 当前显示倍率 = 屏幕上的格宽（CSS 像素），用来判断色号看不看得清。
   const [screenCell, setScreenCell] = useState(0);
@@ -265,7 +269,8 @@ export function DesignPreview({
     const cellSize = Math.max(16, Math.min(22, Math.floor(Math.sqrt(16_000_000 / cellCount))));
     renderCellSizeRef.current = cellSize;
 
-    renderDesignToCanvas(canvasRef.current, design, palette, {
+    const canvas = canvasRef.current;
+    const renderOptions = {
       cellSize,
       showLabels,
       boardLineEvery: design.settings?.boardTilePins ?? 52,
@@ -274,7 +279,33 @@ export function DesignPreview({
       focusCode: mode === "build" ? focusCode : null,
       completedCells: mode === "build" ? completedCells : undefined,
       region: mode === "build" ? activeTile : null
-    });
+    };
+    // 编辑单格 / 一笔时只重画变化的格子（见 domain/canvasLayers）；
+    // 换图、调色板、色号开关、制作模式等影响全图的变化仍整图重绘。
+    const region = renderOptions.region;
+    const snapshot: CanvasSnapshot = {
+      boardWidth: design.boardWidth,
+      boardHeight: design.boardHeight,
+      cells: flattenMatrix(design.matrix, design.boardWidth, design.boardHeight),
+      cellSize,
+      gutter: chartGutter(renderOptions),
+      paletteRef: palette,
+      optionsKey: [
+        showLabels ? 1 : 0, renderOptions.boardLineEvery, renderOptions.focusCode ?? "",
+        region ? `${region.x},${region.y},${region.width},${region.height}` : "-"
+      ].join("|"),
+      completed: renderOptions.completedCells ?? null
+    };
+    const painted = paintedRef.current;
+    const plan = painted && painted.canvas === canvas
+      ? planCanvasUpdate(painted.snapshot, snapshot, previewDirtyRef.current)
+      : ({ kind: "full" } as const);
+    let drawn = false;
+    if (plan.kind === "none") drawn = true;
+    else if (plan.kind === "rects") drawn = repaintDesignRects(canvas, design, palette, renderOptions, plan.rects);
+    if (!drawn) renderDesignToCanvas(canvas, design, palette, renderOptions);
+    previewDirtyRef.current.clear();
+    paintedRef.current = { canvas, snapshot };
     setCanvasWidth(canvasRef.current.width);
   }, [activeTile, completedCells, design, focusCode, mode, palette, showLabels, repaintTick]);
 
@@ -554,6 +585,7 @@ export function DesignPreview({
         // 拖动打勾只作用于当前制作色（及当前板）。
         if (!isFocusCell(x, y)) return;
         stroke.cells.set(key, { x, y });
+        previewDirtyRef.current.add(key);
         if (context) {
           context.fillStyle = stroke.mark ? "rgba(22, 101, 52, 0.45)" : "rgba(255, 255, 255, 0.6)";
           context.fillRect(gutterX + x * cellSize + 1, gutterY + y * cellSize + 1, cellSize - 2, cellSize - 2);
@@ -561,6 +593,7 @@ export function DesignPreview({
         return;
       }
       stroke.cells.set(key, { x, y });
+      previewDirtyRef.current.add(key);
       if (context) {
         context.fillStyle = stroke.code ? byCode.get(stroke.code)?.hex ?? "#000" : "#f8fafc";
         context.fillRect(gutterX + x * cellSize + 1, gutterY + y * cellSize + 1, cellSize - 2, cellSize - 2);
@@ -639,6 +672,8 @@ export function DesignPreview({
     if (stroke.cells.size === 0 || !design) return;
     suppressClickRef.current = true;
     window.setTimeout(() => { suppressClickRef.current = false; }, 0);
+    // 这一笔若没有改变任何格子（例如在同色格上拖过），设计不会更新，画布上的笔迹预览也得还原。
+    setRepaintTick((tick) => tick + 1);
     if (stroke.kind === "build") {
       const next = new Set(completedCells);
       for (const key of stroke.cells.keys()) {

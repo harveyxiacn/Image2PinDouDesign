@@ -41,7 +41,7 @@ export function parseBatchText(input: string, normalize: Normalizer): ParseResul
 }
 
 // ---------- 入库流水 ----------
-export type PurchaseOpts = { device: string; note?: string; totalPrice?: number; at?: number; batchId?: string };
+export type PurchaseOpts = { device: string; note?: string; totalPrice?: number; at?: number; batchId?: string; sellerId?: string };
 
 /**
  * 一批入库 → 同一 batchId 的 purchase 流水。
@@ -55,7 +55,7 @@ export function purchaseTxns(rows: ParsedRow[], opts: PurchaseOpts): Txn[] {
   const alloc = allocatePrices(valid.map((r) => ({ qty: Math.round(r.qty), fen: parseFen(r.amount) })), parseFen(opts.totalPrice));
   return valid.map((r, i) => ({
     id: uid("t"), code: r.code, delta: Math.round(r.qty), kind: "purchase" as const, batchId,
-    unitPrice: unitFromFen(alloc.fen[i], Math.round(r.qty)), note: opts.note?.trim() || undefined, device: opts.device, at, updatedAt: at
+    unitPrice: unitFromFen(alloc.fen[i], Math.round(r.qty)), note: opts.note?.trim() || undefined, ...(opts.sellerId ? { sellerId: opts.sellerId } : {}), device: opts.device, at, updatedAt: at
   }));
 }
 

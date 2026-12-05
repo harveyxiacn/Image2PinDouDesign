@@ -76,3 +76,11 @@ body:has(.ga-bulk) .toast-host { bottom: calc(92px + var(--safe-bottom)); }
   .ga-item .pt-card-body { padding: 8px; gap: 6px; }
   .ga-item .pt-card-stats { gap: 8px; flex-wrap: wrap; }
 }
+
+/* V3 手机：顶部操作行一行放下；“未核对”挪到缩略图角上，省掉独占一行 */
+@media (max-width: 560px) {
+  .page-head .row .btn { padding-left: 10px; padding-right: 10px; }
+  .page-head .row [data-verify-start] svg { display: none; }
+  .ga-item > .pt-card { position: relative; }
+  .ga-item .pt-card .pt-unverified { position: absolute; top: 6px; right: 6px; box-shadow: 0 1px 3px rgb(0 0 0 / 0.18); }
+}

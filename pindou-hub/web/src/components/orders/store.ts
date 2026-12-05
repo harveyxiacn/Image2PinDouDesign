@@ -1,5 +1,6 @@
 // 在途订单的读写：订单列表存在共享偏好 prefs.orders 里（没有新的同步集合）。
 // 每次修改都先读“此刻最新的”偏好，只改动涉及的订单，再整条写回，缩小两台设备同时改的覆盖范围。
+import { listSellers } from "../../lib/sellers";
 import { getSnapshot, putRecords, softDelete, useData } from "../../lib/db";
 import { uid, type SharedPrefs } from "../../lib/model";
 import { allocatePrices, parseFen } from "../../lib/pricing";
@@ -87,6 +88,18 @@ export async function reopenOne(id: string, say = true): Promise<void> {
   if (say) toast("订单已重新打开");
 }
 
+/**
+ * 这张订单入库时记哪个卖家：下单时记下的卖家 id；没有 id 的老订单，只在它的卖家名和某个现有卖家完全重名时才认，
+ * 其余（没填卖家 / 手填的名字对不上）不记，不猜。
+ */
+export function orderSellerId(order: Order, prefs: SharedPrefs): string | undefined {
+  if (order.sellerId) return order.sellerId;
+  const name = order.seller?.trim();
+  if (!name) return undefined;
+  const hit = listSellers(prefs).filter((s) => s.name === name);
+  return hit.length === 1 ? hit[0].id : undefined;
+}
+
 export type ReceivePick = { code: string; qty: number; amount?: number };
 
 /**
@@ -101,7 +114,7 @@ export async function receiveIntoOrder(id: string, picks: ReceivePick[], opts: {
   if (!rows.length) return null;
   const batchId = uid("b");
   const note = opts.note?.trim() || `订单 ${orderTitle(order)}`;
-  const txns = purchaseTxns(rows, { device: deviceId(), note, totalPrice: opts.totalYuan, batchId });
+  const txns = purchaseTxns(rows, { device: deviceId(), note, totalPrice: opts.totalYuan, batchId, sellerId: orderSellerId(order, snap.prefs) });
   if (!txns.length) return null;
   const alloc = allocatePrices(rows.map((r) => ({ qty: r.qty, fen: parseFen(r.amount) })), parseFen(opts.totalYuan));
   const paidFen = alloc.fen.reduce((a, b) => a + b, 0);

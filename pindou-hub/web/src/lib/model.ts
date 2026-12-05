@@ -108,6 +108,8 @@ export type Txn = {
   refundOf?: string;
   /** 单价（元/颗），仅采购可填 */
   unitPrice?: number;
+  /** 这次入库是从哪个卖家买的（卖家 id，见 lib/sellers.ts；仅采购可填）。旧记录没有，不猜；卖家被删除后这里仍留着 id。旧版本忽略这个字段。 */
+  sellerId?: string;
   note?: string;
   device?: string;
   at: number;
