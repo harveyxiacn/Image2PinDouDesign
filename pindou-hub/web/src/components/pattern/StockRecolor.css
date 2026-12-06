@@ -1,6 +1,6 @@
-.sr-card { border-left: 4px solid var(--iron, #c2410c); }
+.sr-card { border-left: 4px solid var(--iron); }
 .sr-rows { display: flex; flex-direction: column; gap: 4px; max-height: 46vh; overflow-y: auto; }
-.sr-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px 12px; min-height: 44px; padding: 4px 0; border-bottom: 1px solid var(--line, rgba(128, 128, 128, 0.2)); }
+.sr-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px 12px; min-height: 44px; padding: 4px 0; border-bottom: 1px solid var(--rule-soft); }
 .sr-pair { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .sr-arrow { color: var(--ink-3); }
 .sr-meta { color: var(--ink-3); white-space: nowrap; }

@@ -26,7 +26,8 @@
 .dash-act:last-child { border-bottom: 0; }
 .dash-act .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dash-quick { display: flex; flex-wrap: wrap; gap: 8px; }
-.dash-sync { display: flex; align-items: center; gap: 8px; margin-top: 20px; color: var(--ink-3); font-size: var(--t-small); }
+.dash-onboard { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+.dash-sync { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 20px; color: var(--ink-3); font-size: var(--t-small); }
 .dash-sync a { color: inherit; }
 .dash-welcome { padding: 32px 24px; text-align: center; }
 .dash-welcome h2 { margin-bottom: 6px; }

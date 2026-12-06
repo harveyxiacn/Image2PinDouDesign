@@ -1,5 +1,5 @@
 // 共用界面原语：图标、豆子色块、抽屉/弹层、提示条、哈希路由。各页面只用这些 + styles.css 中的类。
-import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { colorOf } from "../lib/palette";
 
 // ---------- 图标（1.6px 线性，24 栅格） ----------
@@ -27,7 +27,8 @@ const ICONS: Record<string, string> = {
   alert: "M12 9v4M12 17h.01M10.3 4.2 2.6 18a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z",
   chart: "M4 20h16M7 20v-7M12 20V6M17 20v-10",
   sparkle: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z",
-  phone: "M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2"
+  phone: "M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2",
+  volume: "M11 5 6 9H3v6h3l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"
 };
 
 export function Icon({ name, size = 20 }: { name: keyof typeof ICONS | string; size?: number }) {
@@ -102,12 +103,67 @@ export function DiffNumber({ value, format = fmt, className }: { value: number; 
 // 输入框获得焦点时滚进可视区，避免被软键盘挡住。
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-/** 当前打开的弹层栈：Esc / Tab 只交给最上面一个（叠着两层弹层时，Esc 一次只关一层）。 */
-const sheetStack: object[] = [];
+/** 当前打开的弹层栈：Esc / Tab / Android 硬件返回只交给最上面一个（叠着两层弹层时，一次只关一层）。 */
+type SheetEntry = { close: () => void };
+const sheetStack: SheetEntry[] = [];
+
+/** 叠层弹层的 body 滚动锁引用计数：多层弹层依次关闭后才恢复初始 overflow，避免解锁错乱或锁死。 */
+let bodyLockCount = 0;
+let savedBodyOverflow = "";
+export function acquireBodyScrollLock(doc: Document | undefined = typeof document === "undefined" ? undefined : document): void {
+  if (!doc?.body) return;
+  if (bodyLockCount === 0) {
+    savedBodyOverflow = doc.body.style.overflow;
+    doc.body.style.overflow = "hidden";
+  }
+  bodyLockCount += 1;
+}
+export function releaseBodyScrollLock(doc: Document | undefined = typeof document === "undefined" ? undefined : document): void {
+  if (bodyLockCount <= 0) return;
+  bodyLockCount -= 1;
+  if (bodyLockCount === 0 && doc?.body) {
+    doc.body.style.overflow = savedBodyOverflow;
+    savedBodyOverflow = "";
+  }
+}
+export function getBodyScrollLockCount(): number {
+  return bodyLockCount;
+}
+
+/** 关掉栈顶抽屉（供 Android 硬件返回键与单测调用）；返回是否消费了这次返回事件。 */
+export function closeTopSheet(): boolean {
+  const top = sheetStack[sheetStack.length - 1];
+  if (!top) return false;
+  top.close();
+  return true;
+}
+
+type CapacitorAppPlugin = {
+  addListener?: (event: "backButton", cb: () => void) => { remove?: () => void } | Promise<{ remove?: () => void }>;
+  exitApp?: () => void | Promise<void>;
+};
+let capBackBound = false;
+function ensureCapacitorBackListener(): void {
+  if (capBackBound || typeof window === "undefined") return;
+  const appPlugin = (window as unknown as { Capacitor?: { Plugins?: { App?: CapacitorAppPlugin } } }).Capacitor?.Plugins?.App;
+  if (!appPlugin?.addListener) return;
+  capBackBound = true;
+  try {
+    void appPlugin.addListener("backButton", () => {
+      if (closeTopSheet()) return;
+      if (window.history.length > 1) { window.history.back(); return; }
+      void appPlugin.exitApp?.();
+    });
+  } catch {
+    capBackBound = false;
+  }
+}
 
 export function Sheet({ title, onClose, children, footer, wide }: { title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+  const titleId = useId();
   const ref = useRef<HTMLDivElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
+  const backdropDown = useRef(false);
   const [closing, setClosing] = useState(false);
   const closingRef = useRef(false);
   const onCloseRef = useRef(onClose);
@@ -125,8 +181,9 @@ export function Sheet({ title, onClose, children, footer, wide }: { title: React
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const node = ref.current;
-    const me = {};
+    const me: SheetEntry = { close };
     sheetStack.push(me);
+    ensureCapacitorBackListener();
     node?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (sheetStack[sheetStack.length - 1] !== me) return;
@@ -146,12 +203,11 @@ export function Sheet({ title, onClose, children, footer, wide }: { title: React
     };
     document.addEventListener("keydown", onKey);
     node?.addEventListener("focusin", onFocusIn);
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    acquireBodyScrollLock(document);
     return () => {
       document.removeEventListener("keydown", onKey);
       node?.removeEventListener("focusin", onFocusIn);
-      document.body.style.overflow = overflow;
+      releaseBodyScrollLock(document);
       const at = sheetStack.indexOf(me);
       if (at >= 0) sheetStack.splice(at, 1);
       // 焦点回到打开它的控件；那个控件已不在页面上（如被重绘）时回到主内容区，不留在 <body>
@@ -193,17 +249,59 @@ export function Sheet({ title, onClose, children, footer, wide }: { title: React
   };
 
   return (
-    <div ref={backdrop} className={`sheet-backdrop${closing ? " is-closing" : ""}`} onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
-      <div className={`sheet${closing ? " is-closing" : ""}`} role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : undefined} tabIndex={-1} ref={ref} style={wide ? { width: "min(920px, 100%)" } : undefined}>
+    <div
+      ref={backdrop}
+      className={`sheet-backdrop${closing ? " is-closing" : ""}`}
+      onPointerDown={(e) => { backdropDown.current = e.target === e.currentTarget; }}
+      onClick={(e) => {
+        if (backdropDown.current && e.target === e.currentTarget) close();
+        backdropDown.current = false;
+      }}
+    >
+      <div className={`sheet${closing ? " is-closing" : ""}`} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} ref={ref} style={wide ? { width: "min(920px, 100%)" } : undefined}>
         <div className="sheet-head" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}>
           <span className="sheet-grip" aria-hidden="true" />
-          <h3 style={{ flex: 1 }}>{title}</h3>
-          <button className="btn btn-ghost btn-sm" onClick={close} aria-label="关闭"><Icon name="x" /></button>
+          <h3 id={titleId} style={{ flex: 1 }}>{title}</h3>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={close} aria-label="关闭"><Icon name="x" /></button>
         </div>
         <div className="sheet-body">{children}</div>
         {footer ? <div className="sheet-foot">{footer}</div> : null}
       </div>
     </div>
+  );
+}
+
+/** 通用确认抽屉：替代浏览器原生 window.confirm，支持 danger 样式、键盘 Esc 与无障碍焦点管理。 */
+export function ConfirmSheet({
+  title,
+  message,
+  confirmLabel = "确定",
+  cancelLabel = "取消",
+  danger = false,
+  onConfirm,
+  onCancel
+}: {
+  title: string;
+  message: ReactNode;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <Sheet
+      title={title}
+      onClose={onCancel}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onCancel}>{cancelLabel}</button>
+          <button type="button" className={`btn ${danger ? "btn-iron" : "btn-primary"}`} data-confirm-ok onClick={onConfirm}>{confirmLabel}</button>
+        </>
+      }
+    >
+      <div className="stack" style={{ gap: 8 }}>{typeof message === "string" ? <p style={{ whiteSpace: "pre-line" }}>{message}</p> : message}</div>
+    </Sheet>
   );
 }
 
@@ -243,7 +341,7 @@ export function ToastHost() {
       {items.map((t) => (
         <div className={`toast${t.leaving ? " is-leaving" : ""}`} key={t.id}>
           <span>{t.text}</span>
-          {t.action ? <button onClick={() => { t.action!.run(); dismissToast(t.id); }}>{t.action.label}</button> : null}
+          {t.action ? <button type="button" onClick={() => { t.action!.run(); dismissToast(t.id); }}>{t.action.label}</button> : null}
         </div>
       ))}
     </div>
@@ -259,8 +357,73 @@ function readRoute(): Route {
 }
 let currentRoute = readRoute();
 const routeListeners = new Set<() => void>();
+const scrollMemory = new Map<string, number>();
+
+/** 列表/总览类页面返回时恢复原滚动位置；详情/专注页每次进入滚顶。 */
+export function shouldRestoreScroll(path: string): boolean {
+  const head = path.split("/").filter(Boolean)[0] ?? "";
+  return head !== "pattern" && head !== "build" && head !== "print" && head !== "add" && head !== "verify";
+}
+export function recordRouteScroll(path: string, y: number): void {
+  if (shouldRestoreScroll(path)) scrollMemory.set(path, Math.max(0, y));
+}
+export function getSavedRouteScroll(path: string): number | undefined {
+  return shouldRestoreScroll(path) ? scrollMemory.get(path) : undefined;
+}
+export function clearRouteScrollMemory(): void {
+  scrollMemory.clear();
+}
+
+let cancelActiveScrollRestore: (() => void) | null = null;
+
+function restoreScrollPosition(targetY: number) {
+  cancelActiveScrollRestore?.();
+  let stopped = false;
+  let rafId = 0;
+  let observer: MutationObserver | null = null;
+  let timer = 0;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    if (rafId) window.cancelAnimationFrame(rafId);
+    if (timer) window.clearTimeout(timer);
+    observer?.disconnect();
+    window.removeEventListener("wheel", stop);
+    window.removeEventListener("touchstart", stop);
+    if (cancelActiveScrollRestore === stop) cancelActiveScrollRestore = null;
+  };
+  cancelActiveScrollRestore = stop;
+  window.addEventListener("wheel", stop, { passive: true, once: true });
+  window.addEventListener("touchstart", stop, { passive: true, once: true });
+
+  const apply = () => {
+    if (stopped) return;
+    window.scrollTo({ top: targetY, behavior: "auto" });
+    if (Math.abs(window.scrollY - targetY) <= 4) {
+      stop();
+    }
+  };
+  rafId = window.requestAnimationFrame(apply);
+  if (typeof MutationObserver !== "undefined" && document.getElementById("main")) {
+    observer = new MutationObserver(() => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(apply);
+    });
+    observer.observe(document.getElementById("main")!, { childList: true, subtree: true });
+  }
+  timer = window.setTimeout(stop, 1200);
+}
+
 if (typeof window !== "undefined") {
-  window.addEventListener("hashchange", () => { currentRoute = readRoute(); routeListeners.forEach((l) => l()); window.scrollTo(0, 0); });
+  window.addEventListener("hashchange", () => {
+    const prevPath = currentRoute.path;
+    recordRouteScroll(prevPath, window.scrollY);
+    currentRoute = readRoute();
+    routeListeners.forEach((l) => l());
+    const saved = getSavedRouteScroll(currentRoute.path);
+    if (saved !== undefined && saved > 0) restoreScrollPosition(saved);
+    else window.scrollTo(0, 0);
+  });
 }
 export function useRoute(): Route {
   return useSyncExternalStore((l) => { routeListeners.add(l); return () => routeListeners.delete(l); }, () => currentRoute);

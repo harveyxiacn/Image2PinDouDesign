@@ -973,20 +973,20 @@ export function DesignPreview({
       <div className="stage-header">
         <div className="stage-title">
           <h2 id="preview-title">图纸预览与编辑</h2>
-          {design && <span className="stage-file" title={design.fileName}>{design.fileName}</span>}
+          {design && (
+            <div className="stage-subline">
+              <span className="stage-file" title={design.fileName}>{design.fileName}</span>
+              <span className="stage-meta" aria-label="图纸摘要">
+                <span>{designCodes.length.toLocaleString()} 色</span>
+                <span>{totalBeads.toLocaleString()} 颗</span>
+                <span>{originalUrl ? "原图转换" : "本机草稿"}</span>
+              </span>
+            </div>
+          )}
         </div>
-        {design && <span className="badge">{design.boardWidth} x {design.boardHeight}</span>}
+        {design && <span className="badge">{design.boardWidth} × {design.boardHeight}</span>}
         {design && headerActions && <div className="stage-actions">{headerActions}</div>}
       </div>
-
-      {design && (
-        <ol className="pipeline-strip" aria-label="生成步骤">
-          <li><span>原图</span><small>{originalUrl ? "已裁剪主体" : "本机草稿"}</small></li>
-          <li><span>像素化</span><small>{design.boardWidth} × {design.boardHeight} 格</small></li>
-          <li><span>匹配色号</span><small>{designCodes.length} 种 MARD 色</small></li>
-          <li><span>用豆</span><small>{totalBeads} 颗</small></li>
-        </ol>
-      )}
 
       {design ? (
         <div className="preview-stage">
@@ -1049,12 +1049,6 @@ export function DesignPreview({
                 {(mode === "paint" || mode === "pick" || mode === "fill") && (
                   <div className="workbench-detail">
                     <span className="workbench-swatch" style={{ backgroundColor: paintColor?.hex ?? "#000" }} />
-                    <ColorPickerPopover
-                      palette={palette}
-                      value={paintCode}
-                      usedCounts={design.colorCounts}
-                      onChange={setPaintCode}
-                    />
                     <label>
                       <span>{mode === "pick" ? "当前取色" : "绘制色号"}</span>
                       <select aria-label="绘制色号" value={paintCode} onChange={(event) => setPaintCode(event.target.value)}>
@@ -1063,6 +1057,12 @@ export function DesignPreview({
                         ))}
                       </select>
                     </label>
+                    <ColorPickerPopover
+                      palette={palette}
+                      value={paintCode}
+                      usedCounts={design.colorCounts}
+                      onChange={setPaintCode}
+                    />
                     <small>{mode === "pick"
                       ? "点图纸中的颜色后自动切回画笔。"
                       : mode === "fill"
@@ -1165,12 +1165,12 @@ export function DesignPreview({
                       </select>
                     </label>
                     <div className="build-progress-copy">
-                      <strong>{focusCode} {activeTile ? "本板" : ""}剩余 {buildProgress.remaining} 颗</strong>
-                      <span>{buildProgress.completed} / {buildProgress.total}</span>
+                      <strong>{focusCode} {activeTile ? "本板" : ""}剩余 {buildProgress.remaining.toLocaleString()} 颗</strong>
+                      <span>{buildProgress.completed.toLocaleString()} / {buildProgress.total.toLocaleString()}</span>
                     </div>
                     <progress value={buildProgress.completed} max={Math.max(1, buildProgress.total)} aria-label={`${focusCode} 制作进度`} />
                     <small className="build-overall">
-                      {activeTile ? "本板" : "整张图"}全部颜色已完成 {regionProgress.completed} / {regionProgress.total} 颗
+                      {activeTile ? "本板" : "整张图"}全部颜色已完成 {regionProgress.completed.toLocaleString()} / {regionProgress.total.toLocaleString()} 颗
                       {regionProgress.total > 0 ? `（${Math.round((regionProgress.completed / regionProgress.total) * 100)}%）` : ""}
                     </small>
                     <div className="workbench-actions">
@@ -1333,18 +1333,21 @@ export function DesignPreview({
                       ? `5mm 豆约 ${sizeStandard.width} × ${sizeStandard.height} cm`
                       : `2.6mm 豆约 ${sizeMini.width} × ${sizeMini.height} cm`}
                   >
-                    成品约 {beadPitchMm === 2.6 ? `${sizeMini.width} × ${sizeMini.height}` : `${sizeStandard.width} × ${sizeStandard.height}`} cm（
-                    {onBeadPitchChange ? (
-                      <button
-                        type="button"
-                        className="link-button"
-                        onClick={() => onBeadPitchChange(beadPitchMm === 2.6 ? 5 : 2.6)}
-                        title={`点击切换为 ${beadPitchMm === 2.6 ? "5" : "2.6"}mm 豆尺寸`}
-                      >
-                        {beadPitchMm}mm 豆
-                      </button>
-                    ) : `${beadPitchMm}mm 豆`}
-                    ）
+                    成品约 {beadPitchMm === 2.6 ? `${sizeMini.width} × ${sizeMini.height}` : `${sizeStandard.width} × ${sizeStandard.height}`} cm
+                    <span className="inline-nowrap">
+                      （
+                      {onBeadPitchChange ? (
+                        <button
+                          type="button"
+                          className="inline-link"
+                          onClick={() => onBeadPitchChange(beadPitchMm === 2.6 ? 5 : 2.6)}
+                          title={`点击切换为 ${beadPitchMm === 2.6 ? "5" : "2.6"}mm 豆尺寸`}
+                        >
+                          {beadPitchMm}mm 豆
+                        </button>
+                      ) : `${beadPitchMm}mm 豆`}
+                      ）
+                    </span>
                   </span>
                 )}
               </figcaption>

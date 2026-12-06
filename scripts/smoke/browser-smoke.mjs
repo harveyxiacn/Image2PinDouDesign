@@ -235,7 +235,7 @@ try {
   await shot("04-inspector-size", ".inspector");
   const state = await evaluate(`({ summary: document.querySelector('.board-summary')?.textContent, badge: document.querySelector('.preview-panel .badge')?.textContent })`);
   console.log("state", JSON.stringify(state));
-  await step("board size 58x58", () => state.badge === "58 x 58");
+  await step("board size 58x58", () => state.badge === "58 × 58");
 
   await step("build mode board navigation", async () => {
     await click("开始编辑图纸");
@@ -319,7 +319,7 @@ try {
     await sleep(800);
     const badge = await evaluate("document.querySelector('.preview-panel .badge')?.textContent");
     console.log("import", before, badge);
-    return badge === "3 x 2";
+    return badge === "3 × 2";
   });
 
   await step("tab 颜色", () => click("颜色", "[role=tab]"));

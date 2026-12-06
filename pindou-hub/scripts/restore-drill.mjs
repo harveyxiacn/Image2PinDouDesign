@@ -295,7 +295,13 @@ async function fillAndPair(dev, hub, label) {
   const formShown = await dev.eval(`!!document.querySelector('input[placeholder="192.168.1.20:8787"]')`);
   if (!formShown) {
     await dev.clickText("断开");
-    await sleep(500);
+    await sleep(300);
+    const hasConfirm = await dev.eval(`!![...document.querySelectorAll('.sheet button')].find((b) => b.textContent?.trim() === '确定断开')`);
+    if (hasConfirm) {
+      await dev.clickText("确定断开");
+      await sleep(300);
+    }
+    await sleep(200);
   }
   await dev.eval(`(() => {
     const set = (el, v) => { const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; d.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); };

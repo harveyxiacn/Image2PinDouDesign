@@ -201,13 +201,15 @@ export default function App() {
           <div>拼豆仓<small>图纸 · 豆盒 · 采购</small></div>
         </div>
         <a className="btn btn-iron rail-add" href="#/add"><Icon name="plus" />添加图纸</a>
-        {NAV.map((item) => (
-          <a key={item.href} className="nav-link" href={item.href} aria-current={item.match(path) ? "page" : undefined}>
-            <Icon name={item.icon} />
-            <span>{item.label}</span>
-            {item.href === "#/gallery" && planned ? <span className="count num">{planned} 计划</span> : null}
-          </a>
-        ))}
+        <div className="rail-nav">
+          {NAV.map((item) => (
+            <a key={item.href} className="nav-link" href={item.href} aria-current={item.match(path) ? "page" : undefined}>
+              <Icon name={item.icon} />
+              <span>{item.label}</span>
+              {item.href === "#/gallery" && planned ? <span className="count num">{planned} 计划</span> : null}
+            </a>
+          ))}
+        </div>
         <div className="rail-foot">
           <button type="button" className="nav-link kb-open" onClick={() => setHelp(true)} title="键盘快捷键（?）" aria-keyshortcuts="?" data-shortcut-open>
             <kbd>?</kbd><span>键盘快捷键</span>
@@ -227,7 +229,7 @@ export default function App() {
       <nav className="tabbar" aria-label="主导航">
         <a href="#/" aria-current={NAV[0].match(path) ? "page" : undefined}><Icon name="home" />总览</a>
         <a href="#/gallery" aria-current={NAV[1].match(path) ? "page" : undefined}><Icon name="gallery" />图库</a>
-        <a href="#/add" className="tab-add" aria-label="添加图纸"><span className="plus"><Icon name="plus" /></span></a>
+        <a href="#/add" className="tab-add" aria-label="添加图纸" aria-current={path.startsWith("/add") ? "page" : undefined}><span className="plus"><Icon name="plus" /></span></a>
         <a href="#/inventory" aria-current={NAV[2].match(path) ? "page" : undefined}><Icon name="box" />库存</a>
         <a href="#/shopping" aria-current={NAV[3].match(path) ? "page" : undefined}><Icon name="cart" />采购</a>
         <button type="button" className="tab-more" aria-haspopup="dialog" aria-current={moreMatch(path) ? "page" : undefined} onClick={() => setMore(true)}><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="18.5" cy="12" r="1.7" /></svg>更多</button>

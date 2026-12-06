@@ -248,6 +248,14 @@ echo "$html" | grep -oE '/assets/[A-Za-z0-9._-]+\.(js|css)' | sort -u
 - **修复**：`RecognizePanel` 的 `nonLegendCodes` `useMemo` 原先在「未选图」提前 return 之后，选图后触发 React #310；已移到 hook 区。冒烟脚本补充擦除水印、体检/估算与成本面板检查。
 - **验证**：根项目 `tsc -b` 通过、`npm test` **30 文件 / 338 例**、`npm run build` 通过；Chrome headless 冒烟 31 项全过、零 console/page error。拼豆仓 `tsc -p web/tsconfig.json --noEmit` 通过、`npm test` **66 文件 / 748 例**、`npm run build` 通过。
 
+## 5.12 2026-12-06 · 豆仓印刷页脚识别引擎 + 工坊与豆仓双端 UI/UX 全面优化
+
+- **拼豆仓识别引擎**：新增 `captionedFooter.ts`、`titleCheckedLegend.ts`、`mard221Footer.ts`、`roundedFooterDigits.ts`、`footerCellEvidence.ts` 等模块，结合标题/规格栏印刷总数、单点色差与相邻项换序全局单调 DP 门禁以及格内重复文字证据，实现 5 张小红书新样张在浏览器实际上传入口 60/60 色号与数量全部准确，62 张历史图零回归；`eval-recognition.mjs` 增加整张逐色一致率与多报色号统计；补充 `recognize-upload-legends.test.ts` 与 `roundedFooterDigits.test.ts`。
+- **拼豆图纸工坊 UI/UX**：修复 `StatsTable` 跨品牌对照列误隐藏（`.col-hex`）、顶栏步骤高亮、`ColorPickerPopover` 裁切与键盘/外部关闭、`CropDialog` 视口固定遮罩与焦点陷阱、`900px` 断点断层、3 处 `select` 箭头压文字与触屏滑块粗灰条；提升主按钮对比度至 WCAG AA（`--brand-fill: #c94426`），精简画布顶部元信息、色卡新增 A–M 筛选、欢迎页补充像素预览与 `Ctrl+V` 提示、`BeadPreviewCanvas` 暖灰底板、`ShortcutHelp` 键帽/手势区分与 `@media print` 适配 v3。
+- **拼豆仓 UI/UX**：修复图库 390px 多选条溢出与全局 `.page-head` 泄漏、首页冷启动 `.dash-onboard` 缺失、快速批量盘点无效变量与表头吸顶、`BeadBox` 缺货角标遮挡色号；加固 `Sheet`（`aria-labelledby`、防误关、引用计数滚锁、异步列表滚动记忆、矮屏侧栏滚动）并封装 `ConfirmSheet` 替换全部 9 处页面原生 `window.confirm`（同步兼容 `restore-drill.mjs`）；解耦「复制采购文本」静默建单；收敛 `--iron` 语义、库存栏吸顶避让 `--safe-top`、`CodeSheet` 表单回车提交与折叠、390px Toast 宽度、动态 `theme-color` 与线性图标。
+- **独立跨模型审查**：由本地独立会话（Claude Sonnet 5.5）执行只读审查，0 项高风险阻塞，确认识别引擎与 UI 改动边界清晰无污染；全部 7 项中风险与关键低风险建议均已修复并复测。
+- **验证**：工坊 `npm run build` 通过、`npm run test` **36 文件 / 392 例全过**；拼豆仓 `npm run build` 通过、`npm run test` **82 文件 / 866 例全过**、`npm run test:server` **13 例全过**。
+
 ## 6. 发布记录汇总
 
 | # | 时间（本地） | 对应 commit | 服务器备份目录 | 结果 |
@@ -272,3 +280,4 @@ echo "$html" | grep -oE '/assets/[A-Za-z0-9._-]+\.(js|css)' | sort -u
 | 2026-08-03（裁剪像素画智能尺寸修复） | 11 | 166 | + 基础周期优先 / 7.5px 半周期恢复 / 推荐分类一致性 / 尺寸说明 |
 | 2026-09-07（精细角色，本地） | 14 | 181 | + 多尺寸/轮廓/特征色/错相采样 / 独立图纸与取消 / 完整图纸导出预算 |
 | 2026-12-03（水印擦除 / 体检 / 估算 / 成本） | 30 | 338 | + source-cleanup(6) / pattern-health(8) / pattern-tools(2) / crop-dialog 擦除提交；拼豆仓 66 文件 748 例（含 patternCost 3 例） |
+| 2026-12-06（识别引擎 + 双端 UI/UX 全面优化） | 36 | 392 | + ui-upgrades(5) 等；拼豆仓前端 82 文件 866 例（含 recognize-upload-legends / roundedFooterDigits / ui-ux-polish）+ 服务端 13 例 |

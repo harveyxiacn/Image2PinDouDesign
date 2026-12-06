@@ -197,8 +197,8 @@ export default function PerspectiveModal({ url, pixels, fileName, onApply, onClo
             >
               <polygon
                 points={polyPoints}
-                fill="rgba(59, 130, 246, 0.14)"
-                stroke="#2563eb"
+                fill="var(--iron-wash)"
+                stroke="var(--iron)"
                 strokeWidth={strokeW}
                 strokeLinejoin="round"
               />
@@ -209,7 +209,7 @@ export default function PerspectiveModal({ url, pixels, fileName, onApply, onClo
                   y1={l.y1}
                   x2={l.x2}
                   y2={l.y2}
-                  stroke="rgba(37, 99, 235, 0.55)"
+                  stroke="color-mix(in srgb, var(--iron) 55%, transparent)"
                   strokeWidth={Math.max(1, strokeW * 0.6)}
                   strokeDasharray={`${strokeW * 3} ${strokeW * 2}`}
                 />
@@ -245,16 +245,16 @@ export default function PerspectiveModal({ url, pixels, fileName, onApply, onClo
               >
                 <span
                   style={{
-                    width: 22,
-                    height: 22,
+                    width: 24,
+                    height: 24,
                     borderRadius: "50%",
-                    background: activeIdx === i ? "#1d4ed8" : "#2563eb",
-                    border: "2.5px solid #ffffff",
-                    boxShadow: "0 2px 6px rgba(0,0,0,0.38)",
+                    background: activeIdx === i ? "var(--iron-ink)" : "var(--iron)",
+                    border: "2.5px solid var(--paper-lift)",
+                    boxShadow: "0 0 0 1px var(--ink)",
                     color: "#ffffff",
                     fontSize: 11,
                     fontWeight: 700,
-                    lineHeight: "17px",
+                    lineHeight: "19px",
                     textAlign: "center",
                     pointerEvents: "none"
                   }}

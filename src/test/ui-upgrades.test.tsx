@@ -2,8 +2,12 @@
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { ColorPickerPopover } from "../components/ColorPickerPopover";
 import { CropDialog } from "../components/CropDialog";
 import { DesignPreview } from "../components/DesignPreview";
+import { ErrorBoundary } from "../components/ErrorBoundary";
+import { PalettePanel } from "../components/PalettePanel";
+import { ShortcutHelp } from "../components/ShortcutHelp";
 import { StatsTable } from "../components/StatsTable";
 import { MARD_PALETTE } from "../domain/palette";
 import type { BeadDesign, PixelSource } from "../domain/types";
@@ -175,5 +179,191 @@ describe("UI upgrades", () => {
     expect(matting.edits.remove).toHaveLength(1);
     expect(matting.edits.remove[0].x).toBeCloseTo(110, 1);
     expect(matting.edits.remove[0].y).toBeCloseTo(30, 1);
+  });
+
+  it("marks only the HEX column with col-hex so brand comparison stays visible, and formats counts with col-num", () => {
+    const { container } = render(
+      <StatsTable
+        title="当前图纸用豆"
+        counts={{ H7: 1250, H1: 8 }}
+        palette={MARD_PALETTE}
+        ownedCounts={{ H7: 200, H1: 8 }}
+        shortfall={{ H7: 1050, H1: 0 }}
+        onOwnedChange={vi.fn()}
+      />
+    );
+
+    const select = screen.getByLabelText("当前图纸用豆色卡对照");
+    fireEvent.change(select, { target: { value: "perler" } });
+
+    const compareHeader = screen.getByRole("columnheader", { name: "对照色号" });
+    const hexHeader = screen.getByRole("columnheader", { name: "HEX" });
+    const countHeader = screen.getByRole("columnheader", { name: "数量" });
+
+    expect(compareHeader).not.toHaveClass("col-hex");
+    expect(hexHeader).toHaveClass("col-hex");
+    expect(countHeader).toHaveClass("col-num");
+
+    // 确认只有 HEX 列带 col-hex，对照列不会被窄栏隐藏规则误隐藏
+    const hexCells = container.querySelectorAll("tbody td.col-hex");
+    expect(hexCells).toHaveLength(2);
+    expect(container.querySelectorAll("tbody td.brand-match-cell")).toHaveLength(2);
+    for (const cell of container.querySelectorAll("tbody td.brand-match-cell")) {
+      expect(cell).not.toHaveClass("col-hex");
+    }
+
+    // 千分位格式化
+    expect(screen.getByText("1,250")).toBeInTheDocument();
+    expect(screen.getByText("1,050")).toBeInTheDocument();
+  });
+
+  it("handles focus, Escape, outside pointerdown, and swatch selection in ColorPickerPopover", () => {
+    const onChange = vi.fn();
+    render(
+      <div>
+        <ColorPickerPopover
+          palette={MARD_PALETTE}
+          value="H7"
+          usedCounts={{ H7: 6, A4: 3 }}
+          onChange={onChange}
+        />
+        <button type="button">外部按钮</button>
+      </div>
+    );
+
+    const trigger = screen.getByRole("button", { name: /色板挑选/ });
+    fireEvent.click(trigger);
+
+    // 打开后自动聚焦搜索框
+    const search = screen.getByRole("searchbox", { name: "搜索色号或名称" });
+    expect(document.activeElement).toBe(search);
+
+    // 按 Escape 收起并将焦点归还触发按钮
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "拼豆色板选择器" })).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(trigger);
+
+    // 再次打开后点击外部区域（pointerdown）收起
+    fireEvent.click(trigger);
+    expect(screen.getByRole("dialog", { name: "拼豆色板选择器" })).toBeInTheDocument();
+    fireEvent.pointerDown(screen.getByRole("button", { name: "外部按钮" }));
+    expect(screen.queryByRole("dialog", { name: "拼豆色板选择器" })).not.toBeInTheDocument();
+
+    // 选择色块后触发 onChange、收起并归还焦点
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("button", { name: /A4/ }));
+    expect(onChange).toHaveBeenCalledWith("A4");
+    expect(screen.queryByRole("dialog", { name: "拼豆色板选择器" })).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("keeps CropDialog busy overlay visible on cleanup step, locks body scroll, and guards Escape when busy", () => {
+    mockCanvas();
+    const onCancel = vi.fn();
+    const { rerender, unmount } = render(
+      <CropDialog
+        previewUrl="data:image/png;base64,AA=="
+        source={makeSolidWithSubject(80, 60)}
+        title="超长文件名测试.png"
+        fitMode="contain"
+        targetAspect={1}
+        busy={false}
+        progress={null}
+        onCancel={onCancel}
+        onSubmit={vi.fn()}
+      />
+    );
+
+    // 标题通过 aria-labelledby 关联且锁定 body 滚动
+    const dialog = screen.getByRole("dialog", { name: "超长文件名测试.png" });
+    expect(dialog).toHaveAttribute("aria-labelledby");
+    expect(document.body.style.overflow).toBe("hidden");
+
+    // 切到「3. 擦除水印」步骤并进入 busy 状态，进度遮罩仍挂在 modal 顶层可见
+    fireEvent.click(screen.getByRole("button", { name: "3. 擦除水印" }));
+    rerender(
+      <CropDialog
+        previewUrl="data:image/png;base64,AA=="
+        source={makeSolidWithSubject(80, 60)}
+        title="超长文件名测试.png"
+        fitMode="contain"
+        targetAspect={1}
+        busy={true}
+        progress={{ stage: "model", ratio: 0.65 }}
+        onCancel={onCancel}
+        onSubmit={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole("progressbar", { name: "去背景进度" })).toHaveAttribute("aria-valuenow", "65");
+    expect(screen.getByText(/65%/)).toBeInTheDocument();
+
+    // busy 时按 Esc 不会误关闭
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onCancel).not.toHaveBeenCalled();
+
+    // 非 busy 时按 Esc 关闭
+    rerender(
+      <CropDialog
+        previewUrl="data:image/png;base64,AA=="
+        source={makeSolidWithSubject(80, 60)}
+        title="超长文件名测试.png"
+        fitMode="contain"
+        targetAspect={1}
+        busy={false}
+        progress={null}
+        onCancel={onCancel}
+        onSubmit={vi.fn()}
+      />
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onCancel).toHaveBeenCalledOnce();
+
+    // 卸载后还原 body overflow
+    unmount();
+    expect(document.body.style.overflow).toBe("");
+  });
+
+  it("renders <kbd> keycaps in ShortcutHelp and supports series filtering in PalettePanel", () => {
+    const { container } = render(<ShortcutHelp />);
+    const kbds = Array.from(container.querySelectorAll("dt kbd")).map((el) => el.textContent);
+    expect(kbds).toContain("Ctrl");
+    expect(kbds).toContain("V");
+    expect(kbds).toContain("Esc");
+    expect(kbds).toContain("?");
+
+    render(
+      <PalettePanel
+        embedded
+        palette={MARD_PALETTE}
+        restrictEnabled={false}
+        ownedCounts={{}}
+        currentDesignCodes={new Set(["A4", "H7"])}
+        onChange={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "A系" }));
+    const aOptions = screen.getAllByRole("option");
+    expect(aOptions.length).toBeGreaterThan(0);
+    expect(aOptions.every((el) => el.textContent?.includes("A"))).toBe(true);
+
+    fireEvent.click(screen.getByRole("tab", { name: /已用/ }));
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+  });
+
+  it("links ErrorBoundary fallback action to #main instead of broken #upload-title", () => {
+    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const Boom = () => {
+      throw new Error("boom");
+    };
+    render(
+      <ErrorBoundary>
+        <Boom />
+      </ErrorBoundary>
+    );
+    const link = screen.getByRole("link", { name: "返回主页" });
+    expect(link).toHaveAttribute("href", "#main");
+    consoleSpy.mockRestore();
   });
 });

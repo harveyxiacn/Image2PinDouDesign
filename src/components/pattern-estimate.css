@@ -3,9 +3,9 @@
   display: grid;
   gap: 10px;
   padding: 14px;
-  border: 1px solid #dbe4f0;
+  border: 1px solid var(--line, #e2ded6);
   border-radius: 16px;
-  background: #f6f9fd;
+  background: var(--surface-sunken, #f6f3ee);
 }
 
 .pattern-estimate-head {
@@ -14,7 +14,7 @@
 }
 
 .pattern-estimate-head strong {
-  color: var(--accent);
+  color: var(--brand-dark, #293241);
 }
 
 .pattern-estimate-head small,
@@ -38,7 +38,7 @@
   padding: 10px 11px;
   border-radius: 12px;
   background: #fff;
-  border: 1px solid #e5ecf5;
+  border: 1px solid var(--line, #e2ded6);
 }
 
 .pattern-estimate-tile span {
@@ -62,8 +62,8 @@
 }
 
 .pattern-estimate-note {
-  padding-top: 2px;
-  border-top: 1px dashed #dbe4f0;
+  padding-top: 4px;
+  border-top: 1px dashed var(--line-strong, #d6d0c4);
 }
 
 @media (max-width: 380px) {

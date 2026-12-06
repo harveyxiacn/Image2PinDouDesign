@@ -86,44 +86,53 @@ export function CodeSheet({ code, onClose }: { code: string; onClose: () => void
       </div>
 
       <div className="sk-quick" style={{ marginTop: 14 }}>
-        {[100, 500, 1000, -100].map((d) => <button key={d} className="btn" onClick={() => quick(d)}>{d > 0 ? `+${d}` : `−${-d}`}</button>)}
+        {[100, 500, 1000, -100].map((d) => (
+          <button
+            key={d}
+            type="button"
+            className={`btn${d < 0 ? " sk-quick-neg" : ""}`}
+            onClick={() => void quick(d)}
+          >
+            {d > 0 ? `+${d}` : `−${-d}`}
+          </button>
+        ))}
       </div>
 
-      <ColorData code={code} stats={stats} names={sellerNames} />
-
-      <div className="sk-sec">
+      <form className="sk-sec" onSubmit={(e) => { e.preventDefault(); if (actual !== "") void stocktake(); }}>
         <span className="label">盘点（数一数盒里实际有多少）</span>
         <div className="sk-inline">
           <label className="field"><span className="sr-only">实际数量</span><input className="input num" type="number" inputMode="numeric" min={0} value={actual} onChange={(e) => setActual(e.target.value)} placeholder={`实际数量（现记 ${have}）`} /></label>
-          <button className="btn" disabled={actual === ""} onClick={stocktake}>确认盘点</button>
+          <button type="submit" className="btn" disabled={actual === ""}>确认盘点</button>
         </div>
-      </div>
+      </form>
 
-      <div className="sk-sec">
+      <form className="sk-sec" onSubmit={(e) => { e.preventDefault(); if (Number(buyQty) > 0) void buy(); }}>
         <span className="label">入库</span>
         <div className="sk-inline">
           <label className="field"><span>数量</span><input className="input num" type="number" inputMode="numeric" min={0} value={buyQty} onChange={(e) => setBuyQty(e.target.value)} /></label>
           <label className="field"><span>这次花了多少钱（元，选填）</span><input className="input num" type="number" inputMode="decimal" min={0} step="0.01" value={paid} onChange={(e) => setPaid(e.target.value)} placeholder="买这些一共付了多少" data-buy-paid /></label>
           <SellerPick value={sellerId} onChange={setPickedSeller} />
-          <button className="btn btn-primary" disabled={!(Number(buyQty) > 0)} onClick={buy}>入库</button>
+          <button type="submit" className="btn btn-primary" disabled={!(Number(buyQty) > 0)}>入库</button>
         </div>
         <div className="sk-packs" role="group" aria-label="按包装加数量">
           {[500, 1200, 4000].map((n) => <button key={n} type="button" className="btn btn-sm" data-pack={n} onClick={() => setBuyQty(String(qtyNow + n))}>+{fmt(n)} 颗一包</button>)}
           {qtyNow > 0 ? <button type="button" className="btn btn-ghost btn-sm" onClick={() => setBuyQty("")}>清空数量</button> : null}
         </div>
         {derived ? <p className="meta sk-derive" role="status" data-buy-derived>{derived}（每颗 ¥{(paidFen! / 100 / qtyNow).toPrecision(3)}），统计里按这个价格算。</p> : null}
-      </div>
+      </form>
 
-      <div className="sk-sec">
+      <form className="sk-sec" onSubmit={(e) => { e.preventDefault(); void saveMin(); }}>
         <span className="label">最低库存（低于它就提醒补货）</span>
         <div className="sk-inline">
           <label className="field"><span className="sr-only">最低库存</span><input className="input num" type="number" inputMode="numeric" min={0} value={min} onChange={(e) => setMin(e.target.value)} placeholder={`默认 ${data.prefs.lowStock}`} /></label>
-          <button className="btn" onClick={saveMin}>保存</button>
+          <button type="submit" className="btn">保存</button>
         </div>
-      </div>
+      </form>
 
-      <div className="sk-sec">
-        <span className="label">用到它的图纸</span>
+      <ColorData code={code} stats={stats} names={sellerNames} />
+
+      <details className="sk-sec sk-fold" open={using.length > 0 && using.length <= 3 ? true : undefined}>
+        <summary><span className="label">用到它的图纸</span><span className="meta num">{using.length} 张</span></summary>
         {using.length ? (
           <div className="sk-list">
             {using.map((p) => (
@@ -135,10 +144,10 @@ export function CodeSheet({ code, onClose }: { code: string; onClose: () => void
             ))}
           </div>
         ) : <p className="meta">暂时没有计划中的图纸用到这个色号。</p>}
-      </div>
+      </details>
 
-      <div className="sk-sec">
-        <span className="label">最近记录</span>
+      <details className="sk-sec sk-fold">
+        <summary><span className="label">最近记录</span><span className="meta num">{recent.length} 条</span></summary>
         {recent.length ? (
           <div className="sk-list">
             {recent.map((t) => (
@@ -151,8 +160,8 @@ export function CodeSheet({ code, onClose }: { code: string; onClose: () => void
             ))}
           </div>
         ) : <p className="meta">还没有这个色号的记录。</p>}
-        <button className="btn btn-ghost btn-sm" style={{ marginTop: 8 }} onClick={() => { onClose(); navigate(`/history?code=${code}`); }}>查看全部记录</button>
-      </div>
+        <button type="button" className="btn btn-ghost btn-sm" style={{ marginTop: 8 }} onClick={() => { onClose(); navigate(`/history?code=${code}`); }}>查看全部记录</button>
+      </details>
     </Sheet>
   );
 }

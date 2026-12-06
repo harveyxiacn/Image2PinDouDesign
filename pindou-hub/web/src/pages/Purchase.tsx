@@ -10,7 +10,7 @@ import { subtractTransit } from "../lib/orders";
 import { totalOf } from "../lib/model";
 import { SellerSheet, sellerSummary, saveSellerPatch } from "../components/sellers/SellerSheet";
 import { currentSeller, listSellers, selectSeller } from "../lib/sellers";
-import { recordPlacedOrder, useTransit } from "../components/orders/store";
+import { cancelOne, recordPlacedOrder, useTransit } from "../components/orders/store";
 import { TransitNote } from "../components/orders/TransitNote";
 import {
   PURCHASE_OFFERS, PURCHASE_PREFER_LABEL, applyPlanToEdits, buildPurchasePlans, compareSellers, formatMoney, formatPlanPacks, formatPurchaseText, groupSupplements,
@@ -45,7 +45,7 @@ function ShipLine({ plan }: { plan: PurchasePlan }) {
   );
 }
 
-function SupplementDetail({ plan, price1200, href, onCopy }: { plan: PurchasePlan; price1200: number; href: string; onCopy: (plan: PurchasePlan) => void }) {
+function SupplementDetail({ plan, price1200, href, onCopy, onPlaceOrder }: { plan: PurchasePlan; price1200: number; href: string; onCopy: (plan: PurchasePlan) => void; onPlaceOrder: (plan: PurchasePlan) => void }) {
   const groups = groupSupplements(plan, price1200);
   const copy = () => onCopy(plan);
   return (
@@ -82,6 +82,7 @@ function SupplementDetail({ plan, price1200, href, onCopy }: { plan: PurchasePla
         <ShipLine plan={plan} />
         <div className="row purchase-detail-actions">
           <button type="button" className="btn btn-sm" onClick={copy}>复制采购清单</button>
+          <button type="button" className="btn btn-sm" onClick={() => onPlaceOrder(plan)}>记为在途订单</button>
           <a className="btn btn-sm" href={href}>应用此方案</a>
         </div>
       </div>
@@ -159,13 +160,17 @@ export default function Purchase() {
   const reason = recommendationReason(plans, prefer);
   const narrowed = useMemo(() => narrowedCodes(planNeed, seller), [planNeed, seller]);
   const leftover = recommended ? leftoverBreakdown(recommended) : null;
-  // 复制采购清单的同时保存下单快照：入库时可以按“当时下的单”核对
+  const placePlanOrder = async (plan: PurchasePlan) => {
+    const items = Object.entries(applyPlanToEdits(plan)).map(([code, qty]) => ({ code, qty }));
+    try {
+      const id = await recordPlacedOrder({ items, planId: plan.id, cost: plan.totalCost, seller: seller.builtin ? undefined : seller.name, sellerId: seller.id });
+      toast(id ? "已记为在途订单" : "没有可登记的色号", id ? { label: "撤销", run: () => { void cancelOne(id, true); } } : undefined);
+    } catch { toast("订单没登记成功，到货时请在采购清单里手动记一张"); }
+  };
   const copyPlan = async (plan: PurchasePlan) => {
     const ok = await copyText(formatPurchaseText(plan, price1200, seller.name));
-    toast(ok ? "已复制采购清单" : "复制失败，请手动选择文字");
-    if (!ok) return;
-    const items = Object.entries(applyPlanToEdits(plan)).map(([code, qty]) => ({ code, qty }));
-    try { await recordPlacedOrder({ items, planId: plan.id, cost: plan.totalCost, seller: seller.builtin ? undefined : seller.name, sellerId: seller.id }); } catch { toast("订单没登记成功，到货时请在采购清单里手动记一张"); }
+    if (!ok) { toast("复制失败，请手动选择文字"); return; }
+    toast("已复制采购清单", { label: "记为在途订单", run: () => { void placePlanOrder(plan); } });
   };
   const featured = [recommended, best, leastWaste].filter((p, i, arr) => p && arr.findIndex((x) => x?.id === p.id) === i);
   const set221 = plans.find((p) => p.id === "plan-set221-185") ?? (seller.builtin ? best : plans.find((p) => p.setOffer));
@@ -273,7 +278,8 @@ export default function Purchase() {
               ) : null}
               <div className="row purchase-reco-actions">
                 <a className="btn btn-iron" href={shoppingHref(recommended.id)}>应用推荐方案<Icon name="chevron" /></a>
-                <button type="button" className="btn" onClick={() => copyPlan(recommended)}>复制采购清单</button>
+                <button type="button" className="btn" onClick={() => void copyPlan(recommended)}>复制采购清单</button>
+                <button type="button" className="btn" onClick={() => void placePlanOrder(recommended)}>记为在途订单</button>
               </div>
             </section>
           ) : null}
@@ -284,7 +290,7 @@ export default function Purchase() {
                 <article className="panel purchase-card" key={plan.id}>
                   <span className="purchase-card-tags"><Badges plan={plan} /></span>
                   <h3>{plan.name}</h3>
-                  <div className="purchase-price">{formatMoney(plan.totalCost)}</div>
+                  <div className="purchase-price num">{formatMoney(plan.totalCost)}</div>
                   <p className="meta">总颗数 {fmt(plan.totalBeads)} · 浪费 {pct(plan.wastePct)}（{fmt(plan.wasteBeads)} 颗）{plan.missing.length ? ` · 缺 ${plan.missing.length} 色` : ""}</p>
                   <a className="btn" href={shoppingHref(plan.id)}>应用此方案<Icon name="chevron" /></a>
                 </article>
@@ -293,8 +299,9 @@ export default function Purchase() {
           ) : null}
 
           {quotes.length > 1 ? (
-            <section className="panel panel-pad seller-compare" aria-label="卖家对比" data-seller-compare>
+            <section className="panel seller-compare" aria-label="卖家对比" data-seller-compare>
               <div className="panel-head"><h3>各卖家的最低总价</h3><span className="meta">同一份采购清单，每个卖家最省钱的方案，含运费。</span></div>
+              <div className="panel-pad">
               <ol>
                 {quotes.map((q, i) => {
                   const diff = q.total - (plans.find((p) => p.cheapest)?.totalCost ?? q.total);
@@ -315,6 +322,7 @@ export default function Purchase() {
                   );
                 })}
               </ol>
+              </div>
             </section>
           ) : null}
 
@@ -344,16 +352,18 @@ export default function Purchase() {
 
           <section className="purchase-section" aria-label="补充包明细">
             <div className="panel-head"><h3>补充包明细：每个色号买什么规格</h3><span className="meta">展开看色号 × 规格 × 包数；带“最少包数”的规格（如 500 颗装满 10 包才能指定色号），不足时会自动改买别的规格或补满。</span></div>
-            {plans.map((plan) => <SupplementDetail key={plan.id} plan={plan} price1200={price1200} href={shoppingHref(plan.id)} onCopy={copyPlan} />)}
+            {plans.map((plan) => <SupplementDetail key={plan.id} plan={plan} price1200={price1200} href={shoppingHref(plan.id)} onCopy={copyPlan} onPlaceOrder={placePlanOrder} />)}
           </section>
 
           {set221?.missing.length ? (
-            <section className="panel panel-pad purchase-section">
+            <section className="panel purchase-section">
               <div className="panel-head"><h3>{set221.setColors ?? 221} 套装缺口（{set221.missing.length} 色）</h3><span className="meta">这一组是覆盖价值最低的最优解；实际以下单时套装色表为准。</span></div>
-              <div className="purchase-missing">
-                {set221.missing.map((code) => <span className="chip purchase-chip" key={code}><Bead code={code} size={16} /><span className="code">{code}</span></span>)}
+              <div className="panel-pad stack">
+                <div className="purchase-missing">
+                  {set221.missing.map((code) => <span className="chip purchase-chip" key={code}><Bead code={code} size={16} /><span className="code">{code}</span></span>)}
+                </div>
+                <p className="meta num">补充包合计 {formatMoney(set221.singlesCost)}，其中这 {set221.missing.length} 个缺口约 {formatMoney(set221.items.filter((i) => !i.setCovered).reduce((s, i) => s + i.singlesCost, 0))}；套装的 {set221.setColors ?? 221} 色按每色 1200 颗计入。</p>
               </div>
-              <p className="meta">补充包合计 {formatMoney(set221.singlesCost)}，其中这 {set221.missing.length} 个缺口约 {formatMoney(set221.items.filter((i) => !i.setCovered).reduce((s, i) => s + i.singlesCost, 0))}；套装的 {set221.setColors ?? 221} 色按每色 1200 颗计入。</p>
             </section>
           ) : null}
 

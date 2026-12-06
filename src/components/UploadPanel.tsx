@@ -40,8 +40,8 @@ export function UploadPanel({ onFiles, isProcessing, variant = "hero" }: UploadP
           ? <span className="bead-loader" aria-hidden="true"><i /><i /><i /><i /></span>
           : <IconUpload aria-hidden="true" />}
       </span>
-      <strong aria-live="polite">{isProcessing ? "正在读取图片…" : "拖入图片，或点击选择"}</strong>
-      <small>JPG / PNG / WebP，可一次选择多张；图片只在本机浏览器处理，不会上传。</small>
+      <strong aria-live="polite">{isProcessing ? "正在读取图片…" : "拖入图片、点击选择，或 Ctrl+V 粘贴截图"}</strong>
+      <small>支持 JPG / PNG / WebP，可一次选择多张；图片仅在本机浏览器处理，不会上传。</small>
     </label>
   );
 }

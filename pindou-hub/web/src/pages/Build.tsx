@@ -445,7 +445,7 @@ export default function Build({ id }: { id: string }) {
               window.speechSynthesis.speak(utter);
             }}
           >
-            🔊 报豆
+            <Icon name="volume" size={16} />报豆
           </button>
           <button type="button" className="btn btn-sm" onClick={finishRow}>{rowDone === rowXs.length ? "取消本行" : "本行拼完"}</button>
           <button type="button" className="btn btn-sm" onClick={() => stepRow(1)} disabled={rowIdx >= rows.length - 1}>下一行</button>

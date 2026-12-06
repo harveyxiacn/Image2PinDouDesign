@@ -26,9 +26,9 @@
   position: absolute;
   z-index: 2;
   pointer-events: none;
-  border: 2px solid #2563eb;
+  border: 2px solid var(--accent, #3d5a80);
   outline: 1px solid rgba(255, 255, 255, 0.9);
-  background: rgba(37, 99, 235, 0.16);
+  background: rgba(61, 90, 128, 0.16);
   border-radius: 2px;
   box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.28);
 }
@@ -46,13 +46,18 @@
   align-items: stretch;
   gap: 10px;
   width: 100%;
-  max-width: 540px;
-  border-radius: 12px;
+  border-radius: 14px;
   padding: 10px 14px;
 }
 
-.converting-banner > strong {
-  font-size: 0.82rem;
+.converting-banner-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.converting-banner-head > strong {
+  font-size: 0.84rem;
 }
 
 .conversion-task-list {
@@ -90,7 +95,7 @@
   width: 100%;
   min-width: 72px;
   height: 8px;
-  accent-color: #2563eb;
+  accent-color: var(--accent, #3d5a80);
 }
 
 .conversion-task-percent {
@@ -119,7 +124,7 @@
 }
 
 .conversion-cancel:focus-visible {
-  outline: 2px solid rgba(37, 99, 235, 0.55);
+  outline: 2px solid rgba(61, 90, 128, 0.55);
   outline-offset: 1px;
 }
 
@@ -190,12 +195,29 @@
 
 .error-boundary-actions button {
   border: none;
-  background: #2563eb;
+  background: var(--brand-fill, #c94426);
   color: #ffffff;
+  transition: background 0.15s ease;
+}
+
+.error-boundary-actions button:hover {
+  background: var(--brand-fill-hover, #b53a1e);
 }
 
 .error-boundary-actions a {
   border: 1px solid #cbd5e1;
   background: #ffffff;
   color: #334155;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.error-boundary-actions a:hover {
+  border-color: #94a3b8;
+  background: #f8fafc;
+}
+
+.error-boundary-actions button:focus-visible,
+.error-boundary-actions a:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring, 0 0 0 3px rgba(61, 90, 128, 0.38));
 }

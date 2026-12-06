@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import type { RemovalProgress } from "../domain/backgroundRemoval";
 import { cropPixelSource, rectFromFractions } from "../domain/crop";
@@ -39,7 +39,9 @@ export function CropDialog({
   onCancel,
   onSubmit
 }: CropDialogProps) {
+  const titleId = useId();
   const frameRef = useRef<HTMLDivElement | null>(null);
+  const modalRef = useRef<HTMLDivElement | null>(null);
   const [rect, setRect] = useState<DragRect | null>(null);
   const [selectionFractions, setSelectionFractions] = useState<CropFractions | null>(null);
   const [removeBg, setRemoveBg] = useState(true);
@@ -122,8 +124,36 @@ export function CropDialog({
   }, [removeBg, step]);
 
   useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    modalRef.current?.focus();
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      opener?.focus();
+    };
+  }, []);
+
+  useEffect(() => {
+    const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) onCancel();
+      if (event.key === "Escape" && !busy) {
+        event.preventDefault();
+        onCancel();
+        return;
+      }
+      if (event.key !== "Tab" || !modalRef.current) return;
+      const items = Array.from(modalRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.offsetParent !== null);
+      if (!items.length) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === modalRef.current)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
@@ -255,10 +285,18 @@ export function CropDialog({
       : `当前按整张原图（${mattingTarget.rect.width} × ${mattingTarget.rect.height} px）进行抠图预览`;
 
   return (
-    <div className="crop-overlay" role="dialog" aria-modal="true" aria-label="裁剪与抠图">
-      <div className="crop-modal">
+    <div
+      className="crop-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !busy) onCancel();
+      }}
+    >
+      <div className="crop-modal" ref={modalRef} tabIndex={-1}>
         <div className="crop-head">
-          <h3>{title}</h3>
+          <h3 id={titleId} title={title}>{title}</h3>
           <button type="button" className="link-button" onClick={onCancel} disabled={busy}>
             <IconClose className="link-button-icon" />
             关闭
@@ -352,23 +390,6 @@ export function CropDialog({
                   style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }}
                 />
               )}
-              {busy && (
-                <div className="crop-busy" role="status" aria-live="polite">
-                  <span>{progressText}</span>
-                  {progressPercent !== null && (
-                    <div
-                      className="crop-progress"
-                      role="progressbar"
-                      aria-label="去背景进度"
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      aria-valuenow={progressPercent}
-                    >
-                      <div style={{ width: `${progressPercent}%` }} />
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
 
             <p className="crop-focus-status" aria-live="polite">
@@ -423,7 +444,28 @@ export function CropDialog({
             <button type="button" className="button primary" onClick={submit} disabled={busy}>添加为新图纸</button>
           </div>
         </div>
+
       </div>
+
+      {busy && (
+        <div className="crop-busy" role="status" aria-live="polite">
+          <div className="crop-busy-card">
+            <span>{progressText}</span>
+            {progressPercent !== null && (
+              <div
+                className="crop-progress"
+                role="progressbar"
+                aria-label="去背景进度"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={progressPercent}
+              >
+                <div style={{ width: `${progressPercent}%` }} />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

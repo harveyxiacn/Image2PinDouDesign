@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import { Bead, Icon, fmt, fmtTime, navigate, DiffNumber } from "../components/ui";
 import { useData } from "../lib/db";
-import { useSyncState } from "../lib/sync";
+import { syncNow, useSyncState } from "../lib/sync";
 import { demandByCode, isActive, readiness, shoppingList, stockByCode, stockWithTransit } from "../lib/inventory";
 import { packCountOfRow } from "../lib/packRounding";
 import { price1200Of } from "../lib/forecast";
@@ -174,10 +174,10 @@ export default function Dashboard() {
       </section>
 
       <div className="dash-strip" aria-label="库存概况">
-        <div><span className="label">仓库现货（颗）</span><b>{inventoryReady ? <DiffNumber value={totalBeads} /> : "—"}</b></div>
-        <div><span className="label">计划待消耗（颗）</span><b>{fmt(demandTotal)}</b></div>
-        <div><span className="label">有货色号</span><b>{inventoryReady ? inStock : "—"}</b></div>
-        <div><span className="label">低于库存线（色）</span><b style={{ color: low.length ? "var(--amber)" : undefined }}>{low.length}</b></div>
+        <div><span className="label">仓库现货（颗）</span><b className="num">{inventoryReady ? <DiffNumber value={totalBeads} /> : "—"}</b></div>
+        <div><span className="label">计划待消耗（颗）</span><b className="num">{fmt(demandTotal)}</b></div>
+        <div><span className="label">有货色号</span><b className="num">{inventoryReady ? inStock : "—"}</b></div>
+        <div><span className="label">低于库存线（色）</span><b className="num" style={{ color: low.length ? "var(--amber)" : undefined }}>{low.length}</b></div>
       </div>
 
       <NextUpCard />
@@ -219,6 +219,9 @@ export default function Dashboard() {
       <div className="dash-sync">
         <span className={`sync-dot ${sync.phase}`} />
         <span>{sync.phase === "unpaired" ? "数据只在这台设备上" : `${sync.hubName || "Hub"}：${sync.message || (sync.phase === "idle" ? "已同步" : sync.phase)}`}{sync.lastSyncAt ? ` · 上次同步 ${fmtTime(sync.lastSyncAt)}` : ""}</span>
+        {sync.phase === "error" || sync.phase === "offline" ? (
+          <button type="button" className="btn btn-sm" data-dash-sync-retry onClick={() => void syncNow()}><Icon name="sync" size={14} />重试</button>
+        ) : null}
         <a href="#/settings">{sync.phase === "unpaired" ? "连接电脑 Hub" : "同步设置"}</a>
       </div>
       {sheets}

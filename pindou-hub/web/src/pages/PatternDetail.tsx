@@ -4,7 +4,7 @@ import { putRecords, softDelete, useData } from "../lib/db";
 import { consumeTxns, countsToCsv, stockByCode, compareCodes, planReopen, readiness, refundTxns, reopenedPattern } from "../lib/inventory";
 import { METHOD_LABEL, STATUS_LABEL, totalOf, type Counts, type Pattern, type PatternStatus } from "../lib/model";
 import { PALETTE, colorOf } from "../lib/palette";
-import { Icon, Sheet, fmt, fmtTime, navigate, toast, useBlobUrl, useRoute, DiffNumber } from "../components/ui";
+import { ConfirmSheet, Icon, Sheet, fmt, fmtTime, navigate, toast, useBlobUrl, useRoute, DiffNumber } from "../components/ui";
 import MatrixView from "../components/pattern/MatrixView";
 import MatrixEditor from "../components/pattern/MatrixEditor";
 import { editedPatternPatch } from "../lib/patternEdit";
@@ -63,6 +63,8 @@ export default function PatternDetail({ id }: { id: string }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [editing, setEditing] = useState<Counts | null>(null);
   const [confirm, setConfirm] = useState(false);
+  const [deleteAsk, setDeleteAsk] = useState(false);
+  const [leaveHref, setLeaveHref] = useState<string | null>(null);
   // 已完成的图纸要改回别的状态：先问扣掉的豆子怎么处理
   const [reopen, setReopen] = useState<PatternStatus | null>(null);
   const [tagText, setTagText] = useState("");
@@ -80,12 +82,18 @@ export default function PatternDetail({ id }: { id: string }) {
   // 从拼装模式完成后跳回来：自动打开“标记完成”（只开一次）
   useEffect(() => { if (askDone && pattern && pattern.status !== "done") setConfirm(true); }, [askDone, !!pattern]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 有未保存的格子修改时，点任何站内链接（导航栏等）都先确认；关闭标签页由 useLeaveGuard 负责
+  // 有未保存的格子修改时，点任何站内链接（导航栏等）都先弹出确认抽屉；关闭标签页由 useLeaveGuard 负责
   useEffect(() => {
     if (!editDirty) return;
     const onClick = (e: MouseEvent) => {
-      const a = (e.target as HTMLElement | null)?.closest?.("a[href^='#/']");
-      if (a && !window.confirm("格子的修改还没保存，确定离开吗？")) { e.preventDefault(); e.stopPropagation(); }
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      const a = (e.target as HTMLElement | null)?.closest?.<HTMLAnchorElement>("a[href^='#/']");
+      if (!a) return;
+      const href = a.getAttribute("href");
+      if (!href) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setLeaveHref(href);
     };
     document.addEventListener("click", onClick, true);
     return () => document.removeEventListener("click", onClick, true);
@@ -207,7 +215,7 @@ export default function PatternDetail({ id }: { id: string }) {
   };
 
   const remove = async () => {
-    if (!window.confirm(`删除“${pattern.name}”？`)) return;
+    setDeleteAsk(false);
     const before = pattern;
     await softDelete("patterns", [pattern.id]);
     navigate("/gallery");
@@ -262,31 +270,35 @@ export default function PatternDetail({ id }: { id: string }) {
           )}
         </div>
         <div className="pd-controls">
-          <div className="seg" role="group" aria-label="状态">
-            {STEPS.map((s) => <button key={s} aria-pressed={pattern.status === s} onClick={() => setStatus(s)}>{STATUS_LABEL[s]}</button>)}
+          <div className="pd-controls-main">
+            <div className="seg" role="group" aria-label="状态">
+              {STEPS.map((s) => <button key={s} type="button" aria-pressed={pattern.status === s} onClick={() => setStatus(s)}>{STATUS_LABEL[s]}</button>)}
+            </div>
+            <div className="pd-stepper" role="group" aria-label="份数">
+              <span className="meta">份数</span>
+              <button type="button" className="btn btn-sm" onClick={() => void save({ copies: Math.max(1, copies - 1) })} disabled={copies <= 1} aria-label="减少一份">−</button>
+              <b className="num" style={{ minWidth: 24, textAlign: "center" }} aria-live="polite"><DiffNumber value={copies} format={String} /></b>
+              <button type="button" className="btn btn-sm" onClick={() => void save({ copies: Math.min(99, copies + 1) })} aria-label="增加一份">+</button>
+            </div>
+            {pattern.verifiedAt == null ? (
+              <button type="button" className="btn btn-sm" onClick={() => void save({ verifiedAt: Date.now() }).then(() => toast("已标为核对过"))}>标为已核对</button>
+            ) : <span className="chip chip-leaf"><Icon name="check" size={12} />已核对</span>}
           </div>
-          <div className="pd-stepper" role="group" aria-label="份数">
-            <span className="meta">份数</span>
-            <button className="btn btn-sm" onClick={() => void save({ copies: Math.max(1, copies - 1) })} disabled={copies <= 1} aria-label="减少一份">−</button>
-            <b style={{ minWidth: 24, textAlign: "center" }} aria-live="polite"><DiffNumber value={copies} format={String} /></b>
-            <button className="btn btn-sm" onClick={() => void save({ copies: Math.min(99, copies + 1) })} aria-label="增加一份">+</button>
+          <div className="pd-controls-meta">
+            <span className="meta num">{METHOD_LABEL[pattern.method]} · {fmt(total)} 颗 · {used} 色{pattern.width ? ` · ${pattern.width}×${pattern.height}` : ""} · 更新 {fmtTime(pattern.updatedAt)}</span>
+            {costEst.estimatedTotal !== null ? (
+              <span
+                className="chip num"
+                title={`按入库加权均价估算（已定价色号占比 ${Math.round(costEst.coverage * 100)}%，含 ×${copies} 份）`}
+              >
+                材料成本 ≈ ¥{costEst.estimatedTotal.toFixed(2)}
+              </span>
+            ) : null}
+            {pattern.confidence != null ? <span className={`chip num ${pattern.confidence >= 0.8 ? "chip-leaf" : pattern.confidence >= 0.5 ? "chip-amber" : "chip-iron"}`} title="综合颜色、图例差异、图上标注与网格容量；有疑点时最高 69%">整体可信度 {Math.round(pattern.confidence * 100)}%</span> : null}
+            {pattern.colorMatch != null ? <span className="chip num" title="只看格子颜色与色卡的吻合度">颜色匹配 {Math.round(pattern.colorMatch * 100)}%</span> : null}
+            {pattern.consumed ? <span className="chip chip-leaf">已扣库存</span> : null}
+            <PatternKit pattern={pattern} />
           </div>
-          <span className="meta">{METHOD_LABEL[pattern.method]} · {fmt(total)} 颗 · {used} 色{pattern.width ? ` · ${pattern.width}×${pattern.height}` : ""} · 更新 {fmtTime(pattern.updatedAt)}</span>
-          {costEst.estimatedTotal !== null ? (
-            <span
-              className="chip"
-              title={`按入库加权均价估算（已定价色号占比 ${Math.round(costEst.coverage * 100)}%，含 ×${copies} 份）`}
-            >
-              材料成本 ≈ ¥{costEst.estimatedTotal.toFixed(2)}
-            </span>
-          ) : null}
-          {pattern.confidence != null ? <span className={`chip ${pattern.confidence >= 0.8 ? "chip-leaf" : pattern.confidence >= 0.5 ? "chip-amber" : "chip-iron"}`} title="综合颜色、图例差异、图上标注与网格容量；有疑点时最高 69%">整体可信度 {Math.round(pattern.confidence * 100)}%</span> : null}
-          {pattern.colorMatch != null ? <span className="chip" title="只看格子颜色与色卡的吻合度">颜色匹配 {Math.round(pattern.colorMatch * 100)}%</span> : null}
-          {pattern.verifiedAt == null ? (
-            <button className="btn btn-sm" onClick={() => void save({ verifiedAt: Date.now() }).then(() => toast("已标为核对过"))}>标为已核对</button>
-          ) : <span className="chip chip-leaf"><Icon name="check" size={12} />已核对</span>}
-          {pattern.consumed ? <span className="chip chip-leaf">已扣库存</span> : null}
-          <PatternKit pattern={pattern} />
         </div>
       </header>
 
@@ -373,7 +385,7 @@ export default function PatternDetail({ id }: { id: string }) {
               <button className="btn" onClick={exportCsv} disabled={!total}><Icon name="download" />导出 CSV</button>
               <button className="btn" data-export-sheet data-busy={sheetBusy ? "true" : undefined} onClick={() => void exportSheet()} disabled={!sheet.ok || sheetBusy} aria-busy={sheetBusy} title={sheet.ok ? "导出带黑线分格、边缘数字和底部色号统计的图纸图片" : sheet.reason}><Icon name="download" />{sheetBusy ? "正在生成…" : "导出图纸 PNG"}</button>
               <button className="btn" onClick={copyUsage} disabled={!total}><Icon name="copy" />复制用量</button>
-              <button className="btn btn-ghost" onClick={remove}><Icon name="trash" />删除</button>
+              <button type="button" className="btn btn-ghost" onClick={() => setDeleteAsk(true)}><Icon name="trash" />删除</button>
             </div>
             {!sheet.ok ? <p className="meta" data-export-sheet-reason>不能导出图纸 PNG：{sheet.reason}。</p> : null}
           </div>
@@ -384,10 +396,14 @@ export default function PatternDetail({ id }: { id: string }) {
             <span className="label">标签</span>
             <div className="pd-tags">
               {pattern.tags.map((t) => (
-                <span className="chip" key={t}>{t}<button aria-label={`移除标签 ${t}`} onClick={() => void save({ tags: pattern.tags.filter((x) => x !== t) })}><Icon name="x" size={12} /></button></span>
+                <span className="chip pd-tag" key={t}>
+                  <span>{t}</span>
+                  <button type="button" className="pd-tag-del" aria-label={`移除标签 ${t}`} onClick={() => void save({ tags: pattern.tags.filter((x) => x !== t) })}><Icon name="x" size={12} /></button>
+                </span>
               ))}
-              <form onSubmit={(e) => { e.preventDefault(); addTags(); }} style={{ display: "flex", gap: 6 }}>
-                <input className="input" style={{ width: 140, height: 28 }} placeholder="添加标签" value={tagText} onChange={(e) => setTagText(e.target.value)} aria-label="添加标签" />
+              <form className="pd-tag-form" onSubmit={(e) => { e.preventDefault(); addTags(); }}>
+                <input className="input pd-tag-input" placeholder="添加标签" value={tagText} onChange={(e) => setTagText(e.target.value)} aria-label="添加标签" />
+                <button type="submit" className="btn btn-sm" disabled={!tagText.trim()}>添加</button>
               </form>
             </div>
             <label className="field"><span>备注</span>
@@ -426,6 +442,31 @@ export default function PatternDetail({ id }: { id: string }) {
             <p className="meta">两种选择都会让图纸重新出现在采购清单里；之后可以在提示里撤销。</p>
           </div>
         </Sheet>
+      ) : null}
+      {deleteAsk ? (
+        <ConfirmSheet
+          title="删除图纸"
+          message={`确定删除“${pattern.name}”？删除后可在底部提示中撤销。`}
+          confirmLabel="确认删除"
+          danger
+          onConfirm={() => void remove()}
+          onCancel={() => setDeleteAsk(false)}
+        />
+      ) : null}
+      {leaveHref ? (
+        <ConfirmSheet
+          title="放弃未保存的格子修改？"
+          message="格子的修改还没保存，离开后将丢失当前编辑内容。"
+          confirmLabel="离开页面"
+          danger
+          onConfirm={() => {
+            const target = leaveHref;
+            setLeaveHref(null);
+            closeCellEditor();
+            navigate(target);
+          }}
+          onCancel={() => setLeaveHref(null)}
+        />
       ) : null}
     </div>
   );

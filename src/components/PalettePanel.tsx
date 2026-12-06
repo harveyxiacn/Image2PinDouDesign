@@ -31,22 +31,47 @@ export function PalettePanel({
 }: PalettePanelProps) {
   const activeKit = kits?.find((kit) => kit.id === kitId);
   const [query, setQuery] = useState("");
+  const [series, setSeries] = useState<string>("all");
   // 色块：点选有/没有；清单：逐色填写颗数（按颗数管理库存）。
   const [view, setView] = useState<"grid" | "list">("grid");
   const [expandedState, setExpanded] = useState(true);
   const expanded = embedded || expandedState;
 
+  const seriesTabs = useMemo(() => {
+    const order = ["A", "B", "C", "D", "E", "F", "G", "H", "M"];
+    const present = new Set<string>();
+    for (const color of palette) {
+      const prefix = color.code.slice(0, 1).toUpperCase();
+      if (prefix) present.add(prefix);
+    }
+    const ordered = order.filter((letter) => present.has(letter));
+    const extras = [...present].filter((letter) => !order.includes(letter)).sort();
+    return [...ordered, ...extras];
+  }, [palette]);
+
+  const hasCurrentSeries = Boolean(currentDesignCodes && currentDesignCodes.size > 0);
+  const effectiveSeries = (series === "used" && !hasCurrentSeries)
+    || (series !== "all" && series !== "used" && !seriesTabs.includes(series))
+    ? "all"
+    : series;
+
   const visible = useMemo(() => {
     const trimmed = query.trim().toLowerCase();
-    if (!trimmed) {
-      return palette;
+    if (trimmed) {
+      return palette.filter((color) =>
+        color.code.toLowerCase().includes(trimmed) ||
+        color.nameZh.toLowerCase().includes(trimmed) ||
+        color.hex.toLowerCase().includes(trimmed)
+      );
     }
-    return palette.filter((color) =>
-      color.code.toLowerCase().includes(trimmed) ||
-      color.nameZh.toLowerCase().includes(trimmed) ||
-      color.hex.toLowerCase().includes(trimmed)
-    );
-  }, [palette, query]);
+    if (effectiveSeries === "used" && hasCurrentSeries) {
+      return palette.filter((color) => currentDesignCodes!.has(color.code));
+    }
+    if (effectiveSeries !== "all" && effectiveSeries !== "used") {
+      return palette.filter((color) => color.code.toUpperCase().startsWith(effectiveSeries));
+    }
+    return palette;
+  }, [currentDesignCodes, effectiveSeries, hasCurrentSeries, palette, query]);
 
   const isOwned = (code: string): boolean => (ownedCounts[code] ?? 0) > 0;
   // 只统计当前套装内登记的色号，切换套装后数字与可用颜色保持一致。
@@ -238,6 +263,42 @@ export function PalettePanel({
                 onChange={(event) => setQuery(event.target.value)}
               />
             </div>
+            {!query.trim() && (
+              <div className="palette-series-tabs" role="tablist" aria-label="按色系筛选">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveSeries === "all"}
+                  className={`picker-tab${effectiveSeries === "all" ? " active" : ""}`}
+                  onClick={() => setSeries("all")}
+                >
+                  全部({palette.length})
+                </button>
+                {hasCurrent && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveSeries === "used"}
+                    className={`picker-tab${effectiveSeries === "used" ? " active" : ""}`}
+                    onClick={() => setSeries("used")}
+                  >
+                    已用({usedCount})
+                  </button>
+                )}
+                {seriesTabs.map((letter) => (
+                  <button
+                    key={letter}
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveSeries === letter}
+                    className={`picker-tab${effectiveSeries === letter ? " active" : ""}`}
+                    onClick={() => setSeries(letter)}
+                  >
+                    {letter}系
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <p className="muted">

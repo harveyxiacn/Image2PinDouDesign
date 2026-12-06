@@ -1,7 +1,7 @@
 // 焦点：局域网同步——Hub 电脑上是大号配对码 + 二维码，手机上是配对表单；其下是偏好、数据备份、外观。
 import { useCallback, useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
-import { Icon, fmt, fmtTime, toast } from "../components/ui";
+import { ConfirmSheet, Icon, fmt, fmtTime, toast } from "../components/ui";
 import { exportRecords, getSnapshot, putRecords, saveDevice, useData } from "../lib/db";
 import { hubInfo, localPairInfo, pairWithHub, syncNow, unpair, useSyncState } from "../lib/sync";
 import { PALETTE_KITS, normalizeKitId } from "../lib/palette";
@@ -68,6 +68,7 @@ function SyncSection({ local, info, qr, paired }: { local: Local; info: Info; qr
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [unpairAsk, setUnpairAsk] = useState(false);
   const [name, setName] = useState(data.device.deviceName);
   const imageCount = data.images.filter((img) => !img.deleted).length;
   const imageMb = data.images.filter((img) => !img.deleted).reduce((sum, img) => sum + (img.bytes || 0), 0) / 1024 / 1024;
@@ -120,7 +121,7 @@ function SyncSection({ local, info, qr, paired }: { local: Local; info: Info; qr
           </div>
           <div className="row">
             <button className="btn btn-primary" disabled={sync.phase === "syncing"} onClick={() => void syncNow()}><Icon name="sync" />{sync.phase === "syncing" ? "同步中…" : "立即同步"}</button>
-            {!local ? <button className="btn" onClick={() => { if (window.confirm("断开后数据仍保留在本机，只是不再同步。确定断开？")) void unpair(); }}>断开</button> : null}
+            {!local ? <button type="button" className="btn" onClick={() => setUnpairAsk(true)}>断开</button> : null}
             <label className="row" style={{ marginLeft: 8, minHeight: 36 }}><input type="checkbox" checked={data.device.autoSync} onChange={(e) => void saveDevice({ autoSync: e.target.checked })} style={{ width: 18, height: 18, accentColor: "var(--iron)" }} />自动同步</label>
           </div>
         </div>
@@ -140,6 +141,16 @@ function SyncSection({ local, info, qr, paired }: { local: Local; info: Info; qr
           ) : null}
         </div>
       </div>
+      {unpairAsk ? (
+        <ConfirmSheet
+          title="断开电脑 Hub"
+          message="断开后数据仍保留在本机，只是不再与电脑同步。确定断开？"
+          confirmLabel="确定断开"
+          danger
+          onConfirm={() => { setUnpairAsk(false); void unpair(); }}
+          onCancel={() => setUnpairAsk(false)}
+        />
+      ) : null}
     </section>
   );
 }

@@ -229,7 +229,7 @@ describe("local pattern drafts", () => {
     render(<App />);
 
     expect(screen.getByRole("button", { name: "亚古兽-本机草稿" })).toBeInTheDocument();
-    expect(screen.getByText("2 x 2")).toBeInTheDocument();
+    expect(screen.getByText("2 × 2")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "图纸预览与编辑" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "开始编辑图纸" })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "手机端快捷导航" })).toBeInTheDocument();

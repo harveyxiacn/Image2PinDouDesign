@@ -10,7 +10,7 @@ import { ALL_CODES, colorOf, managedCodes, normalizeKitId } from "../../lib/pale
 import { useData } from "../../lib/db";
 import { dropWhiteRing } from "../../lib/whiteRing";
 import { stockByCode } from "../../lib/inventory";
-import { fmt, toast } from "../ui";
+import { ConfirmSheet, fmt, toast } from "../ui";
 import MatrixView, { type MatrixTool } from "./MatrixView";
 import { cycleCode, editorKey } from "../../lib/shortcuts";
 import { useLeaveGuard } from "./useLeaveGuard";
@@ -44,6 +44,7 @@ export default function MatrixEditor({ matrix: matrixProp, counts: countsProp, w
   const [size, setSize] = useState<BrushSize>(1);
   const [brush, setBrush] = useState<string | null>(null);
   const [source, setSource] = useState<string | null>(null);
+  const [cancelAsk, setCancelAsk] = useState(false);
 
   const changed = useMemo(() => matrixDiffCount(matrix, st.matrix), [matrix, st.matrix]);
   const dirty = changed > 0 || !countsEqual(counts, st.counts);
@@ -90,7 +91,7 @@ export default function MatrixEditor({ matrix: matrixProp, counts: countsProp, w
     toast("已按格子重算用量，可撤销");
   };
   const cancel = () => {
-    if (dirty && !window.confirm("放弃这次对格子的修改？")) return;
+    if (dirty) { setCancelAsk(true); return; }
     onCancel();
   };
 
@@ -206,6 +207,16 @@ export default function MatrixEditor({ matrix: matrixProp, counts: countsProp, w
           <button type="button" className="btn btn-primary" onClick={() => void onSave(st.matrix, st.counts, matrix)} disabled={!dirty || saving}>保存修改</button>
         </div>
       </div>
+      {cancelAsk ? (
+        <ConfirmSheet
+          title="放弃格子修改"
+          message={`放弃这次对格子的修改（已改 ${fmt(changed)} 格）？`}
+          confirmLabel="确认放弃"
+          danger
+          onConfirm={() => { setCancelAsk(false); onCancel(); }}
+          onCancel={() => setCancelAsk(false)}
+        />
+      ) : null}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 // 批量快速盘点 + 批量设低库存 + AI 语音报数盘点弹窗
 import { useMemo, useRef, useState } from "react";
-import { Icon, Sheet, fmt, toast } from "../ui";
+import { Bead, Icon, Sheet, fmt, toast } from "../ui";
 import { putRecords, useData } from "../../lib/db";
 import { compareCodes, stockByCode } from "../../lib/inventory";
 import { uid, type Txn } from "../../lib/model";
@@ -8,6 +8,7 @@ import { ALL_CODES, colorOf } from "../../lib/palette";
 import { seriesOf } from "../../lib/stockview";
 import { parseVoiceStocktake } from "../../lib/voiceStocktake";
 import { addTxns, deviceId } from "./actions";
+import "./stock.css";
 
 type Props = { onClose: () => void };
 
@@ -157,8 +158,8 @@ export function BatchStocktake({ onClose }: Props) {
       title="快速批量盘点 & 语音报数"
       onClose={onClose}
       footer={
-        <div className="row" style={{ justifyContent: "space-between", width: "100%" }}>
-          <span className="meta">待盘点 {changedQtyEntries.length} 色 · 改预警 {changedFloorEntries.length} 色</span>
+        <div className="sk-st-foot">
+          <span className="meta num">待盘点 {changedQtyEntries.length} 色 · 改预警 {changedFloorEntries.length} 色</span>
           <div className="row">
             <button type="button" className="btn" onClick={onClose}>取消</button>
             <button type="button" className="btn btn-iron" disabled={saving || (!changedQtyEntries.length && !changedFloorEntries.length)} onClick={() => void commit()}>
@@ -168,47 +169,49 @@ export function BatchStocktake({ onClose }: Props) {
         </div>
       }
     >
-      <div className="stack" style={{ gap: 12 }}>
-        <div className="panel" style={{ padding: 12 }}>
-          <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+      <div className="stack">
+        <div className="panel sk-st-voice">
+          <div className="sk-st-voice-head">
             <strong>语音 / 文本一键报数</strong>
             <button type="button" className={`btn btn-sm ${listening ? "btn-iron" : ""}`} onClick={toggleVoice}>
               <Icon name="wand" />{listening ? "停止录音" : "开始语音报数"}
             </button>
           </div>
-          <div className="row" style={{ gap: 8 }}>
+          <form className="sk-st-voice-row" onSubmit={(e) => { e.preventDefault(); applyVoiceText(voiceText); }}>
             <input
               className="input"
-              style={{ flex: 1 }}
               placeholder="例如：A1 剩 300，H7 1200，C9 没了"
+              aria-label="语音或文本报数内容"
               value={voiceText}
               onChange={(e) => setVoiceText(e.target.value)}
             />
-            <button type="button" className="btn btn-sm" onClick={() => applyVoiceText(voiceText)}>解析填入</button>
-          </div>
+            <button type="submit" className="btn btn-sm">解析填入</button>
+          </form>
         </div>
 
-        <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
-          <div className="seg" role="group" aria-label="色系">
-            <button type="button" aria-pressed={series === ""} onClick={() => setSeries("")}>全部</button>
-            {seriesList.map((s) => (
-              <button key={s} type="button" aria-pressed={series === s} onClick={() => setSeries(s)}>{s}</button>
-            ))}
+        <div className="sk-st-bar">
+          <div className="inv-scroll sk-scroll">
+            <div className="seg" role="group" aria-label="色系">
+              <button type="button" aria-pressed={series === ""} onClick={() => setSeries("")}>全部</button>
+              {seriesList.map((s) => (
+                <button key={s} type="button" aria-pressed={series === s} onClick={() => setSeries(s)}>{s}</button>
+              ))}
+            </div>
           </div>
-          <label className="row" style={{ gap: 6, fontSize: 13 }}>
+          <label className="sk-st-check">
             <input type="checkbox" checked={onlyRecorded} onChange={(e) => setOnlyRecorded(e.target.checked)} />
             仅显示已有记录色号
           </label>
         </div>
 
-        <div style={{ maxHeight: "46vh", overflowY: "auto", border: "1px solid var(--line)", borderRadius: 10 }}>
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+        <div className="sk-st-wrap">
+          <table className="sk-st-table">
             <thead>
-              <tr style={{ background: "var(--bg-soft)", textAlign: "left" }}>
-                <th style={{ padding: "8px 10px" }}>色号</th>
-                <th style={{ padding: "8px 6px", textAlign: "right" }}>系统库存</th>
-                <th style={{ padding: "8px 6px" }}>实盘数量</th>
-                <th style={{ padding: "8px 6px" }}>最低库存线</th>
+              <tr>
+                <th>色号</th>
+                <th className="r">系统库存</th>
+                <th>实盘数量</th>
+                <th>最低库存线</th>
               </tr>
             </thead>
             <tbody>
@@ -217,30 +220,34 @@ export function BatchStocktake({ onClose }: Props) {
                 const have = stock[code] ?? 0;
                 const floor = data.prefs.minStock[code] ?? data.prefs.lowStock;
                 return (
-                  <tr key={code} style={{ borderTop: "1px solid var(--line)" }}>
-                    <td style={{ padding: "6px 10px", display: "flex", alignItems: "center", gap: 6 }}>
-                      <span style={{ width: 14, height: 14, borderRadius: 4, background: c?.hex ?? "#ccc", border: "1px solid rgba(0,0,0,.15)", flexShrink: 0 }} />
-                      <b>{code}</b>
-                      <span className="meta">{c?.nameZh}</span>
+                  <tr key={code}>
+                    <td>
+                      <span className="sk-st-code">
+                        <Bead code={code} size={18} />
+                        <b className="code">{code}</b>
+                        {c?.nameZh ? <span className="meta sk-st-name">{c.nameZh}</span> : null}
+                      </span>
                     </td>
-                    <td className="num" style={{ padding: "6px", textAlign: "right" }}>{fmt(have)}</td>
-                    <td style={{ padding: "4px 6px" }}>
+                    <td className="r num">{fmt(have)}</td>
+                    <td>
                       <input
                         type="number"
+                        inputMode="numeric"
                         min={0}
-                        className="input"
-                        style={{ width: 88, padding: "4px 6px" }}
+                        className="input num sk-st-qty"
+                        aria-label={`${code} 实盘数量`}
                         placeholder={String(have)}
                         value={draftQty[code] ?? ""}
                         onChange={(e) => setDraftQty((p) => ({ ...p, [code]: e.target.value }))}
                       />
                     </td>
-                    <td style={{ padding: "4px 6px" }}>
+                    <td>
                       <input
                         type="number"
+                        inputMode="numeric"
                         min={0}
-                        className="input"
-                        style={{ width: 76, padding: "4px 6px" }}
+                        className="input num sk-st-floor"
+                        aria-label={`${code} 最低库存线`}
                         placeholder={String(floor)}
                         value={draftFloor[code] ?? ""}
                         onChange={(e) => setDraftFloor((p) => ({ ...p, [code]: e.target.value }))}
@@ -250,7 +257,7 @@ export function BatchStocktake({ onClose }: Props) {
                 );
               })}
               {rows.length === 0 && (
-                <tr><td colSpan={4} style={{ padding: 20, textAlign: "center" }} className="meta">当前筛选下暂无色号</td></tr>
+                <tr><td colSpan={4} className="meta sk-st-empty">当前筛选下暂无色号</td></tr>
               )}
             </tbody>
           </table>

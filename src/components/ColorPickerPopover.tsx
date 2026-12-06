@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { PaletteColor } from "../domain/types";
 
 type ColorPickerPopoverProps = {
@@ -22,6 +22,47 @@ export function ColorPickerPopover({ palette, value, usedCounts = {}, onChange }
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [series, setSeries] = useState<(typeof SERIES_TABS)[number]>("used");
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const returnFocusRef = useRef(false);
+
+  const closePopover = (returnFocus: boolean) => {
+    returnFocusRef.current = returnFocus;
+    setOpen(false);
+  };
+
+  useEffect(() => {
+    if (open) {
+      const coarse = typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)")?.matches;
+      if (!coarse) searchRef.current?.focus();
+    } else if (returnFocusRef.current) {
+      returnFocusRef.current = false;
+      triggerRef.current?.focus();
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (rootRef.current && event.target instanceof Node && !rootRef.current.contains(event.target)) {
+        closePopover(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closePopover(true);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open]);
 
   const usedEntries = useMemo(
     () => Object.entries(usedCounts).filter(([, count]) => count > 0).sort((a, b) => b[1] - a[1]),
@@ -46,12 +87,14 @@ export function ColorPickerPopover({ palette, value, usedCounts = {}, onChange }
   const active = palette.find((c) => c.code === value);
 
   return (
-    <div className="visual-color-picker">
+    <div className="visual-color-picker" ref={rootRef}>
       <button
+        ref={triggerRef}
         type="button"
         className="button small visual-picker-trigger"
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
+        aria-haspopup="dialog"
         title="打开可视化 291 色色板（支持搜索与按色系筛选）"
       >
         <span className="swatch-dot" style={{ backgroundColor: active?.hex ?? "#000" }} />
@@ -62,13 +105,15 @@ export function ColorPickerPopover({ palette, value, usedCounts = {}, onChange }
         <div className="visual-picker-panel" role="dialog" aria-label="拼豆色板选择器">
           <div className="visual-picker-head">
             <input
+              ref={searchRef}
               type="search"
               className="visual-picker-search"
               placeholder="搜索色号或名称（如 H7、浅粉）"
+              aria-label="搜索色号或名称"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
-            <button type="button" className="link-button" onClick={() => setOpen(false)}>收起</button>
+            <button type="button" className="link-button" onClick={() => closePopover(true)}>收起</button>
           </div>
           {!query.trim() && (
             <div className="visual-picker-tabs" role="tablist" aria-label="色系筛选">
@@ -102,7 +147,7 @@ export function ColorPickerPopover({ palette, value, usedCounts = {}, onChange }
                   title={`${color.code} · ${color.nameZh}${count ? `（当前图 ${count} 颗）` : ""}`}
                   onClick={() => {
                     onChange(color.code);
-                    setOpen(false);
+                    closePopover(true);
                   }}
                 >
                   <strong>{color.code}</strong>

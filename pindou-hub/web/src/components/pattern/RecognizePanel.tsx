@@ -13,7 +13,7 @@ import { ALL_CODES, colorOf, managedCodes, normalizeCode, normalizeKitId } from 
 import { useData } from "../../lib/db";
 import { stockByCode } from "../../lib/inventory";
 import { countMatrixColors, countsEqual, matrixDiffCount, matrixEqual, normalizeMatrix, paintCells, replaceCode, type BrushSize, type MatrixCell } from "../../lib/matrixEdit";
-import { DiffNumber, Icon, fmt, navigate, prefersReducedMotion, toast } from "../ui";
+import { ConfirmSheet, DiffNumber, Icon, fmt, navigate, prefersReducedMotion, toast } from "../ui";
 import ImageDrop from "./ImageDrop";
 import { useLeaveGuard } from "./useLeaveGuard";
 import CaptureTips, { TipsList } from "./CaptureTips";
@@ -147,6 +147,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [saveName, setSaveName] = useState("");
   const [formInView, setFormInView] = useState(true);
+  const [confirmAsk, setConfirmAsk] = useState<{ title: string; message: string; confirmLabel?: string; danger?: boolean; run: () => void } | null>(null);
   const saveWrap = useRef<HTMLDivElement>(null);
   const colsInput = useRef<HTMLInputElement>(null);
   const stitchInput = useRef<HTMLInputElement>(null);
@@ -233,21 +234,31 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
   }, []);
 
   // 重新识别会清掉结果与手工改过的格子：有改动时先确认
-  const toggleRing = (on: boolean) => {
-    if (matrixDirty && !window.confirm("切换后会丢掉对格子的修改，继续吗？")) return;
+  const applyToggleRing = (on: boolean) => {
     saveRingPref(on);
     setRingOn(on);
     if (rawResult) { const next = setWhiteRing(rawResult, on); setCounts({ ...next.counts }); setSteps(next.steps); }
   };
-  const confirmDiscardEdits = () => !matrixDirty || window.confirm("重新识别会丢掉对格子的修改，继续吗？");
+  const toggleRing = (on: boolean) => {
+    if (matrixDirty) {
+      setConfirmAsk({ title: "切换白色外圈", message: "切换后会丢掉对格子的修改，继续吗？", confirmLabel: "继续切换", danger: true, run: () => applyToggleRing(on) });
+      return;
+    }
+    applyToggleRing(on);
+  };
+  const withDiscardEditsConfirm = (title: string, action: () => void) => {
+    if (!matrixDirty) { action(); return; }
+    setConfirmAsk({ title, message: "重新识别会丢掉对格子的修改，继续吗？", confirmLabel: "重新识别", danger: true, run: action });
+  };
   const setHdMode = (m: HdMode) => {
     if (m === hdMode) return;
-    if (!confirmDiscardEdits()) return;
-    setHdModeState(m); modeRef.current = m; saveHdMode(m);
-    const px = pixelsRef.current;
-    if (!px || seedRef.current) return;
-    const tok = ++enhTok.current;
-    void prepare(px, tok).then((ok) => { if (ok) void run({ region, ocr, cellCodes, bgEmpty, cols, rows }); });
+    withDiscardEditsConfirm("切换高清化并重新识别", () => {
+      setHdModeState(m); modeRef.current = m; saveHdMode(m);
+      const px = pixelsRef.current;
+      if (!px || seedRef.current) return;
+      const tok = ++enhTok.current;
+      void prepare(px, tok).then((ok) => { if (ok) void run({ region, ocr, cellCodes, bgEmpty, cols, rows }); });
+    });
   };
 
   // 选图后：显示、解码、自动识别一次
@@ -302,11 +313,12 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   };
 
-  const rerun = () => { if (confirmDiscardEdits()) void run({ region, ocr, cellCodes, bgEmpty, cols, rows }); };
+  const rerun = () => { withDiscardEditsConfirm("重新识别", () => { void run({ region, ocr, cellCodes, bgEmpty, cols, rows }); }); };
   const rerunWithSize = (sz: { cols: number; rows: number }) => {
-    if (!confirmDiscardEdits()) return;
-    setCols(String(sz.cols)); setRows(String(sz.rows));
-    void run({ region, ocr, cellCodes, bgEmpty, cols: String(sz.cols), rows: String(sz.rows) });
+    withDiscardEditsConfirm("按新尺寸重新识别", () => {
+      setCols(String(sz.cols)); setRows(String(sz.rows));
+      void run({ region, ocr, cellCodes, bgEmpty, cols: String(sz.cols), rows: String(sz.rows) });
+    });
   };
 
   const diff = useMemo<DiffMap | null>(() => {
@@ -481,14 +493,17 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
     setMatrixDirty(!originalMatrix || !matrixEqual(next.matrix, originalMatrix));
     setVerified(false); setSavedOk(false);
   };
-  const resetEdits = () => {
+  const doResetEdits = () => {
     if (!matrix || !originalMatrix || !result || !matrixDirty) return;
-    if (!window.confirm("还原到识别结果？手工改过的格子会恢复。")) return;
     remember({ matrix, counts });
     setMatrix(originalMatrix);
     setCounts({ ...result.counts });
     setMatrixDirty(false);
     setVerified(false); setSavedOk(false);
+  };
+  const resetEdits = () => {
+    if (!matrix || !originalMatrix || !result || !matrixDirty) return;
+    setConfirmAsk({ title: "还原到识别结果", message: "手工改过的格子会恢复到初始识别结果（之后仍可撤销）。", confirmLabel: "确认还原", danger: true, run: doResetEdits });
   };
   const startEditing = (initialTool: MatrixTool = "brush") => {
     if (!matrix) return;
@@ -546,7 +561,10 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
   };
   const requestClear = () => {
     const modified = matrixDirty || (!!result && !countsEqual(counts, result.counts));
-    if (modified && !window.confirm("修改还没保存，确定离开？")) return;
+    if (modified) {
+      setConfirmAsk({ title: "放弃未保存修改", message: "修改还没保存，确定离开当前图纸？", confirmLabel: "确定离开", danger: true, run: onClear });
+      return;
+    }
     onClear();
   };
   const colorOptions = (() => {
@@ -830,6 +848,16 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
             toast("已完成透视拉正，正在重新识别…");
             onFile(warpedFile);
           }}
+        />
+      ) : null}
+      {confirmAsk ? (
+        <ConfirmSheet
+          title={confirmAsk.title}
+          message={confirmAsk.message}
+          confirmLabel={confirmAsk.confirmLabel}
+          danger={confirmAsk.danger}
+          onConfirm={() => { const job = confirmAsk.run; setConfirmAsk(null); job(); }}
+          onCancel={() => setConfirmAsk(null)}
         />
       ) : null}
     </div>

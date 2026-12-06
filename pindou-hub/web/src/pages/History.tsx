@@ -2,7 +2,7 @@
 import "../components/stock/stock.css";
 import { useMemo, useState } from "react";
 import { colorOf } from "../lib/palette";
-import { Bead, Icon, fmt, fmtTime, useRoute } from "../components/ui";
+import { Bead, ConfirmSheet, Icon, fmt, fmtTime, useRoute } from "../components/ui";
 import { toast } from "../components/ui";
 import { useData, putRecords, softDelete } from "../lib/db";
 import { countsToCsv } from "../lib/inventory";
@@ -29,6 +29,7 @@ export default function History() {
   const [limit, setLimit] = useState(PAGE);
   // 刚撤销的流水：留在原位显示“已撤销 · 恢复”，不让下面的内容上跳
   const [revealed, setRevealed] = useState<Map<string, Txn>>(new Map());
+  const [undoAsk, setUndoAsk] = useState<Extract<LedgerGroup, { type: "txns" }> | null>(null);
   const [say, setSay] = useState("");
 
   const days = useMemo(() => {
@@ -39,9 +40,8 @@ export default function History() {
   }, [data.txns, data.patterns, kind, code, revealed]);
   const view = useMemo(() => limitGroups(days, limit), [days, limit]);
 
-  const undo = (g: Extract<LedgerGroup, { type: "txns" }>) => {
-    const label = g.note || KIND_LABEL[g.kind];
-    if (!window.confirm(`撤销这一组记录？\n${label}（${g.txns.length} 条）\n库存会回到记录之前的数量。`)) return;
+  const runUndo = (g: Extract<LedgerGroup, { type: "txns" }>) => {
+    setUndoAsk(null);
     const originals = g.txns;
     setRevealed((cur) => new Map([...cur, ...originals.map((t) => [t.id, t] as const)]));
     void softDelete("txns", originals.map((t) => t.id));
@@ -100,7 +100,7 @@ export default function History() {
                       <div className="meta">{METHOD_LABEL[g.pattern.method]} · {Object.keys(g.pattern.counts).length} 色 · {fmt(totalOf(g.pattern.counts))} 颗</div>
                     </div>
                   </div>
-                ) : <TxnGroup key={g.key} g={g} onUndo={() => undo(g)} onRestore={() => restore(g.txns)} onPrice={(fen) => setPrice(g, fen)} />)}
+                ) : <TxnGroup key={g.key} g={g} onUndo={() => setUndoAsk(g)} onRestore={() => restore(g.txns)} onPrice={(fen) => setPrice(g, fen)} />)}
               </div>
             </section>
           ))}
@@ -111,6 +111,16 @@ export default function History() {
           ) : null}
         </div>
       )}
+      {undoAsk ? (
+        <ConfirmSheet
+          title="撤销这一组记录"
+          message={`${undoAsk.note || KIND_LABEL[undoAsk.kind]}（${undoAsk.txns.length} 条）\n撤销后库存会回到这组记录之前的数量，可在原位置或提示中恢复。`}
+          confirmLabel="确认撤销"
+          danger
+          onConfirm={() => runUndo(undoAsk)}
+          onCancel={() => setUndoAsk(null)}
+        />
+      ) : null}
     </div>
   );
 }

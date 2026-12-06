@@ -1,14 +1,16 @@
 /* 手机底栏「更多」按钮 + 底部弹层列表 */
 @media (max-width: 820px) {
   .tabbar button.tab-more {
+    position: relative;
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 48px;
     color: var(--ink-3); font: inherit; font-size: var(--t-meta); font-weight: 500; background: none; border: 0;
     border-radius: var(--r-ctl); cursor: pointer; padding: 0;
   }
   .tabbar button.tab-more[aria-current="page"] { color: var(--ink); }
-}
-@media (max-width: 820px) and (prefers-reduced-motion: no-preference) {
-  .tabbar button.tab-more[aria-current="page"]::after { content: ""; width: 16px; height: 3px; border-radius: 999px; background: var(--iron); margin-top: 1px; }
+  .tabbar button.tab-more[aria-current="page"]::after {
+    content: ""; position: absolute; left: 50%; bottom: 3px; transform: translateX(-50%);
+    width: 16px; height: 3px; border-radius: 999px; background: var(--iron);
+  }
 }
 .more-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .more-list li + li { border-top: 1px solid var(--rule-soft); }
@@ -39,6 +41,3 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; text-align: cent
 .kb-open { width: 100%; border: 0; background: none; font: inherit; cursor: pointer; text-align: left; margin-bottom: 4px; }
 .kb-open kbd { min-width: 20px; padding: 0 5px; }
 @media (max-width: 520px) { .kb-row { grid-template-columns: 1fr; gap: 2px; } }
-
-/* V3 触屏：小按钮（btn-sm）至少 40px 高，手指好点 */
-@media (pointer: coarse) { .btn.btn-sm { min-height: 40px; } }

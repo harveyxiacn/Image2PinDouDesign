@@ -201,7 +201,7 @@ export default function Gallery() {
   const itemProps = (p: Pattern, flipKey: string): ItemProps => ({ p, stock, inventoryReady, flipKey, selecting, checked: selected.has(p.id), onToggle: toggle, onLongPress: longPress });
 
   return (
-    <div>
+    <div className="ga-page">
       <div className="page-head">
         <div><h1>图库</h1><p>{data.patterns.length} 张图纸 · {unverifiedCount} 张未核对 · {images.length} 张图片</p></div>
         <div className="row">

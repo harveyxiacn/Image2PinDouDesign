@@ -21,56 +21,74 @@ const STEPS = [
   { title: "编辑与导出", body: "逐格修改、制作打卡，导出带坐标的高清图纸、分板 PDF、矢量 SVG 和采购清单。" }
 ];
 
+const SAMPLE_GRIDS: Record<"duck" | "heart", readonly string[]> = {
+  duck: [
+    "................",
+    "......YYYY......",
+    ".....YYYYYY.....",
+    "....YYKYYYY.....",
+    "...OYYYYYYYY....",
+    "..OOYYYYYYYY....",
+    "....YYYYYYY.....",
+    ".....YYYYYYYY...",
+    "....YYYYYYYYY...",
+    "...YYYYWYYYYY...",
+    "...YYYYYYYYY....",
+    "....YYYYYYY.....",
+    ".....OO..OO.....",
+    "....OOO..OOO....",
+    "................",
+    "................"
+  ],
+  heart: [
+    "................",
+    "...RRR....RRR...",
+    "..RRRRR..RRRRR..",
+    ".RRPRRRR.RRRRRR.",
+    ".RPPPRRRRRRRRRR.",
+    ".RRRRRRRRRRRRRR.",
+    "..RRRRRRRRRRRR..",
+    "...RRRRRRRRRR...",
+    "....OOOOOOOO....",
+    ".....YYYYYY.....",
+    "......GGGG......",
+    ".......BB.......",
+    "................",
+    "................",
+    "................",
+    "................"
+  ]
+};
+
+const SAMPLE_COLORS: Record<string, string> = {
+  Y: "#facc15",
+  O: "#f97316",
+  K: "#111827",
+  W: "#ffffff",
+  R: "#ef4444",
+  P: "#fda4af",
+  G: "#22c55e",
+  B: "#3b82f6"
+};
+
+function SamplePixelIcon({ kind }: { kind: "duck" | "heart" }) {
+  const grid = SAMPLE_GRIDS[kind];
+  return (
+    <svg className="sample-pixel-icon" viewBox="0 0 16 16" shapeRendering="crispEdges" aria-hidden="true">
+      {grid.flatMap((row, y) =>
+        row.split("").map((ch, x) => {
+          const fill = SAMPLE_COLORS[ch];
+          return fill ? <rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} fill={fill} /> : null;
+        })
+      )}
+    </svg>
+  );
+}
+
 // 内置免版权示例图案（纯前端生成 PNG File），零门槛体验转换、抠图与打卡流程。
 function createSampleFile(kind: "duck" | "heart"): Promise<File | null> {
   return new Promise((resolve) => {
-    const grid = kind === "duck"
-      ? [
-        "................",
-        "......YYYY......",
-        ".....YYYYYY.....",
-        "....YYKYYYY.....",
-        "...OYYYYYYYY....",
-        "..OOYYYYYYYY....",
-        "....YYYYYYY.....",
-        ".....YYYYYYYY...",
-        "....YYYYYYYYY...",
-        "...YYYYWYYYYY...",
-        "...YYYYYYYYY....",
-        "....YYYYYYY.....",
-        ".....OO..OO.....",
-        "....OOO..OOO....",
-        "................",
-        "................"
-      ]
-      : [
-        "................",
-        "...RRR....RRR...",
-        "..RRRRR..RRRRR..",
-        ".RRPRRRR.RRRRRR.",
-        ".RPPPRRRRRRRRRR.",
-        ".RRRRRRRRRRRRRR.",
-        "..RRRRRRRRRRRR..",
-        "...RRRRRRRRRR...",
-        "....OOOOOOOO....",
-        ".....YYYYYY.....",
-        "......GGGG......",
-        ".......BB.......",
-        "................",
-        "................",
-        "................",
-        "................"
-      ];
-    const colors: Record<string, string> = {
-      Y: "#facc15",
-      O: "#f97316",
-      K: "#111827",
-      W: "#ffffff",
-      R: "#ef4444",
-      P: "#fda4af",
-      G: "#22c55e",
-      B: "#3b82f6"
-    };
+    const grid = SAMPLE_GRIDS[kind];
     const scale = 16;
     const canvas = document.createElement("canvas");
     canvas.width = 16 * scale;
@@ -84,8 +102,8 @@ function createSampleFile(kind: "duck" | "heart"): Promise<File | null> {
     for (let y = 0; y < grid.length; y += 1) {
       for (let x = 0; x < grid[y].length; x += 1) {
         const ch = grid[y][x];
-        if (colors[ch]) {
-          ctx.fillStyle = colors[ch];
+        if (SAMPLE_COLORS[ch]) {
+          ctx.fillStyle = SAMPLE_COLORS[ch];
           ctx.fillRect(x * scale, y * scale, scale, scale);
         }
       }
@@ -120,18 +138,20 @@ export function WelcomeScreen({ onFiles, isProcessing, boardPins, onBoardPinsCha
           <span>手头没有图？一键试用：</span>
           <button
             type="button"
-            className="button small secondary"
+            className="button small secondary welcome-sample-btn"
             disabled={isProcessing}
             onClick={() => { void createSampleFile("duck").then((f) => f && onFiles([f])); }}
           >
+            <SamplePixelIcon kind="duck" />
             像素小鸭
           </button>
           <button
             type="button"
-            className="button small secondary"
+            className="button small secondary welcome-sample-btn"
             disabled={isProcessing}
             onClick={() => { void createSampleFile("heart").then((f) => f && onFiles([f])); }}
           >
+            <SamplePixelIcon kind="heart" />
             彩虹心形
           </button>
         </div>
@@ -155,7 +175,7 @@ export function WelcomeScreen({ onFiles, isProcessing, boardPins, onBoardPinsCha
           {onImportProject && (
             <p className="welcome-import">
               换了设备或清过浏览器？
-              <button type="button" className="link-button" onClick={onImportProject}>导入之前导出的图纸文件</button>
+              <button type="button" className="inline-link" onClick={onImportProject}>导入之前导出的图纸文件</button>
             </p>
           )}
         </div>

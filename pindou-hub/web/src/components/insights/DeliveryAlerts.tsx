@@ -19,7 +19,7 @@ export function DeliveryAlerts({ link }: { link?: ReactNode } = {}) {
       <li key={item.code} className={`da-row${item.urgent ? " is-urgent" : ""}`} data-alert-row data-code={item.code} data-urgent={item.urgent ? "1" : undefined}
         title={item.incoming ? "请核对到货日和数量" : undefined}>
         <span className="da-code"><Bead code={item.code} size={22} /><b className="code">{item.code}</b></span>
-        <span className="meta da-why">
+        <span className="meta da-why num">
           现货 {fmt(item.onHand)} 颗 · 日均 {Number(item.daily.toPrecision(2))} 颗 ·{item.onHand ? ` 约 ${Number(item.daysLeft.toFixed(1))} 天用完` : " 已用完"}
         </span>
         <span className={`chip${tone}`}>{status}</span>

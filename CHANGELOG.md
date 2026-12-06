@@ -8,6 +8,9 @@
 
 ### Added（新增）
 
+- **拼豆仓印刷页脚与标题联合识别引擎（`web/src/lib/recognize/captionedFooter.ts`、`titleCheckedLegend.ts`、`mard221Footer.ts`、`roundedFooterDigits.ts`、`footerCellEvidence.ts`）**：支持分别读取页脚色号与数量并与标题/规格栏印刷总数互验，结合同色格内重复字形区分近似色号，增加单点色差与相邻项换序全局单调 DP 门禁；5 张小红书新样张在浏览器上传入口达到 60/60 色号与数量全部准确，62 张历史图纸逐色输出与基线一致，补充原图真值与换序/遮挡反例回归测试（`recognize-upload-legends.test.ts`）及 `eval-recognition.mjs` 整张一致率与多报色号统计。
+- **拼豆图纸工坊 UI/UX 系统升级**：色卡管理新增「全部 / 已用 / A–M」色系筛选条并将「用过」角标绝对定位以保持色块齐平；欢迎页「像素小鸭 / 彩虹心形」新增 16×16 像素预览图标并在投放区补充 `Ctrl+V` 粘贴截图提示；新增 5 组 UI/UX 单元测试（`src/test/ui-upgrades.test.tsx`）。
+- **拼豆仓 UI/UX 系统升级**：新增复用 `Sheet` 的 `ConfirmSheet` 替换全部 9 处页面原生 `window.confirm`（同步兼容 `scripts/restore-drill.mjs`）；列表页新增基于 `MutationObserver` 的异步路由滚动位置记忆；首页同步异常栏增加一键「重试」按钮；新增 UI/UX 回归测试（`web/src/test/ui-ux-polish.test.ts`）。
 - **拼豆仓按套装拼（`web/src/lib/kitMap.ts` + `components/pattern/KitMap.tsx` / `PatternKit.tsx`）**：每张图纸可记「用哪个套装拼」（`Pattern.buildKitId`，默认取全局套装，缺省 MARD 221 色）。识别（单张 / 批量）保存前可选套装；图纸里有套装外颜色时显示「套装对照」，逐行列出原色号 → 最接近的套装色号，可逐行改选，提示「并入同色」和「差别明显」，可选换成套装颜色或保留原色号；原图纸可「恢复原色」。图纸详情显示套装标签，可单独换套装并预览。生成图纸会记录所用套装。
 
 ### Fixed（修复）
@@ -28,6 +31,14 @@
 
 ### Changed（优化与变更）
 
+- **拼豆图纸工坊 UI/UX 与视觉质感打磨**：
+  - 修复 `StatsTable` 开启跨品牌色卡对照时 `nth-child(3)` 误隐藏「对照色号」列的问题（改为 `.col-hex` 语义类），数字列右对齐并统一 `tabular-nums` 与千分位，消除 340px 检查器横向溢出。
+  - 修复顶栏流程步骤高亮选择器（`a` → `button`）；为 `ColorPickerPopover` 增加外部点击 / `Esc` 关闭、桌面自动聚焦搜索与防裁切布局；加固 `CropDialog` 视口固定居中进度遮罩（确保抠图/擦除步骤与滚动提交可见）、焦点陷阱与 `body` 滚锁。
+  - 统一 `900px` 响应式断点与底部导航「图纸」选中态；收敛主画布顶部重复元信息并修复左下角尺寸括号孤立换行；修复 3 处 `select` 箭头压文字与触屏滑块 44px 粗灰条；引入 `--brand-fill: #c94426` 提升主按钮对比度至 WCAG AA，收敛散落蓝系至 `--accent`；`ShortcutHelp` 区分键帽与手势；`BeadPreviewCanvas` 改暖灰棋盘底板防白豆融底；修复 `ErrorBoundary` 锚点并更新 `@media print` 适配 v3 架构。
+- **拼豆仓（`pindou-hub`）UI/UX 与设计系统收口**：
+  - 修复图库 390px 多选批量条横向溢出及 `Gallery.css` 全局 `.page-head` 泄漏；将首页冷启动 `.dash-onboard` 样式从懒加载的 `Shopping.css` 迁回 `Dashboard.css`；重构快速批量盘点弹窗（清除无效变量、色系横滑、吸顶表头、`<Bead>` 色块）。
+  - 全面加固 `Sheet`（`aria-labelledby`、`pointerdown + click` 防误关、引用计数 `body` 滚锁、`scrollbar-gutter: stable`、桌面矮屏侧栏独立滚动）；取消 `BeadBox` 缺货角标绝对定位压字；将「复制采购文本」解耦为纯复制，通过提示条操作与独立按钮显式记为在途订单。
+  - 收敛 `--iron` 语义边界（修正采购推荐红底绿标、在途订单状态色、制作中墨色徽章、`PerspectiveModal` 蓝改熨斗红与移动端不透明「未核对」角标）；库存筛选栏吸顶并避让 `var(--safe-top)`；优化图纸详情顶栏分层与标签热区、`CodeSheet` 回车提交与折叠、390px `ToastHost` 宽度、动态 `<meta name="theme-color">` 与线性音量图标。
 - **编辑大图更快**：编辑后只重画改动的格子（`src/domain/canvasLayers.ts`），208×208 图纸每次编辑主线程耗时约 63–172 ms → 10–15 ms；与整图重画逐像素一致。顺带修复拖动经过同色格子后格内色号被抹掉的问题。
 - **智能分析卡默认收起**：只显示一行摘要和「一键采用 / 查看建议」，手机上设置标签不再被顶到第二屏。
 - **转换提示不再顶动预览**：生成中和出错提示改为浮在预览上方；出错时给出下一步建议。用豆统计为空时按口径说明怎么做。

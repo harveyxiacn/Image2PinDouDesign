@@ -10,28 +10,38 @@ import { ReceiveOrderSheet } from "./ReceiveOrderSheet";
 import { EditOrderSheet } from "./EditOrderSheet";
 import "./orders.css";
 
+const MAX_VISIBLE_ORDER_CHIPS = 12;
+
 function OrderCard({ order, live, now, onReceive, onEdit }: { order: Order; live: Set<string>; now: number; onReceive: () => void; onEdit: () => void }) {
+  const [expanded, setExpanded] = useState(false);
   const status = statusOf(order, live);
   const open = isOpen(status);
   const t = orderTotals(order, live);
   const left = Object.entries(outstandingByCode(order, live));
+  const visibleLeft = expanded || left.length <= MAX_VISIBLE_ORDER_CHIPS ? left : left.slice(0, MAX_VISIBLE_ORDER_CHIPS);
   const stale = open && ageDays(order, now) >= STALE_DAYS;
+  const chipCls = status === "placed" || status === "partial" ? "chip-amber" : status === "received" ? "chip-leaf" : "";
   return (
     <li className="ord-card" data-order-id={order.id} data-order-status={status}>
       <div className="ord-head">
         <b className="ord-title">{orderTitle(order)}</b>
-        <span className={`chip ${status === "partial" ? "chip-amber" : status === "cancelled" ? "" : status === "received" ? "" : "chip-iron"}`} data-order-chip>{ORDER_STATUS_LABEL[status]}</span>
+        <span className={`chip${chipCls ? ` ${chipCls}` : ""}`} data-order-chip>{ORDER_STATUS_LABEL[status]}</span>
         {stale ? <span className="chip chip-amber" data-order-stale>下单 {ageDays(order, now)} 天了</span> : null}
       </div>
-      <p className="meta ord-sum">
+      <p className="meta ord-sum num">
         共 {t.colors} 色 {fmt(t.beads)} 颗
-        {open ? <>，<b className="ord-left" data-order-left>还差 {fmt(t.leftBeads)} 颗</b></> : status === "received" ? "，已全部到货" : t.gotBeads ? `，已到 ${fmt(t.gotBeads)} 颗` : ""}
+        {open ? <>，<b className="ord-left num" data-order-left>还差 {fmt(t.leftBeads)} 颗</b></> : status === "received" ? "，已全部到货" : t.gotBeads ? `，已到 ${fmt(t.gotBeads)} 颗` : ""}
         {order.cost !== undefined ? ` · 预计 ${formatMoney(order.cost)}` : ""}
       </p>
       {order.note ? <p className="meta ord-note">{order.note}</p> : null}
       {open && left.length ? (
         <div className="ord-chips" aria-label="还没到的色号">
-          {left.map(([code, n]) => <span className="ord-chip" key={code} data-order-left-code={code}><Bead code={code} size={16} /><span className="code">{code}</span><span className="num">{fmt(n)}</span></span>)}
+          {visibleLeft.map(([code, n]) => <span className="ord-chip" key={code} data-order-left-code={code}><Bead code={code} size={16} /><span className="code">{code}</span><span className="num">{fmt(n)}</span></span>)}
+          {left.length > MAX_VISIBLE_ORDER_CHIPS ? (
+            <button type="button" className="btn btn-sm btn-ghost ord-chips-more" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+              {expanded ? "收起色号" : `展开全部 ${left.length} 色`}
+            </button>
+          ) : null}
         </div>
       ) : null}
       <div className="row ord-actions">
@@ -72,7 +82,7 @@ export function OrdersSection() {
       </div>
       {open.length ? (
         <ul className="ord-list">{open.map((o) => <OrderCard key={o.id} order={o} live={live} now={now} onReceive={() => setReceiveId(o.id)} onEdit={() => setEditId(o.id)} />)}</ul>
-      ) : <p className="meta ord-empty">复制采购文本后，订单会自动记在这里；买回来按“到货入库”，可以只收一部分。</p>}
+      ) : <p className="meta ord-empty">下单后点“记为在途订单”或右上角“记一张订单”；买回来按“到货入库”，可以只收一部分。</p>}
       {closed.length ? (
         <>
           <button type="button" className="btn btn-sm btn-ghost ord-toggle" data-order-closed-toggle aria-expanded={showClosed} onClick={() => setShowClosed((v) => !v)}>{showClosed ? "收起" : "看看"}已到货 / 已取消的 {closed.length} 张</button>

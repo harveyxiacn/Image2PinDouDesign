@@ -9,15 +9,30 @@
 .ord-title { overflow-wrap: anywhere; }
 .ord-sum, .ord-note { margin: 0; overflow-wrap: anywhere; }
 .ord-left { color: var(--iron-ink); font-weight: 600; }
-.ord-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ord-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .ord-chip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px 0 4px; border-radius: 999px; background: var(--paper-sunk); font-size: var(--t-small); font-variant-numeric: tabular-nums; }
+.ord-chips-more { height: 24px; padding: 0 8px; font-size: var(--t-small); }
 .ord-actions { flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .ord-actions .btn { min-height: 36px; }
 .ord-empty { margin: 8px 0 0; }
 .ord-toggle { margin-top: 8px; }
-.ord-edit-row { display: grid; grid-template-columns: minmax(0, 1fr) 88px 96px; gap: 8px; align-items: center; }
-.ord-edit-row .input { width: 100%; text-align: right; }
-@media (pointer: coarse) { .ord-actions .btn, .ord-toggle { min-height: 44px; } }
+.ord-edit-row { display: grid; grid-template-columns: minmax(0, 1fr) 88px 96px 36px; gap: 8px; align-items: center; }
+.ord-edit-row .input { width: 100%; min-width: 0; text-align: right; }
+.ord-e-bead { min-width: 0; }
+.ord-e-bead .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ord-e-del { width: 36px; padding: 0; }
+@media (pointer: coarse) {
+  .ord-actions .btn, .ord-toggle { min-height: 44px; }
+  .ord-edit-row { grid-template-columns: minmax(0, 1fr) 88px 96px 44px; }
+  .ord-e-del { width: 44px; }
+}
+@media (max-width: 520px) {
+  .ord-edit-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; }
+  .ord-e-bead { grid-column: 1 / 3; grid-row: 1; }
+  .ord-e-del { grid-column: 3; grid-row: 1; justify-self: end; }
+  .ord-e-qty { grid-column: 1; grid-row: 2; }
+  .ord-e-amt { grid-column: 2 / 4; grid-row: 2; }
+}
 
 /* 采购清单里的“已在路上”提示 */
 .ord-transit { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }

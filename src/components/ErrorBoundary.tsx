@@ -40,7 +40,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <p className="error-boundary-message">{this.state.message}</p>
             <div className="error-boundary-actions">
               <button type="button" onClick={this.handleRetry}>重试</button>
-              <a href="#upload-title" onClick={this.handleRetry}>返回上传区</a>
+              <a href="#main" onClick={this.handleRetry}>返回主页</a>
             </div>
           </div>
         </div>

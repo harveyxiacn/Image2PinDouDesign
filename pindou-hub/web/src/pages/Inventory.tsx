@@ -65,15 +65,15 @@ export default function Inventory() {
       <div className="page-head">
         <div><h1>豆盒库存</h1><p>点一格看详情、盘点或入库。红点表示计划里还不够用。</p></div>
         <div className="row">
-          <button className="btn" onClick={() => setStocktake(true)}><Icon name="wand" />快速盘点</button>
-          <button className="btn" onClick={() => setKitInit(true)}><Icon name="box" />按套装初始化</button>
-          <button className="btn btn-iron" onClick={() => setBatch(true)}><Icon name="plus" />批量入库</button>
+          <button type="button" className="btn" data-inventory-export-csv onClick={exportCsv} title="导出库存，可导入图纸工坊"><Icon name="download" />导出 CSV</button>
+          <button type="button" className="btn" onClick={() => setStocktake(true)}><Icon name="wand" />快速盘点</button>
+          <button type="button" className="btn" onClick={() => setKitInit(true)}><Icon name="box" />按套装初始化</button>
+          <button type="button" className="btn btn-iron" onClick={() => setBatch(true)}><Icon name="plus" />批量入库</button>
         </div>
       </div>
 
       <div className="inv-bar">
-        <div className="inv-summary"><span><b><DiffNumber value={totalBeads} /></b> 颗</span><span><b className="num">{inStock}</b> 色有货</span><span><b className="num">{lowCount}</b> 色偏少</span>
-          <button type="button" className="btn btn-sm btn-ghost" style={{ minHeight: 44 }} data-inventory-export-csv onClick={exportCsv} title="导出库存，可导入图纸工坊">导出库存 CSV</button></div>
+        <div className="inv-summary"><span><b><DiffNumber value={totalBeads} /></b> 颗</span><span><b className="num">{inStock}</b> 色有货</span><span><b className="num">{lowCount}</b> 色偏少</span></div>
         <div className="row">
           <div className="inv-scroll"><div className="seg" role="group" aria-label="筛选">
             {FILTERS.map(([id, label]) => <button key={id} aria-pressed={filter === id} onClick={() => { setFilter(id); setSeries(""); }}>{label}</button>)}

@@ -89,6 +89,16 @@
   color: #fff;
 }
 
+.source-cleanup-seg button:hover:not(:disabled):not([aria-pressed="true"]) {
+  background: var(--surface-sunken, #f6f3ee);
+  color: var(--ink);
+}
+
+.source-cleanup-seg button:focus-visible {
+  outline: none;
+  box-shadow: inset var(--focus-ring, 0 0 0 3px rgba(61, 90, 128, 0.38));
+}
+
 .source-cleanup-seg button:disabled {
   opacity: 0.55;
   cursor: default;

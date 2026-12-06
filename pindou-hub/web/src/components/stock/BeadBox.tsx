@@ -22,7 +22,7 @@ const Cell = memo(function Cell({ info, flash, onOpen }: { info: CellInfo; flash
   const level = levelOf(have, floor);
   const short = need > Math.max(0, have);
   return (
-    <button ref={ref} type="button" className={`sk-cell pressable${have <= 0 ? " is-empty" : ""}`} onClick={() => onOpen(code)}
+    <button ref={ref} type="button" className={`sk-cell pressable${have <= 0 ? " is-empty" : ""}${short ? " is-short" : ""}`} onClick={() => onOpen(code)}
       aria-label={`${code}，库存 ${have} 颗${short ? `，计划还差 ${need - Math.max(0, have)}` : ""}`}>
       <span className="sk-cell-top"><Bead code={code} size={24} /><span className="code">{code}</span></span>
       <span className="sk-qty"><DiffNumber value={have} /></span>

@@ -240,15 +240,18 @@ export default function Shopping() {
   const toggle = (id: string) => setManual((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const pickTag = (t: string) => { setOnlyTag(t); setManual(new Set()); setEdits({}); setApplied(null); setPlanCleared(true); };
   const toggleVerified = (on: boolean) => { setOnlyVerified(on); setManual(new Set()); setEdits({}); setApplied(null); setPlanCleared(true); };
+  const placeOrder = async () => {
+    if (!items.length) return;
+    try {
+      const id = await recordPlacedOrder({ items, planId: applied?.id, cost: grand, seller: seller.builtin ? undefined : seller.name, sellerId: seller.id });
+      toast(id ? "已记为在途订单" : "没有可登记的色号", id ? { label: "撤销", run: () => { void cancelOne(id, true); } } : undefined);
+    } catch { toast("记为在途订单失败，请重试"); }
+  };
   const copy = async () => {
     const text = shareText(items);
     const ok = await copyText(seller.builtin ? text : `卖家：${seller.name}\n${text}`);
     if (!ok) { toast("复制失败，请手动选择文字"); return; }
-    // 同时记为一张在途订单：到货后按订单入库，清单也会扣掉已在路上的
-    try {
-      const id = await recordPlacedOrder({ items, planId: applied?.id, cost: grand, seller: seller.builtin ? undefined : seller.name, sellerId: seller.id });
-      toast("已复制采购文本，并记为在途订单", id ? { label: "撤销", run: () => { void cancelOne(id, true); } } : undefined);
-    } catch { toast("已复制采购文本，但没记成在途订单"); }
+    toast("已复制采购文本", { label: "记为在途订单", run: () => { void placeOrder(); } });
   };
   const toggleRow = (code: string) => setOpenRows((cur) => { const n = new Set(cur); if (n.has(code)) n.delete(code); else n.add(code); return n; });
   const csv = () => {
@@ -312,9 +315,10 @@ export default function Shopping() {
         <span className="spacer" />
         <div className="row shop-actions">
           <a className="btn" href={onlyVerified ? "#/purchase?verified=1" : "#/purchase"}><Icon name="sparkle" />对比采购方案</a>
-          <button className="btn" disabled={!items.length} onClick={copy}><Icon name="copy" />复制采购文本</button>
-          <button className="btn" disabled={!liveRows.length} onClick={csv}><Icon name="download" />导出 CSV</button>
-          <button className="btn btn-iron" disabled={!items.length} onClick={() => setReceive(true)}><Icon name="check" />买回来了 → 入库</button>
+          <button type="button" className="btn" disabled={!items.length} onClick={() => void copy()}><Icon name="copy" />复制采购文本</button>
+          <button type="button" className="btn" disabled={!items.length} onClick={() => void placeOrder()} data-shop-place-order><Icon name="cart" />记为在途订单</button>
+          <button type="button" className="btn" disabled={!liveRows.length} onClick={csv}><Icon name="download" />导出 CSV</button>
+          <button type="button" className="btn btn-iron" disabled={!items.length} onClick={() => setReceive(true)}><Icon name="check" />买回来了 → 入库</button>
         </div>
       </section>
 
@@ -339,7 +343,7 @@ export default function Shopping() {
               {tagsInPlan.map((t) => <button type="button" key={t} className="chip shop-tag" aria-pressed={onlyTag === t} onClick={() => pickTag(t)}>只算{t}</button>)}
             </div>
           ) : null}
-          {splitHint ? <p className="meta shop-split">分系列各买各的约 <b>{formatMoney(splitHint.separate)}</b>；一次买齐约 <b>{formatMoney(splitHint.together)}</b>，省 {formatMoney(splitHint.extra)}（同一色号只取整一次）。</p> : null}
+          {splitHint ? <p className="meta shop-split">分系列各买各的约 <b className="num">{formatMoney(splitHint.separate)}</b>；一次买齐约 <b className="num">{formatMoney(splitHint.together)}</b>，省 <span className="num">{formatMoney(splitHint.extra)}</span>（同一色号只取整一次）。</p> : null}
           {active.length ? (
             <>
               <div className="row shop-pat-tools" style={{ marginTop: 6 }}>
@@ -424,8 +428,8 @@ export default function Shopping() {
                         <span className="shop-subnote" data-substitute-note><Bead code={subTo} size={18} /><span>用 {subTo} 代替，不买</span><button type="button" className="btn btn-sm btn-ghost" data-substitute-undo aria-label={`${r.code} 撤销代替，恢复购买`} onClick={() => undoSub(r.code)}>撤销</button></span>
                       ) : <input className="input num shop-buy" type="number" inputMode="numeric" min={0} aria-label={`${r.code} 建议购买`} value={qty} onChange={(e) => setEdits((cur) => ({ ...cur, [r.code]: Math.max(0, Math.round(Number(e.target.value)) || 0) }))} />}{!subTo && r.packLines && qty > 0 && est.lines.length ? <span className="meta shop-packtext" data-shop-packs={r.code}>{packLinesText(est.lines)}</span> : null}</td>
                       {showPackCol ? <td className="r shop-c-pack" data-label="包装规格"><input className="input num shop-pack" type="number" inputMode="numeric" min={1} aria-label={`${r.code} 包装规格`} value={packSizes[r.code] != null || packMode === "fixed" ? packOf(r.code) : ""} placeholder={String(packOf(r.code))} onChange={(e) => { const raw = e.target.value.trim(); setPackSizes((cur) => { const next = { ...cur }; if (raw === "") delete next[r.code]; else next[r.code] = Math.max(1, Math.round(Number(raw)) || 1); return next; }); setEdits({}); }} /></td> : null}
-                      <td className="r shop-c-cost" title={costTitle}>{subTo ? "—" : !item && qty > 0 && !est.lines.length ? <span className="chip chip-amber" data-shop-unfulfilled-row={r.code}>买不了</span> : formatMoney(est.cost)}</td>
-                      <td className="shop-c-why" data-label="原因">{r.reason === "shortfall" ? <span className="chip chip-iron">{inventoryReady ? "缺货" : "未入库"}</span> : <span className="chip chip-amber">补货</span>}</td>
+                      <td className="r shop-c-cost num" title={costTitle}>{subTo ? "—" : !item && qty > 0 && !est.lines.length ? <span className="chip chip-amber" data-shop-unfulfilled-row={r.code}>买不了</span> : formatMoney(est.cost)}</td>
+                      <td className="shop-c-why" data-label="原因" data-reason={r.reason}>{r.reason === "shortfall" ? <span className="chip chip-iron">{inventoryReady ? "缺货" : "未入库"}</span> : <span className="chip chip-amber">补货提醒</span>}</td>
                     </tr>
                   );
                 })}

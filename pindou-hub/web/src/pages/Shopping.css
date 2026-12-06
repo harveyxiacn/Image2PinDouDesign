@@ -38,7 +38,6 @@
 .shop-pat-tools .input { flex: 1; min-width: 140px; height: 32px; }
 .shop-split { padding: 6px 0 0; }
 .shop-pack { width: 84px; text-align: right; }
-.dash-onboard { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
 
 .shop-more { display: none; }
 .shop-order-note { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
@@ -68,10 +67,12 @@
   .table.shop-table td.shop-c-cost { grid-column: 2; grid-row: 2; text-align: right; font-weight: 600; white-space: nowrap; }
   .shop-buy { width: 100%; max-width: 220px; }
   .table.shop-table td.shop-c-need, .table.shop-table td.shop-c-stock, .table.shop-table td.shop-c-pack, .table.shop-table td.shop-c-why { display: none; grid-column: 1 / -1; }
+  .table.shop-table td.shop-c-why[data-reason="low"] { display: block; grid-column: 2; grid-row: 1; justify-self: end; }
+  .table.shop-table td.shop-c-why[data-reason="low"]::before { display: none; }
   .table.shop-table tr[data-open="true"] td.shop-c-need,
   .table.shop-table tr[data-open="true"] td.shop-c-stock,
   .table.shop-table tr[data-open="true"] td.shop-c-pack,
-  .table.shop-table tr[data-open="true"] td.shop-c-why { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--ink-2); font-size: var(--t-small); }
+  .table.shop-table tr[data-open="true"] td.shop-c-why:not([data-reason="low"]) { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--ink-2); font-size: var(--t-small); }
   .shop-table td[data-label]::before { content: attr(data-label); color: var(--ink-3); }
   .shop-table .shop-pack { width: 120px; }
   .table.shop-table tr.shop-done { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
@@ -84,5 +85,5 @@
 @media (pointer: coarse) { .shop-subnote .btn { min-height: 44px; } }
 @media (max-width: 560px) { .shop-subnote { justify-content: flex-start; } }
 .shop-packtext { display: block; margin-top: 2px; font-size: var(--t-small); text-align: right; }
-.shop-packctl select.input { width: 100%; min-width: 0; text-overflow: ellipsis; }
+.shop-packctl .select { width: 100%; min-width: 0; text-overflow: ellipsis; }
 @media (max-width: 560px) { .shop-packtext { text-align: left; } .shop-packctl { grid-template-columns: minmax(0, 1fr); } }

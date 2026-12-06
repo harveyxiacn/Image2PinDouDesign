@@ -16,7 +16,7 @@ export function Thumb({ id, fallbackId, alt }: { id?: string; fallbackId?: strin
   );
 }
 
-const STATUS_CHIP: Record<Pattern["status"], string> = { idea: "chip", planned: "chip chip-amber", making: "chip chip-iron", done: "chip chip-leaf" };
+const STATUS_CHIP: Record<Pattern["status"], string> = { idea: "chip", planned: "chip chip-amber", making: "chip chip-ink", done: "chip chip-leaf" };
 
 export function ReadinessMeter({ pattern, stock, inventoryReady = true }: { pattern: Pattern; stock: Counts; inventoryReady?: boolean }) {
   const r = readiness(pattern, stock);

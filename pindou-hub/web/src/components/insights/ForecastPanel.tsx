@@ -23,7 +23,7 @@ export function ForecastRowItem({ row }: { row: ForecastRow }) {
       <span className="fc-code"><Bead code={row.code} size={20} /><b className="code">{row.code}</b></span>
       <span className={`chip fc-chip ${tone}`}>{row.label}</span>
       <span className="fc-facts meta">{facts}</span>
-      <span className="fc-buy">{row.buyBeads > 0 ? <><b>买 {formatPackText(row.packs)}</b><span className="meta">共 {fmt(row.buyBeads)} 颗 · {formatMoney(row.cost)}</span></> : <span className="meta">暂不用买</span>}</span>
+      <span className="fc-buy num">{row.buyBeads > 0 ? <><b>买 {formatPackText(row.packs)}</b><span className="meta num">共 {fmt(row.buyBeads)} 颗 · {formatMoney(row.cost)}</span></> : <span className="meta">暂不用买</span>}</span>
     </li>
   );
 }
@@ -60,8 +60,8 @@ export function ForecastPanel() {
               <InsightEmpty title="暂时不用补货" text={result.thin ? "计划里的图纸都够用。" : "计划够用，按日常用量短期内也不会用完。"} />
             )}
             <div className="fc-foot">
-              <div className="fc-total">
-                {buyRows.length ? <><b>合计 {buyRows.length} 个色号 · {fmt(totals.beads)} 颗</b><span className="meta">约 {formatMoney(totals.cost)}（按 1200 颗装 {formatMoney(result.price1200)} 算，可在采购页修改）</span></> : <span className="meta">没有需要买的</span>}
+              <div className="fc-total num">
+                {buyRows.length ? <><b>合计 {buyRows.length} 个色号 · {fmt(totals.beads)} 颗</b><span className="meta num">约 {formatMoney(totals.cost)}（按 1200 颗装 {formatMoney(result.price1200)} 算，可在采购页修改）</span></> : <span className="meta">没有需要买的</span>}
               </div>
               <button type="button" className="btn btn-primary" data-forecast-copy disabled={!buyRows.length} onClick={copy}>复制补货清单</button>
             </div>

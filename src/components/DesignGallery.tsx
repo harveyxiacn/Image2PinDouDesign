@@ -58,8 +58,8 @@ export function DesignGallery({ designs, activeId, palette, draftIds, progress, 
                 {task && <span className="design-card-spinner" aria-hidden="true" />}
               </span>
               <span className="design-card-text">
-                <span className="design-card-name">{design.fileName}</span>
-                <small>{design.boardWidth} × {design.boardHeight} · {beads} 颗</small>
+                <span className="design-card-name" title={design.fileName}>{design.fileName}</span>
+                <small>{design.boardWidth} × {design.boardHeight} · {beads.toLocaleString()} 颗</small>
               </span>
               {draftIds.has(design.id) && <em className="design-card-badge">草稿</em>}
             </button>
@@ -81,7 +81,7 @@ export function DesignGallery({ designs, activeId, palette, draftIds, progress, 
             <span className="bead-loader" aria-hidden="true"><i /><i /><i /><i /></span>
           </span>
           <span className="design-card-text">
-            <span className="design-card-name">{task.fileName}</span>
+            <span className="design-card-name" title={task.fileName}>{task.fileName}</span>
             <small>生成中 {task.percent}%</small>
           </span>
         </div>

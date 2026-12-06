@@ -53,7 +53,7 @@ export function CostPanel({ stats, sellerNames }: { stats: CostStats; sellerName
         <li className={`ins-tile${stats.avgCostPerWork == null ? "" : " amber"}`}>
           <span className="label">每件作品</span>
           <b className="num" data-cost-per-work>{stats.avgCostPerWork == null ? "—" : yuan(stats.avgCostPerWork)}</b>
-          <span className="meta">{stats.completedWorks ? `${fmt(stats.completedWorks)} 件已完成 · 共 ${yuan(stats.completedCost)}` : "还没有已完成的作品"}</span>
+          <span className="meta num">{stats.completedWorks ? `${fmt(stats.completedWorks)} 件已完成 · 共 ${yuan(stats.completedCost)}` : "还没有已完成的作品"}</span>
         </li>
       </ul>
 

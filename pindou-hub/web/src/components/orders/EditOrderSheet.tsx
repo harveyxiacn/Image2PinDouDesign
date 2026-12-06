@@ -1,6 +1,6 @@
 // 修改订单（数量、增减色号、卖家、备注、预计总价），也用来手动记一张新订单。
 import { useState } from "react";
-import { Bead, Sheet, fmt, toast } from "../ui";
+import { Bead, Icon, Sheet, fmt, toast } from "../ui";
 import { colorOf } from "../../lib/palette";
 import { CodePicker } from "../stock/CodePicker";
 import { receivedByCode, type Order } from "../../lib/orders";
@@ -39,16 +39,29 @@ export function EditOrderSheet({ order, live, onClose }: { order?: Order; live: 
     }>
       <div className="stack" data-order-edit-sheet>
         <div className="sk-rows">
-          {rows.map((r, i) => (
-            <div className="ord-edit-row" key={r.code} data-order-edit-row={r.code}>
-              <span className="bead-code"><Bead code={r.code} /><span className="code">{r.code}</span><span className="meta">{colorOf(r.code)?.nameZh}{got[r.code] ? ` · 已到 ${fmt(got[r.code])}` : ""}</span></span>
-              <input className="input num" type="number" inputMode="numeric" min={got[r.code] ?? 0} aria-label={`${r.code} 订购数量`} value={r.q} onChange={(e) => setRows((cur) => cur.map((x, j) => (j === i ? { ...x, q: e.target.value } : x)))} />
-              <input className="input num" type="number" inputMode="decimal" min={0} step="0.01" aria-label={`${r.code} 这一行的预计金额（元，选填）`} placeholder="金额 元" data-order-line-amount value={r.a} onChange={(e) => setRows((cur) => cur.map((x, j) => (j === i ? { ...x, a: e.target.value } : x)))} />
-            </div>
-          ))}
+          {rows.map((r, i) => {
+            const received = got[r.code] ?? 0;
+            return (
+              <div className="ord-edit-row" key={r.code} data-order-edit-row={r.code}>
+                <span className="bead-code ord-e-bead"><Bead code={r.code} /><span className="code">{r.code}</span><span className="meta">{colorOf(r.code)?.nameZh}{received ? ` · 已到 ${fmt(received)}` : ""}</span></span>
+                <input className="input num ord-e-qty" type="number" inputMode="numeric" min={received} aria-label={`${r.code} 订购数量`} value={r.q} onChange={(e) => setRows((cur) => cur.map((x, j) => (j === i ? { ...x, q: e.target.value } : x)))} />
+                <input className="input num ord-e-amt" type="number" inputMode="decimal" min={0} step="0.01" aria-label={`${r.code} 这一行的预计金额（元，选填）`} placeholder="金额 元" data-order-line-amount value={r.a} onChange={(e) => setRows((cur) => cur.map((x, j) => (j === i ? { ...x, a: e.target.value } : x)))} />
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm ord-e-del"
+                  disabled={received > 0}
+                  title={received > 0 ? "该色号已有到货记录，不能直接移除" : `移除 ${r.code}`}
+                  aria-label={`移除 ${r.code}`}
+                  onClick={() => setRows((cur) => cur.filter((_, j) => j !== i))}
+                >
+                  <Icon name="x" size={16} />
+                </button>
+              </div>
+            );
+          })}
           {!rows.length ? <p className="meta">还没有色号，从下面搜索添加。</p> : null}
         </div>
-        <p className="meta">数量不能低于已经到货的数量；改成 0 就从订单里去掉这个色号。</p>
+        <p className="meta">数量不能低于已经到货的数量；未到货的色号可点右侧 × 移除。</p>
         <CodePicker taken={rows.map((r) => r.code)} onPick={(code) => setRows((cur) => (cur.some((x) => x.code === code) ? cur : [...cur, { code, q: "", a: "" }]))} placeholder="添加色号，如 A1 / 红" />
         <div className="grid-2" style={{ gap: 12 }}>
           <label className="field"><span>卖家（选填）</span><input className="input" value={seller} onChange={(e) => setSeller(e.target.value)} placeholder="如：某某旗舰店" maxLength={40} /></label>

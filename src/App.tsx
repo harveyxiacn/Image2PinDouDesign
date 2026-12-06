@@ -96,6 +96,7 @@ export default function App() {
   const [sourceFilter, setSourceFilter] = useState<StatsSourceFilter>("all");
   const [compareBrandId, setCompareBrandId] = useState<BeadBrandId>("mard");
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("size");
+  const [mobileNavTarget, setMobileNavTarget] = useState<"stage" | InspectorTab>("stage");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [fitTolerance, setFitTolerance] = useState<FitTolerance>(8);
@@ -936,10 +937,11 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const kitRegisteredCount = kitPalette.filter((color) => (inventory.owned[color.code] ?? 0) > 0).length;
 
-  // 窄屏时检查器在图纸下方：切换标签后把它滚进视野；宽屏三栏常驻，不滚动。
+  // 窄屏（≤900px）时检查器在图纸下方：切换标签后把它滚进视野；宽屏/平板两栏以上常驻，不滚动。
   const openInspector = (tab: InspectorTab) => {
     setInspectorTab(tab);
-    if (typeof window !== "undefined" && window.matchMedia?.("(max-width: 1180px)").matches) {
+    setMobileNavTarget(tab);
+    if (typeof window !== "undefined" && window.matchMedia?.("(max-width: 900px)").matches) {
       window.requestAnimationFrame(() => document.getElementById("inspector")?.scrollIntoView({ block: "start" }));
     }
   };
@@ -1042,8 +1044,8 @@ export default function App() {
             ))}
           </ol>
           <div className="topbar-stats" aria-label={`${STATS_SOURCE_LABELS[sourceFilter]}统计`}>
-            <span><strong>{filteredDesignCount}</strong> 张图纸</span>
-            <span><strong>{totalBeads}</strong> 颗豆</span>
+            <span><strong>{filteredDesignCount.toLocaleString()}</strong> 张图纸</span>
+            <span><strong>{totalBeads.toLocaleString()}</strong> 颗豆</span>
           </div>
         </div>
       </header>
@@ -1081,42 +1083,44 @@ export default function App() {
           </aside>
 
           <section className="stage" aria-label="图纸">
-            {/* 浮在图纸上方，出现 / 消失时不会把图纸顶上顶下 */}
-            <div className="stage-notices">
-              {error && (
-                <div className="error-box" role="alert">
-                  <span>
-                    {error}
-                    <small>可以换一张图、在「尺寸」里减小格数，或稍后再试；已有图纸不受影响。</small>
-                  </span>
-                  <button type="button" className="link-button" onClick={() => setError(null)}>知道了</button>
-                </div>
-              )}
-              {isConverting && (
-                <div className="converting-banner" role="status">
-                  <span className="bead-loader" aria-hidden="true"><i /><i /><i /><i /></span>
-                  <strong>正在像素化并匹配色号…</strong>
-                  {Object.keys(conversionProgress).length > 0 && (
-                    <ul className="conversion-task-list">
-                      {Object.entries(conversionProgress).map(([id, task]) => (
-                        <li key={id} className="conversion-task">
-                          <span className="conversion-task-name" title={task.fileName}>{task.fileName}</span>
-                          <progress
-                            className="conversion-task-bar"
-                            value={task.percent}
-                            max={100}
-                            aria-label={`${task.fileName} 转换进度 ${task.percent}%`}
-                          />
-                          <span className="conversion-task-percent">{task.percent}%</span>
-                          <button type="button" className="conversion-cancel" onClick={() => cancelConversion(id)}>取消</button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-
-            </div>
+            {(error || isConverting) && (
+              <div className="stage-notices">
+                {error && (
+                  <div className="error-box" role="alert">
+                    <span>
+                      {error}
+                      <small>可以换一张图、在「尺寸」里减小格数，或稍后再试；已有图纸不受影响。</small>
+                    </span>
+                    <button type="button" className="link-button" onClick={() => setError(null)}>知道了</button>
+                  </div>
+                )}
+                {isConverting && (
+                  <div className="converting-banner" role="status">
+                    <div className="converting-banner-head">
+                      <span className="bead-loader" aria-hidden="true"><i /><i /><i /><i /></span>
+                      <strong>正在像素化并匹配色号…</strong>
+                    </div>
+                    {Object.keys(conversionProgress).length > 0 && (
+                      <ul className="conversion-task-list">
+                        {Object.entries(conversionProgress).map(([id, task]) => (
+                          <li key={id} className="conversion-task">
+                            <span className="conversion-task-name" title={task.fileName}>{task.fileName}</span>
+                            <progress
+                              className="conversion-task-bar"
+                              value={task.percent}
+                              max={100}
+                              aria-label={`${task.fileName} 转换进度 ${task.percent}%`}
+                            />
+                            <span className="conversion-task-percent">{task.percent}%</span>
+                            <button type="button" className="conversion-cancel" onClick={() => cancelConversion(id)}>取消</button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             <DesignPreview
               design={activeDesign}
@@ -1157,7 +1161,7 @@ export default function App() {
 
           <Inspector
             tab={inspectorTab}
-            onTabChange={setInspectorTab}
+            onTabChange={(tab) => { setInspectorTab(tab); setMobileNavTarget(tab); }}
             header={(
               <div className="inspector-head">
                 <p className="settings-scope">{settingsTarget}</p>
@@ -1329,14 +1333,21 @@ export default function App() {
 
       {hasWorkspace && (
         <nav className="mobile-nav" aria-label="手机端快捷导航">
-          <button type="button" onClick={() => document.getElementById("preview-title")?.scrollIntoView({ block: "start" })}>
+          <button
+            type="button"
+            aria-current={mobileNavTarget === "stage" ? "true" : undefined}
+            onClick={() => {
+              setMobileNavTarget("stage");
+              document.getElementById("preview-title")?.scrollIntoView({ block: "start" });
+            }}
+          >
             <IconEdit />图纸
           </button>
           {INSPECTOR_TABS.map((tab) => (
             <button
               key={tab.id}
               type="button"
-              aria-current={inspectorTab === tab.id ? "true" : undefined}
+              aria-current={mobileNavTarget === tab.id ? "true" : undefined}
               onClick={() => openInspector(tab.id)}
             >
               {tab.id === "size" ? <IconSettings /> : tab.id === "color" ? <IconDroplet /> : tab.id === "beads" ? <IconGrid /> : <IconSliders />}

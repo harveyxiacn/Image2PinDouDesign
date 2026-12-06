@@ -244,13 +244,13 @@ export function BoardPicker({
               成品约 {formatCm(size.width, beadPitchMm)} × {formatCm(size.height, beadPitchMm)} cm（
               <button
                 type="button"
-                className="link-button"
+                className="inline-link"
                 onClick={toggleBeadPitch}
                 title={`点击切换为 ${beadPitchMm === 2.6 ? "5" : "2.6"}mm 豆尺寸`}
               >
                 {beadPitchMm}mm 豆
               </button>
-              ） · 最多 {size.width * size.height} 颗
+              ） · 最多 {(size.width * size.height).toLocaleString()} 颗
             </span>
           </>
         ) : (

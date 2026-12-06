@@ -139,8 +139,8 @@ export function StatsTable({
 
       {showInventory && shortfall && rows.length > 0 && (
         shortages.length ? <details className="stats-shortages">
-          <summary>还缺 {shortages.length} 色，共 {shortages.reduce((sum, [, n]) => sum + n, 0)} 颗</summary>
-          <ul>{shortages.map(([code, n]) => <li key={code}>{code} · {n} 颗</li>)}</ul>
+          <summary>还缺 {shortages.length} 色，共 {shortages.reduce((sum, [, n]) => sum + n, 0).toLocaleString()} 颗</summary>
+          <ul>{shortages.map(([code, n]) => <li key={code}>{code} · {n.toLocaleString()} 颗</li>)}</ul>
         </details> : <p className="stats-scope-note">当前统计范围内的用豆已备齐。</p>
       )}
       {rows.length === 0 ? (
@@ -161,12 +161,12 @@ export function StatsTable({
                 <th>颜色</th>
                 <th>色号</th>
                 {showBrandCompare && <th>对照色号</th>}
-                <th>HEX</th>
-                <th>数量</th>
+                <th className="col-hex">HEX</th>
+                <th className="col-num">数量</th>
                 {showInventory && (
                   <>
-                    <th>已有</th>
-                    <th>差缺</th>
+                    <th className="col-num">已有</th>
+                    <th className="col-num">差缺</th>
                   </>
                 )}
               </tr>
@@ -202,11 +202,11 @@ export function StatsTable({
                         ) : "—"}
                       </td>
                     )}
-                    <td className="mono">{color?.hex ?? "-"}</td>
-                    <td>{count}</td>
+                    <td className="mono col-hex">{color?.hex ?? "-"}</td>
+                    <td className="col-num">{count.toLocaleString()}</td>
                     {showInventory && (
                       <>
-                        <td>
+                        <td className="col-num">
                           <input
                             className="owned-input"
                             type="number"
@@ -217,8 +217,8 @@ export function StatsTable({
                             onChange={(event) => onOwnedChange(code, Number(event.target.value))}
                           />
                         </td>
-                        <td className={missing > 0 ? "shortfall-positive" : "shortfall-zero"}>
-                          {missing > 0 ? missing : "—"}
+                        <td className={`col-num ${missing > 0 ? "shortfall-positive" : "shortfall-zero"}`}>
+                          {missing > 0 ? missing.toLocaleString() : "—"}
                         </td>
                       </>
                     )}
