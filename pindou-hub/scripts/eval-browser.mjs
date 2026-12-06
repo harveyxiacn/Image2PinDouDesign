@@ -5,7 +5,8 @@
 //   若页面提供 window.__pdLastAnalysis（见交接说明的可选钩子）则优先用它。
 // 用法（在 pindou-hub 目录）：
 //   node scripts/eval-browser.mjs [目录] [--only 关键字] [--truth 路径] [--out 路径] [--resume] [--retry-errors]
-//        [--timeout 毫秒(默认 240000)] [--dist 构建目录] [--profile-dir 目录]
+//        [--timeout 毫秒(默认 240000)] [--dist 构建目录] [--profile-dir 目录] [--kit omit|套装ID]
+//   指定 --kit 时先用 eval-browser-build.mjs 构建临时评测页面。
 //   node scripts/eval-browser.mjs --compare nodeEval.json browserEval.json [--top 10]
 // 临时 Hub（独立端口 + 临时数据目录）和独立配置的 Edge（独立 CDP 端口）都由本脚本启动，只停自己启动的。
 import { spawn } from "node:child_process";
@@ -20,7 +21,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const HUB = resolve(HERE, "..");
 const args = process.argv.slice(2);
 if (args.includes("--help") || args.includes("-h")) {
-  console.log("用法（在 pindou-hub 目录）：\n  node scripts/eval-browser.mjs [目录] [--only 关键字] [--truth 路径] [--out 路径] [--resume] [--retry-errors] [--timeout 毫秒] [--dist 构建目录] [--profile-dir 目录] [--hd off] [--ocr 语言|缩放]\n  node scripts/eval-browser.mjs --compare nodeEval.json browserEval.json [--top 10]\n  --ocr 例：\"eng|1\" / \"eng+chi_sim|auto\"（写 localStorage pindou.ocrCfg，调试 OCR 配置）");
+  console.log("用法（在 pindou-hub 目录）：\n  node scripts/eval-browser.mjs [目录] [--only 关键字] [--truth 路径] [--out 路径] [--resume] [--retry-errors] [--timeout 毫秒] [--dist 构建目录] [--profile-dir 目录] [--hd off] [--ocr 语言|缩放] [--kit omit|套装ID]\n  node scripts/eval-browser.mjs --compare nodeEval.json browserEval.json [--top 10]\n  --kit 需要用 eval-browser-build.mjs 构建的页面。omit 会省略识别选项中的 kitId。\n  --ocr 例：\"eng|1\" / \"eng+chi_sim|auto\"（写 localStorage pindou.ocrCfg，调试 OCR 配置）");
   process.exit(0);
 }
 const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null; };
@@ -79,12 +80,13 @@ if (args.includes("--compare")) {
 
 // ------------------------------------------------------------------ infra
 const freePort = () => new Promise((res, rej) => { const s = net.createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => res(p)); }); s.on("error", rej); });
-const dir = resolve(args.find((a, i) => !a.startsWith("--") && !["--only", "--truth", "--out", "--timeout", "--dist", "--profile-dir", "--top", "--hd", "--ocr", "--dump-pixels"].includes(args[i - 1])) ?? join(HUB, "拼豆图"));
+const dir = resolve(args.find((a, i) => !a.startsWith("--") && !["--only", "--truth", "--out", "--timeout", "--dist", "--profile-dir", "--top", "--hd", "--ocr", "--dump-pixels", "--kit"].includes(args[i - 1])) ?? join(HUB, "拼豆图"));
 const truthPath = opt("--truth") ?? join(HUB, "web/src/test/chart-truth.json");
 const truth = loadTruth(truthPath);
 const outPath = opt("--out") ?? join(tmpdir(), "pindou-eval-browser.json");
 const only = opt("--only");
 const ocrCfgArg = opt("--ocr");
+const kitArg = opt("--kit"); // omit | mard-221 | mard-24, requires eval-browser-build.mjs
 const hdMode = opt("--hd"); // off：写 localStorage pindou.hdMode=off（界面“高清化：关”）
 const dumpDir = opt("--dump-pixels"); // 把浏览器解码出来的像素（与界面同一路径：缩到长边 2400）存成 .rgba，供 eval-pixels.mjs 在 Node 里复现
 const perChartMs = Number(opt("--timeout") ?? 240000);
@@ -115,10 +117,13 @@ function send(method, params = {}, timeoutMs = 60000) {
 async function startBrowser() {
   cdpPort = await freePort();
   const profile = join(workDir, `profile-${Date.now()}`); rmSync(profile, { recursive: true, force: true });
-  browser = spawn(browserPath, ["--headless=new", `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--hide-scrollbars", "about:blank"], { stdio: "ignore" });
+  browser = spawn(browserPath, ["--headless=new", `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--disable-extensions", "--hide-scrollbars", "about:blank"], { stdio: "ignore" });
   let wsUrl = null;
   for (let i = 0; i < 80 && !wsUrl; i++) {
-    try { const list = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json(); wsUrl = list.find((t) => t.type === "page")?.webSocketDebuggerUrl; } catch { /* starting */ }
+    try {
+      const list = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
+      wsUrl = list.find((t) => t.type === "page" && t.url === "about:blank")?.webSocketDebuggerUrl;
+    } catch { /* starting */ }
     if (!wsUrl) await sleep(250);
   }
   if (!wsUrl) throw new Error("browser CDP not reachable");
@@ -126,6 +131,7 @@ async function startBrowser() {
   ws.onmessage = (m) => { const msg = JSON.parse(m.data); const p = pending.get(msg.id); if (!p) return; pending.delete(msg.id); msg.error ? p.rej(new Error(msg.error.message)) : p.res(msg.result); };
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error("ws error")); });
   await send("Page.enable"); await send("Runtime.enable"); await send("DOM.enable");
+  if (kitArg) await send("Page.addScriptToEvaluateOnNewDocument", { source: `if (location.hostname === '127.0.0.1') window.__phEvalKit = ${JSON.stringify(kitArg)};` });
   await send("Emulation.setDeviceMetricsOverride", { width: 1366, height: 900, deviceScaleFactor: 1, mobile: false });
 }
 async function stopBrowser() {
@@ -167,7 +173,7 @@ const EXTRACT = `(() => {
   const wr = res.whiteRing;
   const cl = res.grid?.clusters ?? [];
   return {
-    cols: res.grid?.grid?.cols ?? null, rows: res.grid?.grid?.rows ?? null,
+    cols: res.grid?.grid?.cols ?? null, rows: res.grid?.grid?.rows ?? null, kit: res.kit ?? null,
     isChart: res.isChart, notChartReason: res.notChartReason, header: res.header ?? null, method: res.method, confidence: res.confidence,
     counts: res.counts,
     wr: wr ? { applied: wr.applied, total: wr.total, removed: wr.removed, countsDelta: wr.countsDelta, darkShareBefore: wr.darkShareBefore, darkShareAfter: wr.darkShareAfter } : null,
@@ -191,6 +197,7 @@ function build(raw, ms, rel) {
   const rec = { name: rel, file: rel, ms, via: raw.viaHook ? "hook" : "fiber" };
   const wr = raw.wr;
   rec.cols = raw.cols; rec.rows = raw.rows; rec.isChart = raw.isChart; rec.notChartReason = raw.notChartReason; rec.header = raw.header; rec.method = raw.method; rec.confidence = raw.confidence;
+  rec.kit = raw.kit;
   // 与 Node 评测同一口径：counts/total 是“带圈”，去圈后的数字放 rec.ring
   rec.counts = wr?.applied ? Object.fromEntries(Object.entries(raw.counts).map(([k, v]) => [k, v + (wr.countsDelta[k] ?? 0)]).concat(Object.entries(wr.countsDelta).filter(([k]) => !(k in raw.counts)))) : raw.counts;
   rec.total = sumOf(rec.counts);

@@ -88,7 +88,7 @@ export type LegendReading = {
   /** 图例色块实际渲染色（色号 → RGB），读得到时才有；用于校准格子颜色匹配 */
   colors?: Record<string, { r: number; g: number; b: number }>;
   /** 图例里所有色块（含没读出数量的）：色号 + 色块实际渲染色，构成闭集色板；count 为 null 表示数量没读到 */
-  palette?: Array<{ code: string; rgb: { r: number; g: number; b: number }; count: number | null; /** 色号是按颜色最近邻猜的（文字没读出） */ guessed?: boolean; /** 色块中心在图例所在图像里的坐标（按图例排列顺序推断色号用） */ x?: number; y?: number }>;
+  palette?: Array<{ code: string; rgb: { r: number; g: number; b: number }; count: number | null; /** 色号是按颜色最近邻猜的（文字没读出） */ guessed?: boolean; /** 未能独立对应到格内色号的猜号 */ unmatched?: boolean; /** 色块在图例中的中心与尺寸 */ x?: number; y?: number; width?: number; height?: number }>;
 };
 
 export type StepStatus = "ok" | "warn" | "fail" | "skip";
@@ -104,8 +104,8 @@ export type AnalyzeOptions = {
   /** 生成网格读数时允许的色号；默认用图例色号，没有图例则用全部 MARD 色 */
   allowedCodes?: string[] | null;
   /**
-   * 色卡套装 id（如 "mard-221"；界面传用户选的套装，默认不限制）：没有可用图例时格子只在这一套里匹配；
-   * 图例色块没读出文字时，按颜色猜号也先在这一套里找。图纸抬头写了套装（“Mard221”）时以抬头为准（那是这张图自己的证据）；抬头没写才用这个值。
+   * 用户选的套装 id（如 "mard-221"）只在颜色接近时提供匹配偏好。
+   * 图纸抬头自己指定套装（如 “Mard221”）时，按抬头约束色号。
    * allowedCodes 若同时传了，格子匹配以 allowedCodes 为准。
    */
   kitId?: string | null;

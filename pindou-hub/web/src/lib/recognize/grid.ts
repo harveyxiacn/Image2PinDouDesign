@@ -3,6 +3,7 @@ import { ciede2000, rgbToHex, rgbToLab } from "@engine/color";
 import { MARD_PALETTE } from "@engine/palette";
 import type { Lab, PixelSource } from "@engine/types";
 import type { CellColorStat, ColorCluster, GridDetection, GridReading, Rect } from "./types";
+import { KIT_PREFERENCE_GAP } from "./kitHint";
 
 const MIN_PITCH = 4;
 const MAX_LAG = 250;
@@ -1037,7 +1038,6 @@ type Cluster = { lab: Lab; r: number; g: number; b: number; n: number; code: str
 function chroma(l: Lab) { return Math.hypot(l.a, l.b); }
 function de76(a: Lab, b: Lab) { return Math.hypot(a.l - b.l, a.a - b.a, a.b - b.b); }
 
-/** 网格外像素的主导色（背景）；外圈像素太少时返回 null。 */
 /**
  * 上 / 下信箱条：从图像最上 / 最下往里，整行几乎同一种深色（最大通道 < 48、行内起伏 ≤ 14）的连续行。
  * 返回 [第一行非条带, 最后一行非条带 + 1]；没有条带时为 [0, height]。条带至少要占 2% 图高才算（避免把一两行黑边当条带）。
@@ -1062,6 +1062,7 @@ export function letterboxRows(src: PixelSource): [number, number] {
   return [top >= min ? top : 0, height - bottom >= min ? bottom : height];
 }
 
+/** 网格外像素的主导色（背景）；外圈像素太少时返回 null。 */
 function estimateBackground(src: PixelSource, grid: GridDetection, acc: DominantColor) {
   const gx0 = grid.x0, gy0 = grid.y0;
   const gx1 = grid.x0 + grid.cols * grid.pitchX, gy1 = grid.y0 + grid.rows * grid.pitchY;
@@ -1096,6 +1097,7 @@ export function readGrid(
   grid: GridDetection,
   opts: {
     allowedCodes?: string[] | null;
+    preferredCodes?: ReadonlySet<string> | null;
     treatBackgroundAsEmpty?: boolean;
     legendCodes?: string[] | null;
     /** 图例色块实际渲染色（色号 → RGB）：有则作为该色号的匹配目标，没有再用色卡色 */
@@ -1111,8 +1113,9 @@ export function readGrid(
   } = {}
 ): GridReading {
   const treatEmpty = opts.treatBackgroundAsEmpty !== false;
-  const legend = (opts.legendCodes ?? []).map((c) => c.toUpperCase());
   const allowed = (opts.allowedCodes ?? []).map((c) => c.toUpperCase());
+  const hard = new Set(allowed);
+  const legend = (opts.legendCodes ?? []).map((c) => c.toUpperCase()).filter((c) => !hard.size || hard.has(c));
   const wanted = new Set(legend.length >= 2 ? legend : allowed);
   const sampled = opts.legendColors ?? {};
   // 校准：图例色块的实际颜色优先于色卡（旧版导出 / 其他软件的色值与现在的 MARD 不同）
@@ -1120,6 +1123,7 @@ export function readGrid(
   const isCal = (code: string) => !!sampled[code];
   let candidates = calibrated.filter((c) => wanted.has(c.code));
   if (!candidates.length) candidates = calibrated;
+  const preferred = !allowed.length && legend.length < 2 ? opts.preferredCodes : null;
   // 图例可能没读全（OCR 漏读几个色号）：图例之外的色卡色作为“备选”，只有明显更接近时才采用
   const restPool = legend.length >= 2 && !allowed.length ? calibrated.filter((c) => !wanted.has(c.code)) : [];
 
@@ -1239,10 +1243,13 @@ export function readGrid(
   const colorCode: string[] = [];
   clusters.forEach((c, j) => {
     let best = Infinity;
+    let bestPreferred = Infinity, preferredCode = "";
     for (const p of candidates) {
       const de = ciede2000(c.lab, p.lab);
       if (de < best) { best = de; c.code = p.code; }
+      if (preferred?.has(p.code) && de < bestPreferred) { bestPreferred = de; preferredCode = p.code; }
     }
+    if (bestPreferred <= 10 && bestPreferred <= best + KIT_PREFERENCE_GAP) { best = bestPreferred; c.code = preferredCode; }
     // 闭集：只有“占比够大（≥0.5% 格子）且与所有色块都差很远（ΔE>8）”的簇才允许用图例之外的色号
     const restOk = restPool.length > 0 && (!opts.closedPalette || (c.n >= Math.max(6, 0.005 * cells.length) && best > 8));
     if (restOk) {

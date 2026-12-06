@@ -58,7 +58,14 @@ export function relabelGuessedLegend(legend: LegendReading, reading: GridReading
     if (assign.has(c.slot) || taken.has(c.code)) continue;
     assign.set(c.slot, c.code); taken.add(c.code);
   }
-  return assignLegendSlots(legend, assign);
+  const assigned = new Set(assign.values());
+  const collisions: number[] = [];
+  pal.forEach((p, slot) => {
+    if (!p.guessed || assign.has(slot)) return;
+    if (assigned.has(p.code)) collisions.push(slot);
+    else p.unmatched = true;
+  });
+  return assignLegendSlots(legend, assign, collisions);
 }
 
 /**
@@ -94,6 +101,6 @@ export function assignLegendSlots(legend: LegendReading, assign: Map<number, str
       legend.colors = colors;
     }
   }
-  for (const [slot, code] of assign2) { if (slots[slot]) { slots[slot].code = code; delete slots[slot].guessed; } }
+  for (const [slot, code] of assign2) { if (slots[slot]) { slots[slot].code = code; delete slots[slot].guessed; delete slots[slot].unmatched; } }
   return [...rename];
 }

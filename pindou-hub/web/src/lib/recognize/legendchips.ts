@@ -292,14 +292,14 @@ async function readTableLegend(img: PixelSource, chips: Chip[], bg: [number, num
     const cn = [...countVotes[i].entries()].sort((a, b) => b[1] - a[1]);
     const count = cn.length ? cn[0][0] : null;
     colors[code] = { r: c.r, g: c.g, b: c.b };
-    palette.push({ code, rgb: { r: c.r, g: c.g, b: c.b }, count, x: c.x + c.width / 2, y: c.y + c.height / 2 });
+    palette.push({ code, rgb: { r: c.r, g: c.g, b: c.b }, count, x: c.x + c.width / 2, y: c.y + c.height / 2, width: c.width, height: c.height });
     detail.push({ code, count, countAlts: cn.slice(1).map((x) => x[0]), codeAlts: ok.map((o) => o.code), dE: ok[0]?.dE ?? null, guessed: false, where: "table" });
     if (count !== null && count > 0 && !(code in counts)) { items.push({ code, count, source: "色块图例", votes: cn[0][1], ...(cn.length > 1 ? { alts: cn.slice(1).map((x) => x[0]) } : {}) }); counts[code] = count; confirmed += 1; }
   });
   return { items, counts, statedTotal: null, rawText: texts.join("\n").slice(0, 2000), colors, palette, chipCount: sorted.length, confirmed, entries: detail };
 }
 
-export async function readChipLegend(img: PixelSource, signal: AbortSignal, preferred: ReadonlySet<string> | null = null): Promise<ChipLegendResult | null> {
+export async function readChipLegend(img: PixelSource, signal: AbortSignal, preferred: ReadonlySet<string> | null = null, preferenceGap = Infinity): Promise<ChipLegendResult | null> {
   const { ocrWords } = await import("./ocr");
   const t0 = performance.now();
   /** 图例已经读了 1.2 秒以上：读数两遍一致的就不再多读（快的图照常读满，留备选读法） */
@@ -794,11 +794,14 @@ export async function readChipLegend(img: PixelSource, signal: AbortSignal, pref
     const free = preferred ? freeAll.filter((c) => preferred.has(c)) : freeAll;
     const rgb = { r: e.chip.r, g: e.chip.g, b: e.chip.b };
     const series = (pool: string[]) => (lead ? nearestCodesByColor(rgb, pool.filter((c) => c.startsWith(lead) && /^[0-9]/.test(c.slice(lead.length))), colorOf, 12, 3) : []);
-    let near = series(free);
-    if (!near.length && preferred) near = series(freeAll);
+    const choose = <T extends { dE: number }>(priority: T[], all: () => T[]) => {
+      if (priority.length && (!preferred || preferenceGap === Infinity)) return priority;
+      const fallback = all();
+      return priority.length && (!fallback.length || priority[0].dE <= fallback[0].dE + preferenceGap) ? priority : fallback;
+    };
+    let near = choose(series(free), () => series(freeAll));
     const leadOk = near.length > 0;
-    if (!near.length) near = nearestCodesByColor(rgb, free, colorOf, 12, 3);
-    if (!near.length && preferred) near = nearestCodesByColor(rgb, freeAll, colorOf, 12, 3);
+    if (!near.length) near = choose(nearestCodesByColor(rgb, free, colorOf, 12, 3), () => nearestCodesByColor(rgb, freeAll, colorOf, 12, 3));
     if (near.length) { e.code = near[0].code; e.dE = near[0].dE; e.guessed = true; e.leadOk = leadOk; e.codeAlts = near.map((n) => n.code); used.add(e.code); }
   }
 
@@ -843,7 +846,7 @@ export async function readChipLegend(img: PixelSource, signal: AbortSignal, pref
     }
     const rgb = e.synthetic ? (colorOf(e.code) ?? { r: e.chip.r, g: e.chip.g, b: e.chip.b }) : { r: e.chip.r, g: e.chip.g, b: e.chip.b };
     colors[e.code] = rgb;
-    palette.push({ code: e.code, rgb, count: e.count, ...(e.guessed ? { guessed: true } : {}), x: e.chip.x + e.chip.width / 2, y: e.chip.y + e.chip.height / 2 });
+    palette.push({ code: e.code, rgb, count: e.count, ...(e.guessed ? { guessed: true } : {}), x: e.chip.x + e.chip.width / 2, y: e.chip.y + e.chip.height / 2, width: e.chip.width, height: e.chip.height });
     detail.push({ code: e.code, count: e.count, countAlts: e.countAlts, codeAlts: e.codeAlts, dE: e.dE, guessed: e.guessed, where: e.where, cands: entryCands(e), codeSupport: e.codeTexts.filter((t) => literalInlineCode(t) === e.code).length });
     if (e.count !== null && e.count > 0) {
       items.push({ code: e.code, count: e.count, source: "色块图例", votes: e.votes, ...(e.countAlts.length ? { alts: e.countAlts } : {}) });

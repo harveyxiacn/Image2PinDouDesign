@@ -3,7 +3,7 @@
 // ocrSource = 原图），与 web/src/test/chart-truth.json 对照，打印表格与汇总，并把 JSON 写到 $TEMP/pindou-eval.json。
 // 用法（在 pindou-hub 目录）：node scripts/eval-recognition.mjs [目录] [--only 关键字] [--truth 路径] [--out 路径] [--no-ocr] [--summarize 旧结果.json]
 //       [--lowres F]  把每张图按面积平均缩到 F 倍（如 0.5 / 0.33）再以 JPEG 质量 60 重新编码，模拟“上传的是低清图”
-//       [--enhance off|auto|force]  高清化模式（默认 auto）
+//       [--enhance off|auto|force]  高清化模式（默认 auto），[--kit id] 传入界面选择的套装（缺省不传）
 //       环境变量 PH_RING_DUMP=目录  把检测到白圈的图画成字符画写到该目录（调试）；PH_NO_RING=1  关闭“去掉白色外圈”（只检测；rec.ring.applied=false）。rec.total 始终是带圈口径，rec.ring.totalAfter 是去圈后
 // 图片和 truth 都不进仓库；本脚本经 vite 的 ssrLoadModule 直接加载 TS 源码（走同一套 @engine 别名）。
 import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -130,7 +130,7 @@ function table(results) {
   return [head, ...rows].map((r) => r.map((c, i) => pad(c, widths[i])).join("  ")).join("\n");
 }
 
-export async function evaluate(mods, { dir, truth, only, ocr = true, lowres = 0, enhance = "auto", log = console.log }) {
+export async function evaluate(mods, { dir, truth, only, ocr = true, lowres = 0, enhance = "auto", kitId, log = console.log }) {
   const backend = mods.createNodeOcrBackend?.();
   if (backend && mods.setOcrBackend) mods.setOcrBackend(backend);
   if (process.env.PH_GLYPH_DEBUG) {
@@ -164,7 +164,7 @@ export async function evaluate(mods, { dir, truth, only, ocr = true, lowres = 0,
       const ac = new AbortController();
       const timer = setTimeout(() => ac.abort(), PER_IMAGE_TIMEOUT_MS);
       let res;
-      try { res = await mods.analyzePattern(src, { ocr, enhance, dropWhiteRing: !process.env.PH_NO_RING, ocrSource: src === full ? undefined : full, signal: ac.signal }); }
+      try { res = await mods.analyzePattern(src, { ocr, enhance, dropWhiteRing: !process.env.PH_NO_RING, ocrSource: src === full ? undefined : full, signal: ac.signal, ...(kitId === undefined ? {} : { kitId }) }); }
       finally { clearTimeout(timer); }
       rec.ms = Math.round(performance.now() - t0);
       rec.cols = res.grid?.grid.cols ?? null;
@@ -174,6 +174,7 @@ export async function evaluate(mods, { dir, truth, only, ocr = true, lowres = 0,
       rec.header = res.header;
       rec.method = res.method;
       rec.confidence = res.confidence;
+      rec.kit = res.kit ?? null;
       // 白色外圈：rec.counts / total 保持“带圈”口径（与 truth 和旧评测可比），去圈后的数字放在 rec.ring*
       const wr = res.whiteRing;
       if (process.env.PH_EVAL_MATRIX) {
@@ -257,12 +258,13 @@ function pathToFileUrl(p) { return new URL(`file:///${p.replaceAll("\\", "/").re
 process.env.PH_OCR_SCALE ??= "auto";
 async function main() {
   if (process.argv.includes("--help") || process.argv.includes("-h")) {
-    console.log("用法（在 pindou-hub 目录）：node scripts/eval-recognition.mjs [目录] [--only 关键字] [--truth 路径] [--out 路径] [--no-ocr] [--summarize 旧结果.json] [--lowres F] [--enhance off|auto|force]\n环境变量：PH_OCR_LANG=eng|eng+chi_sim（默认 eng）  PH_OCR_SCALE=auto|1（默认 auto：长边<1600 放大 2 倍，同浏览器）  PH_NO_RING=1  PH_RING_DUMP=目录");
+    console.log("用法（在 pindou-hub 目录）：node scripts/eval-recognition.mjs [目录] [--only 关键字] [--truth 路径] [--out 路径] [--no-ocr] [--summarize 旧结果.json] [--lowres F] [--enhance off|auto|force] [--kit id]\n环境变量：PH_OCR_LANG=eng|eng+chi_sim（默认 eng）  PH_OCR_SCALE=auto|1（默认 auto：长边<1600 放大 2 倍，同浏览器）  PH_NO_RING=1  PH_RING_DUMP=目录");
     return;
   }
   const args = process.argv.slice(2);
   const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null; };
-  const dir = resolve(args.find((a, i) => !a.startsWith("--") && !["--only", "--truth", "--out", "--summarize", "--lowres", "--enhance"].includes(args[i - 1])) ?? join(HUB, "拼豆图"));
+  const dir = resolve(args.find((a, i) => !a.startsWith("--") && !["--only", "--truth", "--out", "--summarize", "--lowres", "--enhance", "--kit"].includes(args[i - 1])) ?? join(HUB, "拼豆图"));
+  const kitId = opt("--kit") ?? undefined;
   const truthPath = opt("--truth") ?? join(HUB, "web/src/test/chart-truth.json");
   const truth = loadTruth(truthPath);
   const out = opt("--out") ?? join(tmpdir(), "pindou-eval.json");
@@ -274,7 +276,7 @@ async function main() {
       results = JSON.parse(readFileSync(opt("--summarize"), "utf8"));
       for (const r of results) { r.truth = findTruth(truth, r.name); r.metrics = score(mods, r, r.truth); }
     } else if (args.includes("--single")) {
-      results = await evaluate(mods, { dir, truth, only: opt("--only"), ocr: !args.includes("--no-ocr"), lowres: Number(opt("--lowres") ?? 0), enhance: opt("--enhance") ?? "auto" });
+      results = await evaluate(mods, { dir, truth, only: opt("--only"), ocr: !args.includes("--no-ocr"), lowres: Number(opt("--lowres") ?? 0), enhance: opt("--enhance") ?? "auto", kitId });
     } else {
       // 每张图一个子进程：tesseract 的 wasm 在个别输入上会直接让 node 进程崩溃，隔离后只丢一张，其余照常
       results = [];
@@ -282,7 +284,7 @@ async function main() {
         const rel = relative(dir, file).replaceAll("\\", "/");
         if (opt("--only") && !rel.includes(opt("--only"))) continue;
         const tmp = join(tmpdir(), `pindou-eval-one-${process.pid}.json`);
-        const run = (extra) => spawnSync(process.execPath, [fileURLToPath(import.meta.url), dir, "--single", "--only", rel, "--truth", truthPath, "--out", tmp, ...(opt("--lowres") ? ["--lowres", opt("--lowres")] : []), ...(opt("--enhance") ? ["--enhance", opt("--enhance")] : []), ...extra], { encoding: "utf8", timeout: 120_000 });
+        const run = (extra) => spawnSync(process.execPath, [fileURLToPath(import.meta.url), dir, "--single", "--only", rel, "--truth", truthPath, "--out", tmp, ...(opt("--lowres") ? ["--lowres", opt("--lowres")] : []), ...(opt("--enhance") ? ["--enhance", opt("--enhance")] : []), ...(kitId ? ["--kit", kitId] : []), ...extra], { encoding: "utf8", timeout: 120_000 });
         let one = null;
         try {
           let r = run([]);
@@ -307,4 +309,7 @@ async function main() {
   } finally { await server.close(); }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await main();
+  process.exit(0);
+}

@@ -36,6 +36,9 @@ export type ConfidenceInput = {
   totalGap?: number;
   /** 图例 / 网格都有数的色号里，超出容差的占比 */
   materialShare?: number;
+  /** 最终用量中由图例改名、字形模板或纸白规则推断的色号占比。 */
+  inferredShare?: number;
+  ordered?: boolean;
 };
 
 /** 图例与网格合计差超过这个比例，就是“数目对不上”，不能给高分。 */
@@ -46,12 +49,12 @@ export const MATERIAL_SHARE_LIMIT = 0.3;
 export const BROKEN_CONFIDENCE_CAP = 0.45;
 
 /** 图例与网格的合计差、实质差异占比（diff 里双方都有数的色号）。 */
-export function legendGridGap(diff: AnalyzeResult["diff"]): { totalGap: number; materialShare: number } {
-  const lt = diff.reduce((a, d) => a + d.legend, 0), gt = diff.reduce((a, d) => a + d.grid, 0);
+export function legendGridGap(diff: AnalyzeResult["diff"], printedTotal?: number | null): { totalGap: number; materialShare: number } {
+  const lt = printedTotal ?? diff.reduce((a, d) => a + d.legend, 0), gt = diff.reduce((a, d) => a + d.grid, 0);
   const both = diff.filter((d) => d.legend > 0 && d.grid > 0);
   return {
-    totalGap: Math.abs(lt - gt) / Math.max(lt, gt, 1),
-    materialShare: both.length ? both.filter((d) => !countsNear(d.legend, d.grid)).length / both.length : 0
+    totalGap: printedTotal === null ? 0 : Math.abs(lt - gt) / Math.max(lt, gt, 1),
+    materialShare: both.length >= 4 ? both.filter((d) => !countsNear(d.legend, d.grid)).length / both.length : 0
   };
 }
 
@@ -67,8 +70,10 @@ export function brokenReason(gap: { totalGap: number; materialShare: number }): 
  * → 最高 99%；证据完整且无实质疑点才允许 100%。容差内的少量图例/网格差不再触发 69% 封顶。
  */
 export function capOverallConfidence(input: ConfidenceInput): number {
-  const { confidence, capacityBad, headerBad, sizeBad, comparableDiffs, materialDiffs, paletteWarning, cellCoverage, legendUsed, reading, totalGap = 0, materialShare = 0 } = input;
+  const { confidence, capacityBad, headerBad, sizeBad, comparableDiffs, materialDiffs, paletteWarning, cellCoverage, legendUsed, reading, totalGap = 0, materialShare = 0, inferredShare = 0, ordered } = input;
   let out = confidence;
+  if (ordered || inferredShare > 0.25) out = Math.min(out, 0.7);
+  else if (inferredShare > 0) out = Math.min(out, 0.85);
   if (totalGap > TOTAL_GAP_LIMIT || materialShare > MATERIAL_SHARE_LIMIT) out = Math.min(out, BROKEN_CONFIDENCE_CAP);
   if (capacityBad || headerBad || sizeBad || materialDiffs > 0 || paletteWarning) {
     out = Math.min(out, 0.69);

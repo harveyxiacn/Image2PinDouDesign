@@ -126,6 +126,10 @@ export function reviewReasonsFor(result: AnalyzeResult): string[] {
   if (gap?.detail) reasons.push(gap.detail.replace(/，整体可信度已调低.*$/, ""));
   if (result.steps.some((s) => s.id === "glyph-template")) reasons.push("部分色号是按格内字形比对出来的，请对照原图核对");
   if (result.steps.some((s) => s.id === "legend-order")) reasons.push("图例色号读不清，已按图例顺序和颜色推断色号，请对照原图核对");
+  if (result.steps.some((s) => s.id === "legend-guessed")) reasons.push("部分图例色号是按色块颜色推断的，请对照原图核对");
+  if (result.steps.some((s) => s.id === "legend-relabel")) reasons.push("部分图例色号根据格内色号重新对应，请对照原图核对");
+  const paperWhite = result.steps.find((s) => s.id === "paper-white");
+  if (paperWhite?.detail) reasons.push(paperWhite.detail);
   const cap = gridCapacity(result);
   if (cap && result.method === "grid" && !result.cellCodesRead &&
       Math.max(result.source.width, result.source.height) <= 512 &&

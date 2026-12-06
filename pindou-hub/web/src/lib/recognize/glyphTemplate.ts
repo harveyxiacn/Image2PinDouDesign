@@ -57,7 +57,7 @@ function sample(r: Raster, u: number, v: number): number {
 }
 
 /** 面积平均缩放到 (W,H)（模板远大于目标，先用盒式平均再双线性，避免走样）。 */
-function resizeArea(r: Raster, W: number, H: number): Float32Array {
+export function resizeArea(r: Raster, W: number, H: number): Float32Array {
   const out = new Float32Array(W * H);
   const sx = r.w / W, sy = r.h / H;
   const ss = 3;
@@ -85,7 +85,45 @@ function blur3(a: Float32Array, W: number, H: number): Float32Array {
 
 export type TemplateScore = { code: string; score: number; /** 参考字形自然宽度 / 字形实际宽度（字数不对时明显偏离 1） */ ratio: number };
 
-const STRETCH = [0.92, 1, 1.08];
+const STRETCH = [1, 0.92, 1.08];
+const resizedTemplates = new Map<string, Float32Array>();
+const blurredTemplates = new Map<string, { unit: Float32Array; tail: number }>();
+
+function cached<T>(cache: Map<string, T>, key: string, limit: number, make: () => T): T {
+  const hit = cache.get(key);
+  if (hit !== undefined) return hit;
+  const value = make();
+  if (cache.size >= limit) cache.delete(cache.keys().next().value!);
+  cache.set(key, value);
+  return value;
+}
+
+function normalize(pixels: Float32Array) {
+  const mean = pixels.reduce((a, b) => a + b, 0) / pixels.length;
+  const unit = pixels.map((p) => p - mean);
+  const power = unit.reduce((a, b) => a + b * b, 0);
+  const norm = Math.sqrt(power) || 1;
+  let tail = 0;
+  const half = unit.length >>> 1;
+  for (let i = 0; i < unit.length; i += 1) {
+    unit[i] /= norm;
+    if (i >= half) tail += unit[i] * unit[i];
+  }
+  return { unit, tail };
+}
+
+function matchingTemplate(code: string, t: Raster, tw: number, bh: number, W: number, H: number, ox: number, pad: number) {
+  const sizeKey = `${code}:${tw}:${bh}`;
+  const cacheable = W * H <= 4096;
+  const render = () => {
+    const base = cacheable ? cached(resizedTemplates, sizeKey, 500, () => resizeArea(t, tw, bh)) : resizeArea(t, tw, bh);
+    const img = new Float32Array(W * H);
+    const from = Math.max(0, -ox), to = Math.min(tw, W - ox);
+    for (let y = 0; y < bh; y += 1) img.set(base.subarray(y * tw + from, y * tw + to), (pad + y) * W + ox + from);
+    return normalize(blur3(blur3(img, W, H), W, H));
+  };
+  return cacheable ? cached(blurredTemplates, `${sizeKey}:${W}:${H}:${ox}`, 1400, render) : render();
+}
 
 /**
  * 用参考字形给一张簇平均字形打分（越大越像，约 -1..1）。字形必须有包围盒。
@@ -102,7 +140,8 @@ export function scoreGlyphTemplates(g: Glyph, codes: string[]): TemplateScore[] 
     src[y * W + x] = gx < 0 || gy < 0 || gx >= g.w || gy >= g.h ? 0 : g.ink[gy * g.w + gx];
   }
   // 字形多模糊一次（与下面模板的两次模糊对称），对笔画粗细不敏感
-  const srcB = blur3(src, W, H);
+  const source = normalize(blur3(src, W, H));
+  const half = source.unit.length >>> 1;
   const out: TemplateScore[] = [];
   for (const code of codes) {
     const t = codeTemplate(code);
@@ -113,20 +152,14 @@ export function scoreGlyphTemplates(g: Glyph, codes: string[]): TemplateScore[] 
     for (const st of STRETCH) {
       const tw = Math.max(2, Math.round(natW * st));
       if (tw > W + 4 || tw < bw * 0.5) continue;
-      const base = resizeArea(t, tw, bh);
-      for (let dx = -1; dx <= 1; dx += 1) {
-        const img = new Float32Array(W * H);
+      for (const dx of [0, -1, 1]) {
         const ox = pad + Math.round((bw - tw) / 2) + dx;
-        for (let y = 0; y < bh; y += 1) for (let x = 0; x < tw; x += 1) {
-          const X = ox + x;
-          if (X >= 0 && X < W) img[(pad + y) * W + X] = base[y * tw + x];
-        }
-        const b = blur3(blur3(img, W, H), W, H);
-        let sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0;
-        const n = W * H;
-        for (let p = 0; p < n; p += 1) { sa += srcB[p]; sb += b[p]; saa += srcB[p] * srcB[p]; sbb += b[p] * b[p]; sab += srcB[p] * b[p]; }
-        const cov = sab - (sa * sb) / n, va = saa - (sa * sa) / n, vb = sbb - (sb * sb) / n;
-        const s = cov / Math.sqrt(va * vb + 1e-9);
+        const template = matchingTemplate(code, t, tw, bh, W, H, ox, pad);
+        let s = 0;
+        for (let i = 0; i < half; i += 1) s += source.unit[i] * template.unit[i];
+        // 剩余半幅的相关性有上界。超过不了已知最佳值的平移不用继续扫描。
+        if (s + Math.sqrt(source.tail * template.tail) < best - 1e-7) continue;
+        for (let i = half; i < source.unit.length; i += 1) s += source.unit[i] * template.unit[i];
         if (s > best) best = s;
       }
     }

@@ -6,10 +6,11 @@
 // 只有“按排序约束选出的总分与不约束的逐块最优差不多”时才采用（图例不是按顺序排的就不会满足）。纯函数，浏览器与 node 共用。
 import { ciede2000, rgbToLab } from "@engine/color";
 import { MARD_PALETTE } from "@engine/palette";
-import type { TemplateRank } from "./glyph";
+import type { Glyph, TemplateRank } from "./glyph";
+import { lastDigitSignature, rankLastDigit, swatchGlyphReader, type LegendSwatches } from "./legendDigits";
 
 type Rgb = { r: number; g: number; b: number };
-export type OrderChip = { x: number; y: number; rgb: Rgb; count: number | null; code: string; guessed: boolean };
+export type OrderChip = { x: number; y: number; width?: number; height?: number; rgb: Rgb; count: number | null; code: string; guessed: boolean };
 export type OrderGroup = { id: number; rgb: Rgb; count: number; ranks: TemplateRank[] };
 
 /** 色号的排序键：字母，再数字（F3 < F4 < F14 < F21）。 */
@@ -47,6 +48,8 @@ export type OrderedResult = {
   loss: number;
   /** 一个色块读不出（缺组、也没有颜色证据）的个数 */
   note: string;
+  confirmedOrder?: boolean;
+  boundedLoss?: boolean;
   /** 调试：每块的前几名候选 */
   top?: Array<Array<[string, number]>>;
   ratios?: unknown;
@@ -69,7 +72,7 @@ export function legendOrder(chips: Array<{ x: number; y: number }>, idx: number[
 
 export function solveOrderedLegend(
   chips: OrderChip[], groups: OrderGroup[], kit: ReadonlySet<string> | null,
-  opts: { maxLoss?: number; groupDe?: number } = {}
+  opts: { maxLoss?: number; groupDe?: number; details?: boolean; debug?: boolean } = {}
 ): OrderedResult {
   const maxLoss = opts.maxLoss ?? 0.12, groupDe = opts.groupDe ?? 5.5;
   const none: OrderedResult = { used: false, codes: [], order: [], dup: {}, groupsOf: [], loss: 0, note: "" };
@@ -78,7 +81,11 @@ export function solveOrderedLegend(
   const dup: Record<number, number> = {};
   const keep: number[] = [];
   chips.forEach((c, i) => {
-    const kk = keep.findIndex((k) => de(chips[k].rgb, c.rgb) < 2.5);
+    const kk = keep.findIndex((k) => {
+      const other = chips[k];
+      const size = Math.min(c.width ?? 8, c.height ?? 8, other.width ?? 8, other.height ?? 8);
+      return Math.hypot(other.x - c.x, other.y - c.y) < size / 2 && de(other.rgb, c.rgb) < 2.5;
+    });
     if (kk < 0) { keep.push(i); return; }
     // 留下读到数量的那块
     if (chips[keep[kk]].count === null && c.count !== null) { dup[keep[kk]] = i; keep[kk] = i; } else dup[i] = keep[kk];
@@ -116,10 +123,14 @@ export function solveOrderedLegend(
       const codes = new Set<string>();
       for (const g of gs) for (const r of g.ranks.slice(0, 14)) codes.add(r.code);
       gs.forEach((g, gi) => {
-        const w = Math.sqrt(g.count);
-        wsum += w;
-        const m = new Map(g.ranks.map((r) => [r.code, r.comb]));
-        for (const code of codes) tot.set(code, (tot.get(code) ?? 0) + w * ((m.get(code) ?? mins[gi]) - lengthPenalty(g.ranks.find((r) => r.code === code)?.ratio)));
+        const support = Math.sqrt(g.count);
+        wsum += support;
+        const w = support * (g.ranks[0].corr < 0.42 || g.count < 3 ? 0.65 : 1);
+        const m = new Map(g.ranks.map((r) => [r.code, r]));
+        for (const code of codes) {
+          const rank = m.get(code);
+          tot.set(code, (tot.get(code) ?? 0) + w * ((rank?.comb ?? mins[gi]) - lengthPenalty(rank?.ratio)));
+        }
       });
       for (const [code, t] of tot) sc.set(code, t / wsum);
     } else {
@@ -141,25 +152,28 @@ export function solveOrderedLegend(
     nullScore.push((vals.length ? Math.min(...vals) : -0.6) - 0.1);
   });
   // 动态规划：严格递增的色号序列，某块可以“不给结论”
-  type St = { score: number; path: Array<string | null> };
-  let dp = new Map<number, St>([[-1, { score: 0, path: [] }]]);
+  const rankedSlots = scores.map((sc) => [...sc.entries()].sort((a, b) => b[1] - a[1]));
+  type St = { score: number; code: string | null; prev: St | null };
+  let dp = new Map<number, St>([[-1, { score: 0, code: null, prev: null }]]);
   for (let k = 0; k < n; k += 1) {
     const next = new Map<number, St>();
-    const cands = [...scores[k].entries()].sort((a, b) => b[1] - a[1]).slice(0, 14);
+    const cands = rankedSlots[k].slice(0, 14).map(([code, score]) => ({ code, score, key: codeKey(code) }));
     for (const [lk, st] of dp) {
       const upd = (key: number, score: number, code: string | null) => {
         const cur = next.get(key);
-        if (!cur || score > cur.score) next.set(key, { score, path: [...st.path, code] });
+        if (!cur || score > cur.score) next.set(key, { score, code, prev: st });
       };
       upd(lk, st.score + nullScore[k], null);
-      for (const [code, s] of cands) { const key = codeKey(code); if (key > lk) upd(key, st.score + s, code); }
+      for (const { code, score, key } of cands) if (key > lk) upd(key, st.score + score, code);
     }
-    // 状态裁剪：只留得分最高的 400 个
-    dp = new Map([...next.entries()].sort((a, b) => b[1].score - a[1].score).slice(0, 400));
+    // MARD 全色卡的排序键远少于上限。仅对外部候选列表限制内存。
+    dp = next.size <= 1000 ? next : new Map([...next.entries()].sort((a, b) => b[1].score - a[1].score).slice(0, 1000));
   }
   const best = [...dp.values()].sort((a, b) => b.score - a.score)[0];
   if (!best) return none;
-  const codes = best.path;
+  const codes: Array<string | null> = [];
+  for (let state: St | null = best; state?.prev; state = state.prev) codes.push(state.code);
+  codes.reverse();
   const free = scores.map((sc, k) => { const v = [...sc.values()]; return v.length ? Math.max(...v) : nullScore[k]; });
   const got = scores.map((sc, k) => (codes[k] ? sc.get(codes[k]!) ?? nullScore[k] : nullScore[k]));
   const withEvidence = order.map((_, k) => groupsOf[k].length > 0);
@@ -167,8 +181,37 @@ export function solveOrderedLegend(
   const m = Math.max(1, withEvidence.filter(Boolean).length);
   const loss = lossArr.reduce((a, b) => a + b, 0) / m;
   const named = codes.filter(Boolean).length;
-  const used = named >= Math.min(n, 6) && loss <= maxLoss && withEvidence.filter(Boolean).length >= 5;
-  return { used, codes, order, dup, groupsOf, loss, ratios: groups.map((g) => [g.id, Object.fromEntries(g.ranks.map((r) => [r.code, [+r.corr.toFixed(2), +(r.ratio ?? 0).toFixed(2), +r.de.toFixed(0)]]))]), top: scores.map((sc) => [...sc.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([c, v]) => [c, +v.toFixed(3)] as [string, number])), note: `${named}/${n} 个色块有结论，平均分损失 ${loss.toFixed(3)}` };
+  const used = named >= Math.min(n, 6) && loss <= maxLoss && m >= 5;
+  const boundedLoss = Math.max(...lossArr) <= 0.3 && lossArr.filter((l) => l > 0.08).length <= Math.max(2, Math.floor(0.15 * n));
+  const confirmedOrder = independentOrder(chips, order, rankedSlots, groupsOf, kit);
+  const ratios = opts.debug ? groups.map((g) => [g.id, Object.fromEntries(g.ranks.map((r) => [r.code, [+r.corr.toFixed(2), +(r.ratio ?? 0).toFixed(2), +r.de.toFixed(0)]]))]) : undefined;
+  const top = opts.details || opts.debug ? rankedSlots.map((slot) => slot.slice(0, 25)) : undefined;
+  return { used, confirmedOrder, boundedLoss, codes, order, dup, groupsOf, loss, ratios, top, note: `${named}/${n} 个色块有结论，平均分损失 ${loss.toFixed(3)}` };
+}
+
+/** 用色块印字和未经顺序约束的格内首选验证版面顺序。强烈冲突的印字只算可疑读数。 */
+function independentOrder(chips: OrderChip[], order: number[], ranked: Array<Array<[string, number]>>, groupsOf: number[][], kit: ReadonlySet<string> | null): boolean {
+  const printed: number[] = [], cell: number[] = [];
+  let plausiblePrints = 0;
+  order.forEach((i, k) => {
+    const chip = chips[i], ranks = ranked[k], best = ranks[0];
+    const key = codeKey(chip.code);
+    if (groupsOf[k].length && best) cell.push(codeKey(best[0]));
+    if (chip.guessed || !Number.isFinite(key) || (kit && !kit.has(chip.code))) return;
+    plausiblePrints += 1;
+    const support = ranks.find(([code]) => code === chip.code)?.[1];
+    if (groupsOf[k].length && best && best[1] >= 0.3 && best[1] - (support ?? -0.5) > 0.22) return;
+    printed.push(key);
+  });
+  if (printed.some((key, i) => i > 0 && key <= printed[i - 1])) return false;
+  if (printed.length >= 3) return true;
+  if (printed.length < 2 || printed.length * 2 < plausiblePrints || cell.length < 5) return false;
+  let ordered = 0, pairs = 0;
+  for (let i = 0; i < cell.length; i += 1) for (let j = i + 1; j < cell.length; j += 1) {
+    pairs += 1;
+    if (cell[i] < cell[j]) ordered += 1;
+  }
+  return ordered / pairs >= 0.85;
 }
 
 export type PaperSplitCluster = { id: number; count: number; rgb: Rgb };
@@ -181,16 +224,16 @@ export function splitNearWhiteByChip(chip: { rgb: Rgb; count: number }, bigPaper
   const n = chip.count;
   if (!(n >= 3)) return [];
   (globalThis as { __phGlyphDebug?: (info: unknown) => void }).__phGlyphDebug?.({ nwDebug: clusters.filter((c) => c.count <= n + 2).map((c) => [c.id, c.count, +de(c.rgb, chip.rgb).toFixed(1), +de(c.rgb, bigPaper).toFixed(1)]) });
-  const paperD = (c: PaperSplitCluster) => de(c.rgb, bigPaper);
   // 数量是主证据：色块颜色与纸白差不了多少（ΔE2000 ≈ 5），颜色只用来圈出候选（比色块更靠近纸白太多的不要）
-  const pool = clusters
-    .filter((c) => c.count <= n + 2 && de(c.rgb, chip.rgb) <= 8 && de(c.rgb, chip.rgb) < paperD(c) + 3)
-    .sort((a, b) => de(a.rgb, chip.rgb) - de(b.rgb, chip.rgb))
+  const pool = clusters.filter((c) => c.count <= n + 2)
+    .map((c) => ({ ...c, distance: de(c.rgb, chip.rgb) }))
+    .filter((c) => c.distance <= 8 && c.distance < de(c.rgb, bigPaper) + 3)
+    .sort((a, b) => a.distance - b.distance)
     .slice(0, 12);
   let bestMask = 0, bestCost = Infinity, bestSum = 0;
   for (let mask = 1; mask < 1 << pool.length; mask += 1) {
     let sum = 0, dsum = 0;
-    for (let k = 0; k < pool.length; k += 1) if (mask & (1 << k)) { sum += pool[k].count; dsum += de(pool[k].rgb, chip.rgb); }
+    for (let k = 0; k < pool.length; k += 1) if (mask & (1 << k)) { sum += pool[k].count; dsum += pool[k].distance; }
     const cost = Math.abs(sum - n) + 0.15 * dsum;
     if (cost < bestCost) { bestCost = cost; bestMask = mask; bestSum = sum; }
   }
@@ -214,28 +257,92 @@ export function nearWhiteChipClusters(
   return out;
 }
 
-export type OrderedApply = { assign: Map<number, string>; dup: number[]; loss: number; note: string; splitCells: Array<{ code: string; cells: number }> };
+export type OrderedApply = { assign: Map<number, string>; dup: number[]; loss: number; note: string; splitCells: Array<{ code: string; cells: number }>; paperClusters: Set<number> };
+
+type DigitEvidence = { cells: ReadonlyMap<number, Glyph>; swatches: LegendSwatches };
+
+/** 同一张图的格内字形可作数字模板。只有格内末位和独立的色块印字一致时才修正顺序解。 */
+function refineOrderedDigits(res: OrderedResult, chips: OrderChip[], groups: OrderGroup[], evidence: DigitEvidence) {
+  const byId = new Map(groups.map((g) => [g.id, g]));
+  const primary = res.groupsOf.map((ids) => ids.reduce<OrderGroup | undefined>((best, id) => {
+    const group = byId.get(id)!;
+    return !best || group.count > best.count ? group : best;
+  }, undefined));
+  const examples = new Map<string, Float32Array[]>();
+  res.codes.forEach((code, k) => {
+    const group = primary[k], best = group?.ranks[0];
+    if (!code || !group || best?.code !== code || best.corr < 0.5 || best.ratio === undefined || best.ratio < 0.85 || best.ratio > 1.25) return;
+    const glyph = evidence.cells.get(group.id);
+    if (!glyph || glyph.n < 8) return;
+    const sample = lastDigitSignature(glyph, code);
+    if (sample) {
+      const digit = code.slice(-1);
+      examples.set(digit, [...(examples.get(digit) ?? []), sample]);
+    }
+  });
+  const corrections: Array<{ from: string; to: string; group: number; cell: Array<[string, number]>; swatch: Array<[string, number]> }> = [];
+  if (examples.size < 3) return corrections;
+  const readSwatch = swatchGlyphReader(evidence.swatches);
+  for (const [k, ci] of res.order.entries()) {
+    const code = res.codes[k], chip = chips[ci], group = primary[k];
+    if (!code || !chip.guessed || !group || chip.count === null || !examples.has(code.slice(-1))) continue;
+    if (Math.abs(group.count - chip.count) > Math.max(2, 0.1 * chip.count)) continue;
+    const current = group.ranks.find((r) => r.code === code);
+    if (!current || current.corr >= 0.45) continue;
+    const glyph = evidence.cells.get(group.id);
+    if (!glyph || glyph.n < 8) continue;
+    const cell = lastDigitSignature(glyph, code);
+    if (!cell) continue;
+    const cellRank = rankLastDigit(cell, examples);
+    const [digit, similarity] = cellRank[0];
+    if (digit === code.slice(-1) || similarity < 0.88 || similarity - cellRank[1][1] < 0.08) continue;
+
+    const replacement = code.slice(0, -1) + digit;
+    const candidate = group.ranks.find((r) => r.code === replacement);
+    const candidates = new Map(res.top?.[k]);
+    const fromScore = candidates.get(code), toScore = candidates.get(replacement);
+    if (!candidate || candidate.de > 14 || fromScore === undefined || toScore === undefined || fromScore - toScore > 0.15) continue;
+    const before = res.codes.slice(0, k).reverse().find((name) => name !== null);
+    const after = res.codes.slice(k + 1).find((name) => name !== null);
+    if ((before && codeKey(replacement) <= codeKey(before)) || (after && codeKey(replacement) >= codeKey(after))) continue;
+
+    const swatch = readSwatch(ci);
+    const signature = swatch && lastDigitSignature(swatch, code);
+    if (!signature) continue;
+    const swatchRank = rankLastDigit(signature, examples);
+    if (swatchRank[0][0] !== digit || swatchRank[0][1] < 0.88 || swatchRank[0][1] - swatchRank[1][1] < 0.08) continue;
+    res.codes[k] = replacement;
+    corrections.push({ from: code, to: replacement, group: group.id, cell: cellRank, swatch: swatchRank });
+  }
+  return corrections;
+}
 
 /**
  * 在簇级投票上套用“图例顺序”推断：改写 votes（簇编号 → 色号），返回图例色块（palette 下标）要改成的色号。图例不像是按序排的就返回 null、不动任何东西。
  */
 export function applyOrderedLegend(
-  palette: Array<{ code: string; rgb: Rgb; count: number | null; guessed?: boolean; x?: number; y?: number }>,
+  palette: Array<{ code: string; rgb: Rgb; count: number | null; guessed?: boolean; x?: number; y?: number; width?: number; height?: number }>,
   groups: Array<{ id: number; rgb: Rgb; count: number; members: number[] }>,
   ranks: Record<number, TemplateRank[]>,
   clusters: Array<{ id: number; count: number; rgb: Rgb; empty: boolean }>,
   votes: Record<number, string>,
-  kit: ReadonlySet<string> | null
+  kit: ReadonlySet<string> | null,
+  digits?: DigitEvidence,
+  confirmed: Readonly<Record<number, string>> = {}
 ): OrderedApply | null {
   if (palette.some((p) => p.x === undefined)) return null;
-  const chips: OrderChip[] = palette.map((p) => ({ x: p.x!, y: p.y ?? 0, rgb: p.rgb, count: p.count, code: p.code, guessed: !!p.guessed }));
+  const chips: OrderChip[] = palette.map((p) => ({ x: p.x!, y: p.y ?? 0, width: p.width, height: p.height, rgb: p.rgb, count: p.count, code: p.code, guessed: !!p.guessed }));
   const gin: OrderGroup[] = groups.filter((g) => ranks[g.id]?.length).map((g) => ({ id: g.id, rgb: g.rgb, count: g.count, ranks: ranks[g.id] }));
-  const res = solveOrderedLegend(chips, gin, kit);
-  (globalThis as { __phGlyphDebug?: (info: unknown) => void }).__phGlyphDebug?.({ ordered: { used: res.used, loss: res.loss, order: res.order, codes: res.codes, groupsOf: res.groupsOf, top: res.top, ratios: res.ratios, dup: res.dup, groups: groups.map((g) => [g.id, g.count, g.members]), chips: chips.map((c) => [c.x, c.count, c.code, c.guessed]) } });
-  if (!res.used) return null;
+  const debug = (globalThis as { __phGlyphDebug?: (info: unknown) => void }).__phGlyphDebug;
+  const res = solveOrderedLegend(chips, gin, kit, { details: !!digits, debug: !!debug });
+  const used = res.used && res.confirmedOrder && res.boundedLoss;
+  const corrections = used && digits ? refineOrderedDigits(res, chips, gin, digits) : [];
+  debug?.({ ordered: { used, confirmedOrder: res.confirmedOrder, boundedLoss: res.boundedLoss, loss: res.loss, order: res.order, codes: res.codes, groupsOf: res.groupsOf, top: res.top, ratios: res.ratios, dup: res.dup, corrections, groups: groups.map((g) => [g.id, g.count, g.members]), chips: chips.map((c) => [c.x, c.count, c.code, c.guessed]) } });
+  if (!used) return null;
   const assign = new Map<number, string>();
   const taken = new Set<number>();
   const splitCells: Array<{ code: string; cells: number }> = [];
+  const paperClusters = new Set<number>();
   const gById = new Map(groups.map((g) => [g.id, g]));
   res.order.forEach((ci, k) => {
     const code = res.codes[k];
@@ -245,25 +352,34 @@ export function applyOrderedLegend(
   });
   // 近白色块（如 H10）：从大片纸白里按颜色 + 数量划出来（这些簇多半被标成“空格”，所以不看 empty）
   const claimed = nearWhiteChipClusters(palette, clusters);
-  res.order.forEach((ci) => {
-    const code = assign.get(ci);
-    const c = chips[ci];
-    if (!code || c.guessed || c.count === null || !isPaperLike(c.rgb)) return;
-    const ids = splitNearWhiteByChip({ rgb: c.rgb, count: c.count }, [...clusters].sort((a, b) => b.count - a.count)[0].rgb, clusters.filter((x) => claimed.has(x.id) && !taken.has(x.id)));
-    if (ids.length) { for (const id of ids) votes[id] = code; splitCells.push({ code, cells: ids.reduce((s, id) => s + (clusters.find((x) => x.id === id)?.count ?? 0), 0) }); }
-  });
-  // 划出近白色块后，没有投票的纸白簇明确记为 H2（否则会被后面的“碎簇并入最近的已读簇”并进 H10）
   if (claimed.size) {
     const big = [...clusters].sort((a, b) => b.count - a.count)[0];
-    for (const c of clusters) if (votes[c.id] === undefined && isPaperLike(c.rgb) && de(c.rgb, big.rgb) <= 8) votes[c.id] = "H2";
+    const pool = clusters.filter((x) => claimed.has(x.id) && !taken.has(x.id));
+    for (const ci of res.order) {
+      const code = assign.get(ci), c = chips[ci];
+      if (!code || c.guessed || c.count === null || !isPaperLike(c.rgb)) continue;
+      const ids = splitNearWhiteByChip({ rgb: c.rgb, count: c.count }, big.rgb, pool);
+      if (ids.length) { for (const id of ids) votes[id] = code; splitCells.push({ code, cells: ids.reduce((s, id) => s + (clusters.find((x) => x.id === id)?.count ?? 0), 0) }); }
+    }
+    // 未投票的纸白簇明确记为 H2，避免随碎簇并进相邻的灰白色号。
+    for (const c of clusters) if (votes[c.id] === undefined && !confirmed[c.id] && isPaperLike(c.rgb) && de(c.rgb, big.rgb) <= 8) {
+      votes[c.id] = "H2";
+      paperClusters.add(c.id);
+    }
   }
   // 近白色块的色号被读到了远比它大的纸白组上（数量对不上）：纸白算 H2
   for (const ci of res.order) {
     const code = assign.get(ci), c = chips[ci];
     if (!code || c.count === null || c.guessed || !isPaperLike(c.rgb) || code === "H2") continue;
     for (const g of groups) {
-      if (g.count > c.count * 2.2 + 3 && g.members.some((m) => votes[m] === code)) for (const m of g.members) { if (votes[m] === code) { if (isPaperLike(g.rgb)) votes[m] = "H2"; else delete votes[m]; } }
+      if (g.count <= c.count * 2.2 + 3) continue;
+      for (const m of g.members) {
+        if (votes[m] !== code || confirmed[m]) continue;
+        if (isPaperLike(g.rgb)) { votes[m] = "H2"; paperClusters.add(m); }
+        else delete votes[m];
+      }
     }
   }
-  return { assign, dup: Object.keys(res.dup).map(Number), loss: res.loss, note: res.note, splitCells };
+  const note = corrections.length ? `${res.note}，格内及色块末位字形复核 ${corrections.map(({ from, to }) => `${from}→${to}`).join("、")}` : res.note;
+  return { assign, dup: Object.keys(res.dup).map(Number), loss: res.loss, note, splitCells, paperClusters };
 }

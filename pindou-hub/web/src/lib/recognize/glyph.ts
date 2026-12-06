@@ -74,6 +74,7 @@ export function averageGlyph(lum: Lum, grid: GlyphGrid, f: number, cells: number
   const sx = (pw * (1 - 2 * m)) / W, sy = (ph * (1 - 2 * m)) / H;
   const use = cells.slice(0, opts.maxCells ?? 48);
   const N = use.length;
+  const S = Math.max(1, Math.round(opts.scale ?? 1));
   const ox = use.map((c) => (grid.x0 + (c % grid.cols) * grid.pitchX) * f + m * pw);
   const oy = use.map((c) => (grid.y0 + Math.floor(c / grid.cols) * grid.pitchY) * f + m * ph);
   const crop = (k: number, dx: number, dy: number, base: number, S = 1): Float32Array => {
@@ -106,14 +107,14 @@ export function averageGlyph(lum: Lum, grid: GlyphGrid, f: number, cells: number
     // 亚像素对齐：以当前均值为参照，每格在小范围内找最佳平移（两轮，步长递减）
     for (const [range, step] of [[1, 0.5], [0.4, 0.2]] as const) {
       for (let k = 0; k < N; k += 1) {
-        let best = -2, bx = dxs[k], by = dys[k];
+        let best = -2, bx = dxs[k], by = dys[k], bestCrop = crops[k];
         for (let ddy = -range; ddy <= range + 1e-6; ddy += step) for (let ddx = -range; ddx <= range + 1e-6; ddx += step) {
           const c = crop(k, dxs[k] + ddx, dys[k] + ddy, base[k]);
           const s = corr(c, ref);
-          if (s > best) { best = s; bx = dxs[k] + ddx; by = dys[k] + ddy; }
+          if (s > best) { best = s; bx = dxs[k] + ddx; by = dys[k] + ddy; bestCrop = c; }
         }
         dxs[k] = bx; dys[k] = by;
-        crops[k] = crop(k, bx, by, base[k]);
+        crops[k] = bestCrop;
       }
       ref = meanOf(crops, keep);
     }
@@ -124,9 +125,8 @@ export function averageGlyph(lum: Lum, grid: GlyphGrid, f: number, cells: number
     let kept = 0;
     sc.forEach((s, k) => { keep[k] = s >= thr; if (keep[k]) kept += 1; });
     if (kept < Math.min(N, 3)) keep.fill(true);
-    crops = crops.filter((_, k) => keep[k]);
+    if (S === 1) crops = crops.filter((_, k) => keep[k]);
   }
-  const S = Math.max(1, Math.round(opts.scale ?? 1));
   if (S > 1) {
     crops = [];
     for (let k = 0; k < N; k += 1) if (keep[k]) crops.push(crop(k, dxs[k], dys[k], base[k], S));
@@ -139,9 +139,9 @@ export function averageGlyph(lum: Lum, grid: GlyphGrid, f: number, cells: number
   const cut = n >= 8 ? Math.floor(n * 0.15) : 0;
   for (let p = 0; p < Wo * Ho; p += 1) {
     for (let k = 0; k < n; k += 1) col[k] = crops[k][p];
-    const s = Array.from(col).sort((x, y) => x - y);
+    col.sort();
     let t = 0;
-    for (let k = cut; k < n - cut; k += 1) t += s[k];
+    for (let k = cut; k < n - cut; k += 1) t += col[k];
     mean[p] = t / (n - 2 * cut);
   }
   // 极性：中央区域里正偏离与负偏离哪边质量大（字是细笔画，底色基线≈0）
@@ -338,11 +338,19 @@ export type GlyphReadOptions = {
   whitelist?: string;
   /** 印刷字太小、OCR 读不准时，用簇平均字形（超分）与参考字形做模板匹配，再结合颜色选色号；这样得到的色号都需要人工核对 */
   templateVotes?: boolean;
+  /** 已算出的超分字形，供有图例色块可复核时使用。 */
+  templateGlyphs?: Map<number, Glyph>;
   /** 图例写明的各色号数量（用来给“擦掉离群墨迹格”封顶） */
   legendCounts?: Record<string, number> | null;
   /** 近白色号处理的结果摘要（供界面写步骤说明 / 标记需要核对的色号） */
   onNearInfo?: (info: NearInfo) => void;
 };
+
+async function yieldGlyphGroup(signal: AbortSignal | undefined): Promise<void> {
+  signal?.throwIfAborted();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  signal?.throwIfAborted();
+}
 
 /**
  * 读出每个簇的格内色号。返回 簇编号 → 投票（含代价与第二名的差距）。
@@ -357,6 +365,7 @@ export async function readGlyphCodes(
   const clusters: Record<number, GlyphGroup> = Object.fromEntries(groups.map((g) => [g.id, g]));
   const glyphs: Array<{ id: number; glyph: Glyph }> = [];
   for (const { id } of groups) {
+    if (signal) await yieldGlyphGroup(signal);
     const cells = pickGlyphCells(reading, clusters[id], 48);
     if (cells.length < 2 && clusters[id].count > 1) continue;
     if (!cells.length) continue;
@@ -365,6 +374,7 @@ export async function readGlyphCodes(
   }
   const votes: Record<number, GlyphVote> = {};
   const ranks: Record<number, TemplateRank[]> = {};
+  const templateEvidence = { ranks, glyphs: opts.templateGlyphs };
   if (!glyphs.length) return { votes, glyphs: 0 };
   const allowed = opts.allowed && opts.allowed.length >= 2 ? opts.allowed : MARD_PALETTE.map((c) => c.code);
   const pal = new Map(MARD_PALETTE.map((p) => [p.code, p]));
@@ -406,12 +416,13 @@ export async function readGlyphCodes(
   if (undecided.size) absorb([await readVariant(0.3, 0.4, undecided)]);
   const dbg = (globalThis as { __phGlyphDebug?: (info: unknown) => void }).__phGlyphDebug;
   for (const { id } of glyphs) {
+    if (opts.templateVotes && signal) await yieldGlyphGroup(signal);
     const cl = clusters[id];
     const cLab = rgbToLab(cl.rgb);
     const ranked = rankCodes(texts.get(id) ?? [], (code) => { const l = labOf(code); return l ? ciede2000(cLab, l) : 60; }, allowed);
     if (!ranked.length) {
       if (opts.templateVotes) {
-        const tv = await templateVote(lum, grid, f, reading, clusters[id], cLab, labOf, allowed, null, ranks);
+        const tv = await templateVote(lum, grid, f, reading, clusters[id], cLab, labOf, allowed, null, templateEvidence);
         if (tv) votes[id] = { source: "template", code: tv.code, cost: tv.cost, textCost: 9, colorDe: tv.de, text: "", margin: tv.margin };
       }
       continue;
@@ -421,7 +432,7 @@ export async function readGlyphCodes(
     const gl = dbg ? averageGlyph(lum, grid, f, pickGlyphCells(reading, clusters[id], 48), { scale: 3 }) : null;
     dbg?.({ id, rgb: cl.rgb, count: cl.count, sr: gl, tmpl: gl ? (await import("./glyphTemplate")).scoreGlyphTemplates(gl, allowed).map((t) => [t.code, +t.score.toFixed(3), Math.round((() => { const l = labOf(t.code); return l ? ciede2000(cLab, l) : 60; })())]) : null, gw: gl && [gl.w, gl.h, gl.bbox], texts: texts.get(id), top: ranked.slice(0, 3).map((r) => `${r.code}:${r.textCost.toFixed(2)}/${r.colorDe.toFixed(0)}`) });
     if (opts.templateVotes) {
-      const tv = await templateVote(lum, grid, f, reading, clusters[id], cLab, labOf, allowed, best.code, ranks);
+      const tv = await templateVote(lum, grid, f, reading, clusters[id], cLab, labOf, allowed, best.code, templateEvidence);
       if (tv) { votes[id] = { source: "template", code: tv.code, cost: tv.cost, textCost: best.textCost, colorDe: tv.de, text: (texts.get(id) ?? []).join("|"), margin: tv.margin }; continue; }
     }
     const strong = best.textCost <= 1.0 && best.colorDe <= 28;
@@ -867,12 +878,15 @@ export function readNearColorCells(
 /** 模板投票：平均字形 3 倍超分 → 候选（颜色 ΔE ≤ 28 的前 40 个）按“相关 − ΔE/40”排序；OCR 的最优候选分差在 0.03 内时让给 OCR。 */
 async function templateVote(
   lum: Lum, grid: GlyphGrid, f: number, reading: GridReading, group: GlyphGroup, cLab: ReturnType<typeof rgbToLab>,
-  labOf: (code: string) => ReturnType<typeof rgbToLab> | null, allowed: string[], ocrBest: string | null, ranksOut?: Record<number, TemplateRank[]>
+  labOf: (code: string) => ReturnType<typeof rgbToLab> | null, allowed: string[], ocrBest: string | null,
+  evidence: { ranks: Record<number, TemplateRank[]>; glyphs?: Map<number, Glyph> }
 ): Promise<{ code: string; cost: number; de: number; margin: number } | null> {
   const dbg = (globalThis as { __phGlyphDebug?: (info: unknown) => void }).__phGlyphDebug;
   const cells = pickGlyphCells(reading, group, 48);
   if (cells.length < 2) { dbg?.({ tv: group.id, why: "cells<2", n: cells.length }); return null; }
-  const g = averageGlyph(lum, grid, f, cells, { scale: 3 });
+  // 两个格子只能提供原始字形，作为有独立顺序证据时的低权重候选。
+  const canSuperresolve = cells.length >= 3;
+  const g = averageGlyph(lum, grid, f, cells, { scale: canSuperresolve ? 3 : 1 });
   if (!g?.bbox) { dbg?.({ tv: group.id, why: "nobbox", n: cells.length, snr: g?.snr }); return null; }
   const de = new Map<string, number>();
   for (const code of allowed) { const l = labOf(code); const d = l ? ciede2000(cLab, l) : 60; if (d <= 28) de.set(code, d); }
@@ -881,12 +895,14 @@ async function templateVote(
   const ranked = scoreGlyphTemplates(g, cands).map((t) => ({ code: t.code, corr: t.score, ratio: t.ratio, de: de.get(t.code)!, comb: t.score - de.get(t.code)! / 40 })).sort((a, b) => b.comb - a.comb);
   if (!ranked.length) return null;
   // 纸白色的簇：图纸在“白豆”上通常印 H2（图例里也没有白色块），近白色号之间字形几乎一样，给 H2 一点偏好
-  if (cLab.l >= 85 && Math.hypot(cLab.a, cLab.b) <= 10) for (const r of ranked) if (r.code === "H2") r.comb += 0.08;
+  if ((!ocrBest || ocrBest === "H2") && cLab.l >= 85 && Math.hypot(cLab.a, cLab.b) <= 10) for (const r of ranked) if (r.code === "H2") r.comb += 0.03;
   ranked.sort((a, b) => b.comb - a.comb);
-  if (ranksOut) ranksOut[group.id] = ranked.slice(0, 40);
+  evidence.ranks[group.id] = ranked.slice(0, 40);
+  evidence.glyphs?.set(group.id, g);
   let best = ranked[0];
   const o = ocrBest ? ranked.find((r) => r.code === ocrBest) : null;
   if (o && best.comb - o.comb <= 0.03) best = o;
+  if (!canSuperresolve) return null;
   if (best.corr < 0.42) { dbg?.({ tv: group.id, why: "corr", best: best.code, corr: best.corr }); return null; }
   const second = ranked.find((r) => r.code !== best.code);
   return { code: best.code, cost: 1 - best.comb, de: best.de, margin: second ? best.comb - second.comb : 1 };
