@@ -58,9 +58,30 @@ export function relabelGuessedLegend(legend: LegendReading, reading: GridReading
     if (assign.has(c.slot) || taken.has(c.code)) continue;
     assign.set(c.slot, c.code); taken.add(c.code);
   }
+  return assignLegendSlots(legend, assign);
+}
+
+/**
+ * 把图例色块（按 palette 下标）改成指定色号，并同步 counts / items / colors；dup 里的下标是“同一块被检出两次”的重复色块，直接去掉。
+ * 返回 [旧色号, 新色号] 列表（已就地修改 legend）。
+ */
+export function assignLegendSlots(legend: LegendReading, assign: Map<number, string>, dup: number[] = []): Array<[string, string]> {
+  const pal = legend.palette ?? [];
+  const dropCodes = new Set(dup.map((i) => pal[i]?.code).filter((c): c is string => !!c && !pal.some((p, k) => !dup.includes(k) && p.code === c)));
+  if (dropCodes.size) {
+    for (const c of dropCodes) delete legend.counts[c];
+    legend.items = legend.items.filter((it) => !dropCodes.has(it.code));
+    if (legend.colors) for (const c of dropCodes) delete legend.colors[c];
+  }
+  if (dup.length) legend.palette = pal.filter((_, k) => !dup.includes(k));
+  const slots = legend.palette!;
+  // 去重后下标要重新对应：assign 的下标是原 palette 的
+  const remap = (i: number) => i - dup.filter((d) => d < i).length;
+  const assign2 = new Map<number, string>();
+  for (const [i, code] of assign) if (!dup.includes(i)) assign2.set(remap(i), code);
   // 先收集再统一改名，避免 A→B、B→C 链式改名时互相覆盖
   const rename = new Map<string, string>();
-  for (const [slot, code] of assign) if (pal[slot].code !== code) rename.set(pal[slot].code, code);
+  for (const [slot, code] of assign2) if (slots[slot] && slots[slot].code !== code) rename.set(slots[slot].code, code);
   const re = (code: string) => rename.get(code) ?? code;
   if (rename.size) {
     const counts: Record<string, number> = {};
@@ -73,6 +94,6 @@ export function relabelGuessedLegend(legend: LegendReading, reading: GridReading
       legend.colors = colors;
     }
   }
-  for (const [slot, code] of assign) { pal[slot].code = code; delete pal[slot].guessed; }
+  for (const [slot, code] of assign2) { if (slots[slot]) { slots[slot].code = code; delete slots[slot].guessed; } }
   return [...rename];
 }

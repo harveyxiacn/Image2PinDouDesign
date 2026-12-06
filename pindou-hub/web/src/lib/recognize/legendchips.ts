@@ -292,7 +292,7 @@ async function readTableLegend(img: PixelSource, chips: Chip[], bg: [number, num
     const cn = [...countVotes[i].entries()].sort((a, b) => b[1] - a[1]);
     const count = cn.length ? cn[0][0] : null;
     colors[code] = { r: c.r, g: c.g, b: c.b };
-    palette.push({ code, rgb: { r: c.r, g: c.g, b: c.b }, count });
+    palette.push({ code, rgb: { r: c.r, g: c.g, b: c.b }, count, x: c.x + c.width / 2, y: c.y + c.height / 2 });
     detail.push({ code, count, countAlts: cn.slice(1).map((x) => x[0]), codeAlts: ok.map((o) => o.code), dE: ok[0]?.dE ?? null, guessed: false, where: "table" });
     if (count !== null && count > 0 && !(code in counts)) { items.push({ code, count, source: "色块图例", votes: cn[0][1], ...(cn.length > 1 ? { alts: cn.slice(1).map((x) => x[0]) } : {}) }); counts[code] = count; confirmed += 1; }
   });
@@ -843,7 +843,7 @@ export async function readChipLegend(img: PixelSource, signal: AbortSignal, pref
     }
     const rgb = e.synthetic ? (colorOf(e.code) ?? { r: e.chip.r, g: e.chip.g, b: e.chip.b }) : { r: e.chip.r, g: e.chip.g, b: e.chip.b };
     colors[e.code] = rgb;
-    palette.push({ code: e.code, rgb, count: e.count, ...(e.guessed ? { guessed: true } : {}) });
+    palette.push({ code: e.code, rgb, count: e.count, ...(e.guessed ? { guessed: true } : {}), x: e.chip.x + e.chip.width / 2, y: e.chip.y + e.chip.height / 2 });
     detail.push({ code: e.code, count: e.count, countAlts: e.countAlts, codeAlts: e.codeAlts, dE: e.dE, guessed: e.guessed, where: e.where, cands: entryCands(e), codeSupport: e.codeTexts.filter((t) => literalInlineCode(t) === e.code).length });
     if (e.count !== null && e.count > 0) {
       items.push({ code: e.code, count: e.count, source: "色块图例", votes: e.votes, ...(e.countAlts.length ? { alts: e.countAlts } : {}) });

@@ -258,6 +258,7 @@ export function rankCodes(texts: string[], clusterDe: (code: string) => number, 
 
 // ── 整图：每个簇平均字形 → 叠图 OCR → 文字 + 颜色排序 ──
 
+export type TemplateRank = { code: string; comb: number; corr: number; de: number; ratio?: number };
 export type GlyphVote = { source?: "ocr" | "template"; code: string; cost: number; textCost: number; colorDe: number; text: string; margin: number };
 
 export type GlyphGroup = { id: number; rgb: { r: number; g: number; b: number }; count: number; cells: number[]; /** 原始簇编号 */ members: number[]; /** 领头簇按颜色匹配得到的色号 */ colorCode: string };
@@ -266,14 +267,34 @@ export type GlyphGroup = { id: number; rgb: { r: number; g: number; b: number };
  * 把水印 / JPEG 噪点拆碎的簇并成“颜色组”：按格子数从大到小做领头聚类，
  * 与领头簇的 ΔE76 ≤ maxDe 的并入该组（组色 = 领头簇的颜色）。每个组之后统一读一次字。
  */
-export function groupClusters(reading: GridReading, maxDe = 7): GlyphGroup[] {
+export function groupClusters(reading: GridReading, maxDe = 7, anchors: Array<{ r: number; g: number; b: number; /** 只用来“抢走”最近的簇（近白色块），不成组 */ exclude?: boolean }> = [], anchorDe = 6, noAnchor: ReadonlySet<number> = new Set()): GlyphGroup[] {
   const clusters = reading.clusters ?? [];
   const order = [...clusters].sort((a, b) => b.count - a.count);
   const labs = new Map(order.map((c) => [c.id, rgbToLab(c.rgb)]));
   const groups: GlyphGroup[] = [];
   const leaders: Array<{ lab: { l: number; a: number; b: number }; g: GlyphGroup }> = [];
+  // 图例色块作锚点：与某个色块颜色相近（ΔE2000 ≤ anchorDe）的簇归到该色块名下，不再被相邻色号的组吞掉（E15 与浅灰 H10 只差 ΔE76≈7）
+  const anchorLabs = anchors.map((a) => rgbToLab(a));
+  const anchored = new Map<number, GlyphGroup>();
+  let special: GlyphGroup | null = null;
   for (const c of order) {
     const lab = labs.get(c.id)!;
+    if (noAnchor.has(c.id)) {
+      // 图例色块认领的近白簇自成一组（不并进相邻的浅粉 / 纸白组）
+      if (special) { special.count += c.count; special.cells.push(...c.cells); special.members.push(c.id); }
+      else { special = { id: groups.length, rgb: c.rgb, count: c.count, cells: [...c.cells], members: [c.id], colorCode: c.colorCode }; groups.push(special); }
+      continue;
+    }
+    if (!c.empty && anchorLabs.length) {
+      let ai = -1, ad = anchorDe;
+      anchorLabs.forEach((al, k) => { const d = ciede2000(lab, al); if (d < ad) { ad = d; ai = k; } });
+      if (ai >= 0 && !anchors[ai].exclude) {
+        const hit = anchored.get(ai);
+        if (hit) { hit.count += c.count; hit.cells.push(...c.cells); hit.members.push(c.id); }
+        else { const g: GlyphGroup = { id: groups.length, rgb: c.rgb, count: c.count, cells: [...c.cells], members: [c.id], colorCode: c.colorCode }; groups.push(g); anchored.set(ai, g); }
+        continue;
+      }
+    }
     let best: (typeof leaders)[number] | null = null, bd = maxDe;
     for (const l of leaders) {
       const d = Math.hypot(l.lab.l - lab.l, l.lab.a - lab.a, l.lab.b - lab.b);
@@ -331,7 +352,7 @@ export async function readGlyphCodes(
   hi: PixelSource, f: number, grid: GlyphGrid, reading: GridReading, groups: GlyphGroup[],
   opts: GlyphReadOptions, signal: AbortSignal | undefined,
   ocr: (img: PixelSource, signal: AbortSignal | undefined, o: { scale: number; psm: string; whitelist: string }) => Promise<{ words: Array<{ text: string; bbox: { y0: number; y1: number; x0: number; x1: number } }> }>
-): Promise<{ votes: Record<number, GlyphVote>; glyphs: number }> {
+): Promise<{ votes: Record<number, GlyphVote>; glyphs: number; /** 模板比对模式：每组的候选（相关 − 颜色差/40）排名，供图例整体推断用 */ ranks?: Record<number, TemplateRank[]> }> {
   const lum = lumOf(hi);
   const clusters: Record<number, GlyphGroup> = Object.fromEntries(groups.map((g) => [g.id, g]));
   const glyphs: Array<{ id: number; glyph: Glyph }> = [];
@@ -343,6 +364,7 @@ export async function readGlyphCodes(
     if (g?.bbox) glyphs.push({ id, glyph: g });
   }
   const votes: Record<number, GlyphVote> = {};
+  const ranks: Record<number, TemplateRank[]> = {};
   if (!glyphs.length) return { votes, glyphs: 0 };
   const allowed = opts.allowed && opts.allowed.length >= 2 ? opts.allowed : MARD_PALETTE.map((c) => c.code);
   const pal = new Map(MARD_PALETTE.map((p) => [p.code, p]));
@@ -389,7 +411,7 @@ export async function readGlyphCodes(
     const ranked = rankCodes(texts.get(id) ?? [], (code) => { const l = labOf(code); return l ? ciede2000(cLab, l) : 60; }, allowed);
     if (!ranked.length) {
       if (opts.templateVotes) {
-        const tv = await templateVote(lum, grid, f, reading, clusters[id], cLab, labOf, allowed, null);
+        const tv = await templateVote(lum, grid, f, reading, clusters[id], cLab, labOf, allowed, null, ranks);
         if (tv) votes[id] = { source: "template", code: tv.code, cost: tv.cost, textCost: 9, colorDe: tv.de, text: "", margin: tv.margin };
       }
       continue;
@@ -399,7 +421,7 @@ export async function readGlyphCodes(
     const gl = dbg ? averageGlyph(lum, grid, f, pickGlyphCells(reading, clusters[id], 48), { scale: 3 }) : null;
     dbg?.({ id, rgb: cl.rgb, count: cl.count, sr: gl, tmpl: gl ? (await import("./glyphTemplate")).scoreGlyphTemplates(gl, allowed).map((t) => [t.code, +t.score.toFixed(3), Math.round((() => { const l = labOf(t.code); return l ? ciede2000(cLab, l) : 60; })())]) : null, gw: gl && [gl.w, gl.h, gl.bbox], texts: texts.get(id), top: ranked.slice(0, 3).map((r) => `${r.code}:${r.textCost.toFixed(2)}/${r.colorDe.toFixed(0)}`) });
     if (opts.templateVotes) {
-      const tv = await templateVote(lum, grid, f, reading, clusters[id], cLab, labOf, allowed, best.code);
+      const tv = await templateVote(lum, grid, f, reading, clusters[id], cLab, labOf, allowed, best.code, ranks);
       if (tv) { votes[id] = { source: "template", code: tv.code, cost: tv.cost, textCost: best.textCost, colorDe: tv.de, text: (texts.get(id) ?? []).join("|"), margin: tv.margin }; continue; }
     }
     const strong = best.textCost <= 1.0 && best.colorDe <= 28;
@@ -413,7 +435,7 @@ export async function readGlyphCodes(
     }
     votes[id] = { code: best.code, cost: best.cost, textCost: best.textCost, colorDe: best.colorDe, text: (texts.get(id) ?? []).join("|"), margin: second ? second.cost - best.cost : 9 };
   }
-  return { votes, glyphs: glyphs.length };
+  return { votes, glyphs: glyphs.length, ...(opts.templateVotes ? { ranks } : {}) };
 }
 
 // ── 近色色号逐格区分 ──
@@ -845,7 +867,7 @@ export function readNearColorCells(
 /** 模板投票：平均字形 3 倍超分 → 候选（颜色 ΔE ≤ 28 的前 40 个）按“相关 − ΔE/40”排序；OCR 的最优候选分差在 0.03 内时让给 OCR。 */
 async function templateVote(
   lum: Lum, grid: GlyphGrid, f: number, reading: GridReading, group: GlyphGroup, cLab: ReturnType<typeof rgbToLab>,
-  labOf: (code: string) => ReturnType<typeof rgbToLab> | null, allowed: string[], ocrBest: string | null
+  labOf: (code: string) => ReturnType<typeof rgbToLab> | null, allowed: string[], ocrBest: string | null, ranksOut?: Record<number, TemplateRank[]>
 ): Promise<{ code: string; cost: number; de: number; margin: number } | null> {
   const dbg = (globalThis as { __phGlyphDebug?: (info: unknown) => void }).__phGlyphDebug;
   const cells = pickGlyphCells(reading, group, 48);
@@ -856,11 +878,12 @@ async function templateVote(
   for (const code of allowed) { const l = labOf(code); const d = l ? ciede2000(cLab, l) : 60; if (d <= 28) de.set(code, d); }
   const cands = [...de.entries()].sort((a, b) => a[1] - b[1]).slice(0, 40).map(([c]) => c);
   const { scoreGlyphTemplates } = await import("./glyphTemplate");
-  const ranked = scoreGlyphTemplates(g, cands).map((t) => ({ code: t.code, corr: t.score, de: de.get(t.code)!, comb: t.score - de.get(t.code)! / 40 })).sort((a, b) => b.comb - a.comb);
+  const ranked = scoreGlyphTemplates(g, cands).map((t) => ({ code: t.code, corr: t.score, ratio: t.ratio, de: de.get(t.code)!, comb: t.score - de.get(t.code)! / 40 })).sort((a, b) => b.comb - a.comb);
   if (!ranked.length) return null;
   // 纸白色的簇：图纸在“白豆”上通常印 H2（图例里也没有白色块），近白色号之间字形几乎一样，给 H2 一点偏好
   if (cLab.l >= 85 && Math.hypot(cLab.a, cLab.b) <= 10) for (const r of ranked) if (r.code === "H2") r.comb += 0.08;
   ranked.sort((a, b) => b.comb - a.comb);
+  if (ranksOut) ranksOut[group.id] = ranked.slice(0, 40);
   let best = ranked[0];
   const o = ocrBest ? ranked.find((r) => r.code === ocrBest) : null;
   if (o && best.comb - o.comb <= 0.03) best = o;

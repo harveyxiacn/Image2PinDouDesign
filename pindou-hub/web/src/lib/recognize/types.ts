@@ -88,7 +88,7 @@ export type LegendReading = {
   /** 图例色块实际渲染色（色号 → RGB），读得到时才有；用于校准格子颜色匹配 */
   colors?: Record<string, { r: number; g: number; b: number }>;
   /** 图例里所有色块（含没读出数量的）：色号 + 色块实际渲染色，构成闭集色板；count 为 null 表示数量没读到 */
-  palette?: Array<{ code: string; rgb: { r: number; g: number; b: number }; count: number | null; /** 色号是按颜色最近邻猜的（文字没读出） */ guessed?: boolean }>;
+  palette?: Array<{ code: string; rgb: { r: number; g: number; b: number }; count: number | null; /** 色号是按颜色最近邻猜的（文字没读出） */ guessed?: boolean; /** 色块中心在图例所在图像里的坐标（按图例排列顺序推断色号用） */ x?: number; y?: number }>;
 };
 
 export type StepStatus = "ok" | "warn" | "fail" | "skip";

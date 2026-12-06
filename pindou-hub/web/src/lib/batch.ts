@@ -125,6 +125,7 @@ export function reviewReasonsFor(result: AnalyzeResult): string[] {
   const gap = result.steps.find((s) => s.id === "trust-gap");
   if (gap?.detail) reasons.push(gap.detail.replace(/，整体可信度已调低.*$/, ""));
   if (result.steps.some((s) => s.id === "glyph-template")) reasons.push("部分色号是按格内字形比对出来的，请对照原图核对");
+  if (result.steps.some((s) => s.id === "legend-order")) reasons.push("图例色号读不清，已按图例顺序和颜色推断色号，请对照原图核对");
   const cap = gridCapacity(result);
   if (cap && result.method === "grid" && !result.cellCodesRead &&
       Math.max(result.source.width, result.source.height) <= 512 &&

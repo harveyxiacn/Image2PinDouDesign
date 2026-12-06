@@ -83,7 +83,7 @@ function blur3(a: Float32Array, W: number, H: number): Float32Array {
   return o;
 }
 
-export type TemplateScore = { code: string; score: number };
+export type TemplateScore = { code: string; score: number; /** 参考字形自然宽度 / 字形实际宽度（字数不对时明显偏离 1） */ ratio: number };
 
 const STRETCH = [0.92, 1, 1.08];
 
@@ -130,7 +130,7 @@ export function scoreGlyphTemplates(g: Glyph, codes: string[]): TemplateScore[] 
         if (s > best) best = s;
       }
     }
-    out.push({ code, score: best });
+    out.push({ code, score: best, ratio: natW / bw });
   }
   return out.sort((a, b) => b.score - a.score);
 }
