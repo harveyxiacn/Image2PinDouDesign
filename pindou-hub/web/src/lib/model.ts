@@ -49,6 +49,8 @@ export type Pattern = {
   build?: BuildState;
   /** 按库存换色后留下的原始数据，用来“恢复原色”；只在第一次换色时记录，见 lib/recolor.ts。旧版本会忽略这个字段。 */
   stockRecolor?: StockRecolor;
+  /** 这张图纸准备用哪个套装拼（套装 id，见 paletteKits）；空 = 用全家默认套装。旧版本会忽略这个字段，见 lib/kitMap.ts。 */
+  buildKitId?: string;
   /** 完工记录：每完成一次一条（复制、重新打开后再完成都各记一条）；旧设备会忽略这个字段，见 lib/worklog.ts */
   works?: WorkEntry[];
   createdAt: number;
@@ -59,7 +61,7 @@ export type Pattern = {
 /** 按库存换色的记录：map = 换色对照（原色号 → 新色号），orig* 是换色前的原样。 */
 export type StockRecolor = {
   at: number;
-  mode: "managed" | "instock";
+  mode: "managed" | "instock" | "kit";
   map: Array<[string, string]>;
   origCounts: Counts;
   /** 换色前的格子（压缩存储，新老记录通用）；没有保存格子的图纸没有这一项 */

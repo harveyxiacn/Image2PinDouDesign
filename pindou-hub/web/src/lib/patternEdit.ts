@@ -25,7 +25,6 @@ export function editedPatternPatch(
   const patch: Partial<Pattern> = {
     counts,
     verifiedAt: undefined,
-    confidence: 1,
     colorMatch: undefined,
     reviewReasons: reasons.length ? reasons : undefined
   };

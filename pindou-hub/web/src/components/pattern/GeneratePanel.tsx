@@ -117,7 +117,7 @@ export default function GeneratePanel({ file, onFile, onClear }: { file: File | 
       const prev = await saveImage(await renderBlob(design), `${values.name}-图纸.png`, "preview");
       const p = await createPattern(values, {
         kind: "generated", method: "generate", counts: design.colorCounts, imageId: src.id, previewId: prev.id,
-        width: design.boardWidth, height: design.boardHeight, matrix: design.matrix, confidence: 1
+        width: design.boardWidth, height: design.boardHeight, matrix: design.matrix, confidence: 1, buildKitId: kitId
       });
       toast("已保存到图库");
       navigate(`/pattern/${p.id}`);

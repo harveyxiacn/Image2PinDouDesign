@@ -1086,6 +1086,22 @@ try {
     if (cands.length && !summary) throw new Error("candidates but no summary line");
     return `short rows ${shorts} · candidates ${cands.join(",") || "none"} · preview ${preview} · ${summary.replace(/\s+/g, " ").slice(0, 60)}`;
   });
+  await step("kit: pattern shows its build kit and the kit sheet opens", async () => {
+    if (!recognizedHash) throw new Error("no saved pattern");
+    await go(recognizedHash);
+    await waitFor(`document.querySelector('[data-kit-chip]')`, 5000, "kit chip");
+    const chip = await evaluate(`(() => { const c = document.querySelector('[data-kit-chip]'); return c.getAttribute('data-kit-id') + ' · ' + c.innerText.replace(/\\s+/g, ' '); })()`);
+    await evaluate(`document.querySelector('[data-kit-chip]').click()`);
+    await waitFor(`document.querySelector('[data-kit-sheet]')`, 5000, "kit sheet");
+    await sleep(300);
+    await shot("47-kit-sheet");
+    await noHorizontalScroll("kit sheet");
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await sleep(300);
+    if (!/^mard-/.test(chip)) throw new Error("kit chip: " + chip);
+    return chip.slice(0, 80);
+  });
   await step("stock colours: outside-kit hint, recolor preview/apply/restore, gallery batch, export button, next-up", async () => {
     const out = {};
     await go("#/add?mode=manual");

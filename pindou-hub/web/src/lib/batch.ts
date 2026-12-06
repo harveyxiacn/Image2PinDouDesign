@@ -122,6 +122,9 @@ export function reviewReasonsFor(result: AnalyzeResult): string[] {
     const cmp = comparableMismatchCount(result);
     reasons.push(`${mm} 个色号图例与网格有差异${cmp && cmp !== mm ? `（其中 ${cmp} 个双方都有数）` : ""}`);
   }
+  const gap = result.steps.find((s) => s.id === "trust-gap");
+  if (gap?.detail) reasons.push(gap.detail.replace(/，整体可信度已调低.*$/, ""));
+  if (result.steps.some((s) => s.id === "glyph-template")) reasons.push("部分色号是按格内字形比对出来的，请对照原图核对");
   const cap = gridCapacity(result);
   if (cap && result.method === "grid" && !result.cellCodesRead &&
       Math.max(result.source.width, result.source.height) <= 512 &&

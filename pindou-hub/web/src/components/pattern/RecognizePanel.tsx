@@ -25,6 +25,9 @@ import SaveForm, { type SaveValues } from "./SaveForm";
 import MatrixView, { type MatrixTool } from "./MatrixView";
 import PerspectiveModal from "./PerspectiveModal";
 import { createPattern } from "./save";
+import { KitMapBlock, KitSelect, useKitPlan, type KitChoice } from "./KitMap";
+import { kitFinalizer } from "./stockRecolorApply";
+import { effectiveKitId, type KitOverrides } from "../../lib/kitMap";
 import "./pattern.css";
 import "./stitch.css";
 import "./recognize-bar.css";
@@ -91,6 +94,10 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
 }) {
   const hubData = useData();
   const managedList = useMemo(() => managedCodes(normalizeKitId(hubData.prefs.kitId), stockByCode(hubData.txns)), [hubData.prefs.kitId, hubData.txns]);
+  // 用哪个套装拼：默认全家套装（缺省 MARD 221 色）。识别引擎和保存前的套装对照都读这个 kitId。
+  const [kitId, setKitId] = useState(() => effectiveKitId(null, hubData.prefs));
+  const [kitOverrides, setKitOverrides] = useState<KitOverrides>({});
+  const [kitChoice, setKitChoice] = useState<KitChoice>("map");
   const [url, setUrl] = useState<string | null>(null);
   const [pixels, setPixels] = useState<Pixels | null>(null);
   const [region, setRegion] = useState<Rect | null>(null);
@@ -191,7 +198,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
       const forceRows = Number(opts.rows) > 0 ? Math.round(Number(opts.rows)) : null;
       setRanForced(forceCols != null || forceRows != null);
       const res = await analyzePattern(px, {
-        region: opts.region, ocr: opts.ocr || opts.cellCodes, legendOcr: opts.ocr, cellCodes: opts.cellCodes, treatBackgroundAsEmpty: opts.bgEmpty, forceCols, forceRows, signal: ctl.signal, dropWhiteRing: loadRingPref(),
+        region: opts.region, ocr: opts.ocr || opts.cellCodes, legendOcr: opts.ocr, cellCodes: opts.cellCodes, treatBackgroundAsEmpty: opts.bgEmpty, forceCols, forceRows, signal: ctl.signal, dropWhiteRing: loadRingPref(), kitId,
         enhance: modeRef.current === "off" ? "off" : "auto", enhanced: modeRef.current === "off" ? null : enhRef.current,
         ocrSource: fullRef.current && fullRef.current.width > px.width ? fullRef.current : undefined,
         onProgress: (step) => setSteps((prev) => { const i = prev.findIndex((s) => s.id === step.id); return i < 0 ? [...prev, step] : prev.map((s, k) => (k === i ? step : s)); })
@@ -339,6 +346,13 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
 
   const changedCells = matrix && originalMatrix ? matrixDiffCount(matrix, originalMatrix) : 0;
 
+  // 保存时会不会存格子（和下面 save 里一致），套装对照按同样的数据算
+  const heavyNow = !result || result.method === "none" || editedHeavily(result.counts, counts);
+  const keepMatrixNow = (matrixDirty && !!matrix && !!result?.grid) || !heavyNow;
+  const kitPlan = useKitPlan(counts, keepMatrixNow ? matrix : null, kitId, kitOverrides);
+  useEffect(() => { setKitOverrides({}); }, [rawResult]);
+  const kitMapping = kitChoice === "map" && kitPlan.rows.length > 0;
+
   const save = async (values: SaveValues) => {
     if (!file) return;
     setSaving(true);
@@ -360,11 +374,13 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
         width: keepMatrix ? result?.grid?.grid.cols : undefined,
         height: keepMatrix ? result?.grid?.grid.rows : undefined,
         matrix: savedMatrix,
-        confidence: matrixDirty || heavy ? 1 : result?.confidence,
+        // 改了几格不代表其余格子都对：只有大幅手改（等于重画）才记 100%
+        confidence: heavy ? 1 : result?.confidence,
         colorMatch: matrixDirty || heavy ? undefined : result?.colorMatch,
-        reviewReasons: reasons.length ? reasons : undefined, verifiedAt: verified ? Date.now() : undefined
+        reviewReasons: reasons.length ? reasons : undefined, verifiedAt: verified ? Date.now() : undefined,
+        buildKitId: kitId, finalize: kitMapping ? kitFinalizer(kitPlan) : undefined
       });
-      toast("已保存到图库");
+      toast(kitMapping ? `已保存到图库，${kitPlan.rows.length} 色换成了套装颜色` : "已保存到图库");
       setSaving(false); setSavedOk(true);
       await new Promise((r) => setTimeout(r, prefersReducedMotion() ? 0 : 700));
       if (onSaved) onSaved(p.id); else navigate(`/pattern/${p.id}`);
@@ -522,7 +538,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
         ...result,
         counts,
         grid: { ...result.grid, matrix, counts },
-        confidence: matrixDirty ? 1 : result.confidence,
+        confidence: result.confidence,
         colorMatch: matrixDirty ? undefined : result.colorMatch
       },
       counts, matrix, changedCells, reasons
@@ -780,6 +796,11 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
         {result && !notChart ? (
           <div className="panel panel-pad" ref={saveWrap}>
             {hdBlob ? <label className="pt-check" style={{ marginBottom: 8 }}><input type="checkbox" checked={useHdSource} onChange={(e) => setUseHdSource(e.target.checked)} />用高清版作为原图（图库里保存放大后的图）</label> : null}
+            <div className="stack" style={{ marginBottom: 8 }} data-kit-section>
+              <KitSelect value={kitId} onChange={(id) => { setKitId(id); setKitOverrides({}); }} />
+              <KitMapBlock plan={kitPlan} matrix={keepMatrixNow ? matrix : null} choice={kitChoice} onChoice={setKitChoice}
+                onOverride={(from, to) => setKitOverrides((o) => { const n = { ...o }; if (to) n[from] = to; else delete n[from]; return n; })} />
+            </div>
             {matrixDirty ? <div className="notice st-hint" role="status" style={{ marginBottom: 8 }}>已手动修改 {fmt(changedCells)} 格；保存时会保留修改后的矩阵，用量也会按改动增减。</div> : null}
             <label className="pt-check" style={{ marginBottom: 8 }}><input type="checkbox" checked={verified} onChange={(e) => setVerified(e.target.checked)} />我已对照原图核对（保存后标为「已核对」）</label>
             {onVerified ? <div className="row" style={{ marginBottom: 8 }}><button type="button" className="btn btn-sm" onClick={() => onVerified?.(editedPayload())}><Icon name="check" size={14} />标为已核对，返回队列</button><span className="meta">{matrixDirty || !countsEqual(counts, result.counts) ? "修改会一并带回批量队列" : "不会保存，回到队列后可继续批量保存"}</span></div> : null}

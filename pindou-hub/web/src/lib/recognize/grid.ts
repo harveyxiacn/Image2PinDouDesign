@@ -1038,13 +1038,50 @@ function chroma(l: Lab) { return Math.hypot(l.a, l.b); }
 function de76(a: Lab, b: Lab) { return Math.hypot(a.l - b.l, a.a - b.a, a.b - b.b); }
 
 /** 网格外像素的主导色（背景）；外圈像素太少时返回 null。 */
+/**
+ * 上 / 下信箱条：从图像最上 / 最下往里，整行几乎同一种深色（最大通道 < 48、行内起伏 ≤ 14）的连续行。
+ * 返回 [第一行非条带, 最后一行非条带 + 1]；没有条带时为 [0, height]。条带至少要占 2% 图高才算（避免把一两行黑边当条带）。
+ */
+export function letterboxRows(src: PixelSource): [number, number] {
+  const { width, height, data } = src;
+  const uniformDark = (y: number) => {
+    const o = y * width * 4;
+    const r0 = data[o], g0 = data[o + 1], b0 = data[o + 2];
+    if (Math.max(r0, g0, b0) >= 48) return false;
+    for (let x = 0; x < width; x += 2) {
+      const i = o + x * 4;
+      if (Math.abs(data[i] - r0) > 14 || Math.abs(data[i + 1] - g0) > 14 || Math.abs(data[i + 2] - b0) > 14) return false;
+    }
+    return true;
+  };
+  let top = 0;
+  while (top < height && uniformDark(top)) top += 1;
+  let bottom = height;
+  while (bottom > top && uniformDark(bottom - 1)) bottom -= 1;
+  const min = Math.ceil(0.02 * height);
+  return [top >= min ? top : 0, height - bottom >= min ? bottom : height];
+}
+
 function estimateBackground(src: PixelSource, grid: GridDetection, acc: DominantColor) {
   const gx0 = grid.x0, gy0 = grid.y0;
   const gx1 = grid.x0 + grid.cols * grid.pitchX, gy1 = grid.y0 + grid.rows * grid.pitchY;
   const step = Math.max(1, Math.floor(Math.sqrt((src.width * src.height) / 60000)));
   acc.reset();
   const d = src.data;
-  for (let y = 0; y < src.height; y += step) {
+  // 手机截图常带整行纯黑 / 深色的上下信箱条：它们不是纸面底色，不能参与底色估计（否则整张图的“背景”变成黑色）
+  const [barTop, barBottom] = letterboxRows(src);
+  const probe = (y0: number, y1: number) => {
+    let n = 0;
+    for (let y = y0; y < y1; y += step) for (let x = 0; x < src.width; x += step) {
+      if (x >= gx0 - 2 && x <= gx1 + 2 && y >= gy0 - 2 && y <= gy1 + 2) continue;
+      n += 1;
+    }
+    return n;
+  };
+  // 去掉信箱条后样本不足 300 个就不去（紧贴裁切的深色主题图纸，边距本身就是底色）
+  const useBars = (barTop > 0 || barBottom < src.height) && probe(barTop, barBottom) >= 300;
+  const yFrom = useBars ? barTop : 0, yTo = useBars ? barBottom : src.height;
+  for (let y = yFrom; y < yTo; y += step) {
     for (let x = 0; x < src.width; x += step) {
       if (x >= gx0 - 2 && x <= gx1 + 2 && y >= gy0 - 2 && y <= gy1 + 2) continue;
       const i = (y * src.width + x) * 4;

@@ -103,6 +103,12 @@ export type AnalyzeOptions = {
   treatBackgroundAsEmpty?: boolean;
   /** 生成网格读数时允许的色号；默认用图例色号，没有图例则用全部 MARD 色 */
   allowedCodes?: string[] | null;
+  /**
+   * 色卡套装 id（如 "mard-221"；界面传用户选的套装，默认不限制）：没有可用图例时格子只在这一套里匹配；
+   * 图例色块没读出文字时，按颜色猜号也先在这一套里找。图纸抬头写了套装（“Mard221”）时以抬头为准（那是这张图自己的证据）；抬头没写才用这个值。
+   * allowedCodes 若同时传了，格子匹配以 allowedCodes 为准。
+   */
+  kitId?: string | null;
   /** 是否读取格内印的色号（默认 true；ocr:false 时一并关闭） */
   cellCodes?: boolean;
   /** 是否读取抬头（尺寸 / 色数 / 总数，默认 true；ocr:false 时一并关闭） */
@@ -185,6 +191,8 @@ export type AnalyzeResult = {
   header?: { cols: number | null; rows: number | null; colors: number | null; total: number | null };
   /** 色号体系可能不是 MARD（图例色块颜色与 MARD 色卡大面积不符）时的提示 */
   paletteWarning?: string;
+  /** 本次识别采用的套装先验：id + 来源（界面传入 / 抬头写的） */
+  kit?: { id: string; source: "option" | "header" };
   /** 识别前是否做了高清化、怎么做的 */
   enhance?: EnhanceSummary;
   /** 检测到白色外圈时才有 */

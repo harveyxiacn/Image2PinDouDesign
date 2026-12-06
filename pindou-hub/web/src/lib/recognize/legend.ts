@@ -1,5 +1,6 @@
 // 图例解析：纯字符串 / 词框处理，不依赖 OCR，便于单测。
 import { ciede2000, rgbToLab } from "@engine/color";
+import { kitFromText } from "./kitHint";
 import type { Counts, LegendItem, LegendReading, Rect } from "./types";
 
 type Word = { text: string; bbox: { x0: number; y0: number; x1: number; y1: number } };
@@ -32,7 +33,7 @@ export function normalizeCode(code: string): string {
   return m ? `${m[1].toUpperCase()}${Number(m[2])}` : code.trim().toUpperCase();
 }
 
-export type HeaderInfo = { cols: number | null; rows: number | null; colors: number | null; total: number | null };
+export type HeaderInfo = { cols: number | null; rows: number | null; colors: number | null; total: number | null; /** 抬头写的色卡套装（如 mard-221），没写为 undefined */ kit?: string };
 
 /**
  * 抬头文字（如“尺寸:55x61 · mard · 9 色 · 1806 颗”、“156 × 138 格 · MARD 32 色 · 11128 颗豆”、“总计 7024 颗 | 规格 116×88”）。
@@ -67,6 +68,8 @@ export function parseHeaderText(text: string): HeaderInfo {
   }
   if (out.total !== null && (out.total < 5 || (out.cols && out.rows && out.total > out.cols * out.rows))) out.total = null;
   if (out.colors !== null && out.total !== null && out.colors >= out.total) out.colors = null;
+  const kit = kitFromText(text);
+  if (kit) out.kit = kit;
   return out;
 }
 

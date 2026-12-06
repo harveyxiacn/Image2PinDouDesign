@@ -52,6 +52,8 @@ export type AverageOptions = {
   margin?: number;
   /** 最多取多少个格子，默认 48 */
   maxCells?: number;
+  /** 超分倍数（默认 1）：对齐仍按原分辨率，最后按各格的亚像素相位在 scale 倍网格上叠加，得到更细的字形 */
+  scale?: number;
 };
 
 const median = (a: ArrayLike<number>): number => {
@@ -74,9 +76,9 @@ export function averageGlyph(lum: Lum, grid: GlyphGrid, f: number, cells: number
   const N = use.length;
   const ox = use.map((c) => (grid.x0 + (c % grid.cols) * grid.pitchX) * f + m * pw);
   const oy = use.map((c) => (grid.y0 + Math.floor(c / grid.cols) * grid.pitchY) * f + m * ph);
-  const crop = (k: number, dx: number, dy: number, base: number): Float32Array => {
-    const o = new Float32Array(W * H);
-    for (let j = 0; j < H; j += 1) for (let i = 0; i < W; i += 1) o[j * W + i] = bil(lum, ox[k] + dx + (i + 0.5) * sx, oy[k] + dy + (j + 0.5) * sy) - base;
+  const crop = (k: number, dx: number, dy: number, base: number, S = 1): Float32Array => {
+    const o = new Float32Array(W * S * H * S);
+    for (let j = 0; j < H * S; j += 1) for (let i = 0; i < W * S; i += 1) o[j * W * S + i] = bil(lum, ox[k] + dx + (i + 0.5) * sx / S, oy[k] + dy + (j + 0.5) * sy / S) - base;
     return o;
   };
   // 每格基线：该格中位亮度（底色占大多数）
@@ -124,12 +126,18 @@ export function averageGlyph(lum: Lum, grid: GlyphGrid, f: number, cells: number
     if (kept < Math.min(N, 3)) keep.fill(true);
     crops = crops.filter((_, k) => keep[k]);
   }
+  const S = Math.max(1, Math.round(opts.scale ?? 1));
+  if (S > 1) {
+    crops = [];
+    for (let k = 0; k < N; k += 1) if (keep[k]) crops.push(crop(k, dxs[k], dys[k], base[k], S));
+  }
+  const Wo = W * S, Ho = H * S;
   const n = crops.length;
   // 逐像素截尾均值（去掉两端各 ~15%）
-  const mean = new Float32Array(W * H);
+  const mean = new Float32Array(Wo * Ho);
   const col = new Float32Array(n);
   const cut = n >= 8 ? Math.floor(n * 0.15) : 0;
-  for (let p = 0; p < W * H; p += 1) {
+  for (let p = 0; p < Wo * Ho; p += 1) {
     for (let k = 0; k < n; k += 1) col[k] = crops[k][p];
     const s = Array.from(col).sort((x, y) => x - y);
     let t = 0;
@@ -138,28 +146,28 @@ export function averageGlyph(lum: Lum, grid: GlyphGrid, f: number, cells: number
   }
   // 极性：中央区域里正偏离与负偏离哪边质量大（字是细笔画，底色基线≈0）
   let pos = 0, neg = 0;
-  for (let j = 0; j < H; j += 1) for (let i = 0; i < W; i += 1) {
-    const v = mean[j * W + i];
+  for (let j = 0; j < Ho; j += 1) for (let i = 0; i < Wo; i += 1) {
+    const v = mean[j * Wo + i];
     if (v > 0) pos += v; else neg -= v;
   }
   // 笔画浅（亮）于底色 → 正偏离 → 浅字深底；此处统一：ink = 绝对偏离大的那一侧
   const polarity: 1 | -1 = pos >= neg ? -1 : 1;
   const sign = polarity === -1 ? 1 : -1;
-  const raw = new Float32Array(W * H);
+  const raw = new Float32Array(Wo * Ho);
   let peak = 0;
   for (let p = 0; p < raw.length; p += 1) { raw[p] = Math.max(0, sign * mean[p]); if (raw[p] > peak) peak = raw[p]; }
   // 背景噪声：墨迹值的中位数 + MAD
   const med = median(raw);
   const mad = median(raw.map((v) => Math.abs(v - med)));
-  const ink = new Float32Array(W * H);
+  const ink = new Float32Array(Wo * Ho);
   if (peak > 0) for (let p = 0; p < ink.length; p += 1) ink[p] = Math.min(1, raw[p] / peak);
   const snr = peak / (1.4826 * mad + 1);
-  let x0 = W, y0 = H, x1 = -1, y1 = -1;
-  for (let j = 0; j < H; j += 1) for (let i = 0; i < W; i += 1) {
-    if (ink[j * W + i] > 0.4) { if (i < x0) x0 = i; if (i > x1) x1 = i; if (j < y0) y0 = j; if (j > y1) y1 = j; }
+  let x0 = Wo, y0 = Ho, x1 = -1, y1 = -1;
+  for (let j = 0; j < Ho; j += 1) for (let i = 0; i < Wo; i += 1) {
+    if (ink[j * Wo + i] > 0.4) { if (i < x0) x0 = i; if (i > x1) x1 = i; if (j < y0) y0 = j; if (j > y1) y1 = j; }
   }
   const bbox = x1 >= 0 && peak >= 18 ? { x0, y0, x1, y1 } : null;
-  return { n, w: W, h: H, ink, polarity, bbox, snr };
+  return { n, w: Wo, h: Ho, ink, polarity, bbox, snr };
 }
 
 export type GlyphStack = { image: PixelSource; rows: Array<{ id: number; y0: number; y1: number }> };
@@ -250,7 +258,7 @@ export function rankCodes(texts: string[], clusterDe: (code: string) => number, 
 
 // ── 整图：每个簇平均字形 → 叠图 OCR → 文字 + 颜色排序 ──
 
-export type GlyphVote = { code: string; cost: number; textCost: number; colorDe: number; text: string; margin: number };
+export type GlyphVote = { source?: "ocr" | "template"; code: string; cost: number; textCost: number; colorDe: number; text: string; margin: number };
 
 export type GlyphGroup = { id: number; rgb: { r: number; g: number; b: number }; count: number; cells: number[]; /** 原始簇编号 */ members: number[]; /** 领头簇按颜色匹配得到的色号 */ colorCode: string };
 
@@ -307,6 +315,8 @@ export type GlyphReadOptions = {
   /** 图例色块的实际颜色（色号 → RGB）：有则作为该色号的颜色参照 */
   legendColors?: Record<string, { r: number; g: number; b: number }> | null;
   whitelist?: string;
+  /** 印刷字太小、OCR 读不准时，用簇平均字形（超分）与参考字形做模板匹配，再结合颜色选色号；这样得到的色号都需要人工核对 */
+  templateVotes?: boolean;
   /** 图例写明的各色号数量（用来给“擦掉离群墨迹格”封顶） */
   legendCounts?: Record<string, number> | null;
   /** 近白色号处理的结果摘要（供界面写步骤说明 / 标记需要核对的色号） */
@@ -377,10 +387,21 @@ export async function readGlyphCodes(
     const cl = clusters[id];
     const cLab = rgbToLab(cl.rgb);
     const ranked = rankCodes(texts.get(id) ?? [], (code) => { const l = labOf(code); return l ? ciede2000(cLab, l) : 60; }, allowed);
-    if (!ranked.length) continue;
+    if (!ranked.length) {
+      if (opts.templateVotes) {
+        const tv = await templateVote(lum, grid, f, reading, clusters[id], cLab, labOf, allowed, null);
+        if (tv) votes[id] = { source: "template", code: tv.code, cost: tv.cost, textCost: 9, colorDe: tv.de, text: "", margin: tv.margin };
+      }
+      continue;
+    }
     const best = ranked[0], second = ranked[1];
     // 接受条件：文字至多差一个字符，颜色不能离谱（同色号在不同图里漂移也要容得下）
-    dbg?.({ id, rgb: cl.rgb, count: cl.count, texts: texts.get(id), top: ranked.slice(0, 3).map((r) => `${r.code}:${r.textCost.toFixed(2)}/${r.colorDe.toFixed(0)}`) });
+    const gl = dbg ? averageGlyph(lum, grid, f, pickGlyphCells(reading, clusters[id], 48), { scale: 3 }) : null;
+    dbg?.({ id, rgb: cl.rgb, count: cl.count, sr: gl, tmpl: gl ? (await import("./glyphTemplate")).scoreGlyphTemplates(gl, allowed).map((t) => [t.code, +t.score.toFixed(3), Math.round((() => { const l = labOf(t.code); return l ? ciede2000(cLab, l) : 60; })())]) : null, gw: gl && [gl.w, gl.h, gl.bbox], texts: texts.get(id), top: ranked.slice(0, 3).map((r) => `${r.code}:${r.textCost.toFixed(2)}/${r.colorDe.toFixed(0)}`) });
+    if (opts.templateVotes) {
+      const tv = await templateVote(lum, grid, f, reading, clusters[id], cLab, labOf, allowed, best.code);
+      if (tv) { votes[id] = { source: "template", code: tv.code, cost: tv.cost, textCost: best.textCost, colorDe: tv.de, text: (texts.get(id) ?? []).join("|"), margin: tv.margin }; continue; }
+    }
     const strong = best.textCost <= 1.0 && best.colorDe <= 28;
     // 读出的字残缺（如 “C” “8”）：文字只能排除不像的，颜色又明显偏向某一个 → 也采纳
     const byColor = best.colorDe <= 10 && (second ? second.cost - best.cost : 9) >= 0.8;
@@ -819,4 +840,31 @@ export function readNearColorCells(
   info.glyphFailed = glyphFailed && info.cells >= 24;
   opts.onNearInfo?.(info);
   return out;
+}
+
+/** 模板投票：平均字形 3 倍超分 → 候选（颜色 ΔE ≤ 28 的前 40 个）按“相关 − ΔE/40”排序；OCR 的最优候选分差在 0.03 内时让给 OCR。 */
+async function templateVote(
+  lum: Lum, grid: GlyphGrid, f: number, reading: GridReading, group: GlyphGroup, cLab: ReturnType<typeof rgbToLab>,
+  labOf: (code: string) => ReturnType<typeof rgbToLab> | null, allowed: string[], ocrBest: string | null
+): Promise<{ code: string; cost: number; de: number; margin: number } | null> {
+  const dbg = (globalThis as { __phGlyphDebug?: (info: unknown) => void }).__phGlyphDebug;
+  const cells = pickGlyphCells(reading, group, 48);
+  if (cells.length < 2) { dbg?.({ tv: group.id, why: "cells<2", n: cells.length }); return null; }
+  const g = averageGlyph(lum, grid, f, cells, { scale: 3 });
+  if (!g?.bbox) { dbg?.({ tv: group.id, why: "nobbox", n: cells.length, snr: g?.snr }); return null; }
+  const de = new Map<string, number>();
+  for (const code of allowed) { const l = labOf(code); const d = l ? ciede2000(cLab, l) : 60; if (d <= 28) de.set(code, d); }
+  const cands = [...de.entries()].sort((a, b) => a[1] - b[1]).slice(0, 40).map(([c]) => c);
+  const { scoreGlyphTemplates } = await import("./glyphTemplate");
+  const ranked = scoreGlyphTemplates(g, cands).map((t) => ({ code: t.code, corr: t.score, de: de.get(t.code)!, comb: t.score - de.get(t.code)! / 40 })).sort((a, b) => b.comb - a.comb);
+  if (!ranked.length) return null;
+  // 纸白色的簇：图纸在“白豆”上通常印 H2（图例里也没有白色块），近白色号之间字形几乎一样，给 H2 一点偏好
+  if (cLab.l >= 85 && Math.hypot(cLab.a, cLab.b) <= 10) for (const r of ranked) if (r.code === "H2") r.comb += 0.08;
+  ranked.sort((a, b) => b.comb - a.comb);
+  let best = ranked[0];
+  const o = ocrBest ? ranked.find((r) => r.code === ocrBest) : null;
+  if (o && best.comb - o.comb <= 0.03) best = o;
+  if (best.corr < 0.42) { dbg?.({ tv: group.id, why: "corr", best: best.code, corr: best.corr }); return null; }
+  const second = ranked.find((r) => r.code !== best.code);
+  return { code: best.code, cost: 1 - best.comb, de: best.de, margin: second ? best.comb - second.comb : 1 };
 }

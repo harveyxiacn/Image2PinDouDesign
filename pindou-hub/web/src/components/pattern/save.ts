@@ -13,16 +13,21 @@ export async function createPattern(values: SaveValues, extra: {
   kind: PatternKind; method: CountMethod; counts: Counts; imageId?: string; previewId?: string;
   width?: number; height?: number; matrix?: Pattern["matrix"]; confidence?: number; colorMatch?: number;
   reviewReasons?: string[]; verifiedAt?: number; statedTotal?: number;
+  /** 这张图纸用哪个套装拼（见 lib/kitMap.ts） */
+  buildKitId?: string;
+  /** 写入前再加工一次（识别保存时按套装换色用）；失败就整体不保存 */
+  finalize?: (pattern: Pattern) => Promise<Pattern>;
 }): Promise<Pattern> {
   const now = Date.now();
-  const pattern: Pattern = {
+  let pattern: Pattern = {
     id: uid("p"), name: values.name, kind: extra.kind, method: extra.method,
     imageId: extra.imageId, previewId: extra.previewId, width: extra.width, height: extra.height,
     matrixRle: extra.matrix?.length ? encodeMatrix(extra.matrix) : undefined,
     counts: cleanCounts(extra.counts), confidence: extra.confidence, colorMatch: extra.colorMatch,
-    reviewReasons: extra.reviewReasons, verifiedAt: extra.verifiedAt, statedTotal: extra.statedTotal,
+    reviewReasons: extra.reviewReasons, verifiedAt: extra.verifiedAt, statedTotal: extra.statedTotal, buildKitId: extra.buildKitId,
     status: values.status, copies: values.copies, tags: values.tags, notes: "", createdAt: now, updatedAt: now
   };
+  if (extra.finalize) pattern = await extra.finalize(pattern);
   await putRecords("patterns", [pattern]);
   return pattern;
 }

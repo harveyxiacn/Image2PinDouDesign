@@ -4,16 +4,17 @@ import { decodeDone, encodeDone } from "./build";
 import { compareCodes } from "./inventory";
 import { decodeMatrix, encodeMatrix, matrixOf, type Matrix } from "./matrix";
 import type { Counts, Pattern, StockRecolor } from "./model";
-import { managedCodes, colorOf } from "./palette";
+import { managedCodes, colorOf, kitCodes, normalizeKitId } from "./palette";
 
-export type RecolorMode = "managed" | "instock";
-export const RECOLOR_MODE_LABEL: Record<RecolorMode, string> = { managed: "我的套装和库存", instock: "只用现在有货的" };
+export type RecolorMode = "managed" | "instock" | "kit";
+export const RECOLOR_MODE_LABEL: Record<RecolorMode, string> = { managed: "我的套装和库存", instock: "只用现在有货的", kit: "只用所选套装" };
 
 /** 可以换成的色号：managed = 套装里的 + 库存里有货的套装外色号；instock = 只要库存大于 0 的色号。 */
 export function allowedCodes(mode: RecolorMode, kitId: string | null | undefined, stock: Record<string, number>): string[] {
   if (mode === "instock") {
     return Object.entries(stock).filter(([code, qty]) => qty > 0 && !!colorOf(code)).map(([code]) => code).sort(compareCodes);
   }
+  if (mode === "kit") return kitCodes(normalizeKitId(kitId));
   return managedCodes(kitId, stock);
 }
 

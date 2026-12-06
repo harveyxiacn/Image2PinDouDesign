@@ -217,7 +217,7 @@ export function SwapPreview({ before, after, changed }: { before: Matrix; after:
   );
 }
 
-function MiniChart({ matrix, changed, label }: { matrix: Matrix; changed: Array<[number, number, string]>; label: string }) {
+export function MiniChart({ matrix, changed, label }: { matrix: Matrix; changed: Array<[number, number, string]>; label: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const h = matrix.length;
   const w = h ? matrix[0].length : 0;

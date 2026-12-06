@@ -5,7 +5,9 @@ import { useLeaveGuard } from "./useLeaveGuard";
 import { METHOD_LABEL, totalOf, type PatternStatus } from "../../lib/model";
 import { Icon, fmt, toast, DiffNumber } from "../ui";
 import Progress from "./Progress";
-import { batchStore, cancelRemaining, enqueue, retryItem, saveIdea, saveItem, useBatch } from "./batchRunner";
+import { KitSelect } from "./KitMap";
+import { kitName, kitOutside } from "../../lib/kitMap";
+import { batchKitId, batchKitMapping, batchStore, setBatchKit, cancelRemaining, enqueue, retryItem, saveIdea, saveItem, useBatch } from "./batchRunner";
 import "./batch.css";
 
 const isNative = () => /capacitor/i.test(typeof navigator !== "undefined" ? navigator.userAgent : "") || !!(globalThis as { Capacitor?: unknown }).Capacitor;
@@ -86,6 +88,15 @@ export default function BatchPanel({ onReview, onGenerate }: { onReview: (item: 
   const [live, setLive] = useState("");
   const prev = useRef(new Map<string, string>());
   const plan = status === "planned";
+  const [kitId, setKitIdState] = useState(batchKitId);
+  const [kitMap, setKitMapState] = useState(batchKitMapping);
+  const chooseKit = (id: string) => { setKitIdState(id); setBatchKit(id); };
+  const chooseKitMap = (on: boolean) => { setKitMapState(on); setBatchKit(kitId, on); };
+  const kitOutsideItems = useMemo(
+    () => items.filter((it) => it.state === "done" && !it.savedId && it.result && kitOutside(it.result.counts, kitId).length),
+    [items, kitId]
+  );
+  const kitOutsideColors = useMemo(() => new Set(kitOutsideItems.flatMap((it) => kitOutside(it.result!.counts, kitId).map((o) => o.code))).size, [kitOutsideItems, kitId]);
   const chooseStatus = (s: PatternStatus) => { setStatus(s); writeBatchStatus(s === "idea" ? "idea" : "planned"); };
 
   // 每张识别结束时播报一句（live region）
@@ -274,6 +285,15 @@ export default function BatchPanel({ onReview, onGenerate }: { onReview: (item: 
             ))}
           </ul>
 
+          <div className="bt-kit stack" data-batch-kit>
+            <KitSelect value={kitId} onChange={chooseKit} id="batch-kit" />
+            {kitOutsideItems.length ? (
+              <label className="pt-check">
+                <input type="checkbox" data-batch-kit-map checked={kitMap} onChange={(e) => chooseKitMap(e.target.checked)} />
+                <span>{kitOutsideItems.length} 张图纸里共 {kitOutsideColors} 色不在 {kitName(kitId)} 里：保存时换成套装里最接近的颜色（每张都能在详情里恢复原色）</span>
+              </label>
+            ) : <span className="meta">待保存的图纸用的颜色都在 {kitName(kitId)} 里。</span>}
+          </div>
           <div className="bt-foot">
             <div className="seg" role="group" aria-label="保存后的状态">
               <button type="button" aria-pressed={plan} onClick={() => chooseStatus("planned")}>计划拼</button>

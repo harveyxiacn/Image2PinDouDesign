@@ -20,6 +20,7 @@ import { parseTags } from "../components/pattern/SaveForm";
 import { WorkFields, draftToInput, newDraft, type WorkDraft } from "../components/worklog/WorkFields";
 import { WorkPanel } from "../components/worklog/WorkPanel";
 import { StockRecolorCard } from "../components/pattern/StockRecolor";
+import { PatternKit } from "../components/pattern/PatternKit";
 import { ShortageSwapEntry } from "../components/pattern/ShortageSwap";
 import { AddToQueueButton } from "../components/queue/AddToQueueButton";
 import { completedPattern, withCompletionUndone } from "../lib/worklog";
@@ -285,6 +286,7 @@ export default function PatternDetail({ id }: { id: string }) {
             <button className="btn btn-sm" onClick={() => void save({ verifiedAt: Date.now() }).then(() => toast("已标为核对过"))}>标为已核对</button>
           ) : <span className="chip chip-leaf"><Icon name="check" size={12} />已核对</span>}
           {pattern.consumed ? <span className="chip chip-leaf">已扣库存</span> : null}
+          <PatternKit pattern={pattern} />
         </div>
       </header>
 

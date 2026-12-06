@@ -299,7 +299,7 @@ async function readTableLegend(img: PixelSource, chips: Chip[], bg: [number, num
   return { items, counts, statedTotal: null, rawText: texts.join("\n").slice(0, 2000), colors, palette, chipCount: sorted.length, confirmed, entries: detail };
 }
 
-export async function readChipLegend(img: PixelSource, signal: AbortSignal): Promise<ChipLegendResult | null> {
+export async function readChipLegend(img: PixelSource, signal: AbortSignal, preferred: ReadonlySet<string> | null = null): Promise<ChipLegendResult | null> {
   const { ocrWords } = await import("./ocr");
   const t0 = performance.now();
   /** 图例已经读了 1.2 秒以上：读数两遍一致的就不再多读（快的图照常读满，留备选读法） */
@@ -789,11 +789,16 @@ export async function readChipLegend(img: PixelSource, signal: AbortSignal): Pro
     if (e.code || e.synthetic) continue;
     // OCR 至少读出了系列字母（“F”“FE”）：先只在这个系列里按颜色找
     const lead = leadLetter(e.codeTexts);
-    const free = [...VALID].filter((c) => !used.has(c));
+    const freeAll = [...VALID].filter((c) => !used.has(c));
+    // 套装先验：先只在套装内找，找不到再放开到全部色号（图纸偶尔会用套装之外的色）
+    const free = preferred ? freeAll.filter((c) => preferred.has(c)) : freeAll;
     const rgb = { r: e.chip.r, g: e.chip.g, b: e.chip.b };
-    let near = lead ? nearestCodesByColor(rgb, free.filter((c) => c.startsWith(lead) && /^[0-9]/.test(c.slice(lead.length))), colorOf, 12, 3) : [];
+    const series = (pool: string[]) => (lead ? nearestCodesByColor(rgb, pool.filter((c) => c.startsWith(lead) && /^[0-9]/.test(c.slice(lead.length))), colorOf, 12, 3) : []);
+    let near = series(free);
+    if (!near.length && preferred) near = series(freeAll);
     const leadOk = near.length > 0;
     if (!near.length) near = nearestCodesByColor(rgb, free, colorOf, 12, 3);
+    if (!near.length && preferred) near = nearestCodesByColor(rgb, freeAll, colorOf, 12, 3);
     if (near.length) { e.code = near[0].code; e.dE = near[0].dE; e.guessed = true; e.leadOk = leadOk; e.codeAlts = near.map((n) => n.code); used.add(e.code); }
   }
 

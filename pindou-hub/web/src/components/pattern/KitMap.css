@@ -1,0 +1,20 @@
+.km-block { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--rule-soft); border-radius: var(--r-ctl, 8px); background: var(--paper-sunk); }
+.km-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.km-rows { display: flex; flex-direction: column; gap: 2px; max-height: 40vh; overflow-y: auto; }
+.km-block .seg button { min-height: 40px; }
+.km-row { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 6px 12px; min-height: 44px; padding: 4px 0; border-bottom: 1px solid var(--rule-soft); }
+.km-pair { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.km-arrow { color: var(--ink-3); }
+.km-meta { color: var(--ink-3); white-space: nowrap; }
+.km-tags { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.km-pick { min-height: 36px; max-width: 150px; }
+.km-kitrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.km-kitrow .select { max-width: 100%; min-height: 40px; }
+.km-preview-note { margin: 0; }
+.km-chipbtn { cursor: pointer; font: inherit; }
+@media (max-width: 480px) {
+  .km-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .km-row .km-tags { grid-column: 1 / -1; }
+}
+.bt-kit { padding: 12px; border-top: 1px solid var(--rule-soft); }
+.bt-kit .pt-check { align-items: flex-start; }

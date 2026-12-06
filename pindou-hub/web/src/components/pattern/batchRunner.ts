@@ -9,6 +9,8 @@ import { aiVision, hubInfo } from "../../lib/sync";
 import { reduceBatch, nextWaiting, savedName, type BatchAction, type BatchItem } from "../../lib/batch";
 import type { PatternStatus } from "../../lib/model";
 import { createPattern } from "./save";
+import { effectiveKitId, planKitMap } from "../../lib/kitMap";
+import { kitFinalizer } from "./stockRecolorApply";
 import { parseTags } from "./SaveForm";
 
 let items: BatchItem[] = [];
@@ -19,6 +21,13 @@ export const batchStore = {
   dispatch(a: BatchAction) { const next = reduceBatch(items, a); if (next !== items) { items = next; subs.forEach((f) => f()); } }
 };
 export const useBatch = () => useSyncExternalStore(batchStore.subscribe, batchStore.get);
+
+/** 批量保存用哪个套装拼（默认全家套装，缺省 MARD 221 色）；map = 保存时把套装外的颜色换成套装颜色。识别引擎要用套装时读 batchKitId()。 */
+let batchKitPick: string | null = null;
+let batchKitMap = true;
+export function batchKitId(): string { return effectiveKitId(null, { kitId: batchKitPick ?? getSnapshot().prefs.kitId }); }
+export function batchKitMapping(): boolean { return batchKitMap; }
+export function setBatchKit(kitId: string | null, map?: boolean) { batchKitPick = kitId; if (map !== undefined) batchKitMap = map; subs.forEach((f) => f()); }
 
 let current: { id: string; ctl: AbortController } | null = null;
 let pumping = false;
@@ -69,7 +78,7 @@ async function runOne(it: BatchItem) {
     const full = await loadPixelSource(it.file, 5000).catch(() => null);
     if (ctl.signal.aborted) return;
     const res = await analyzePattern(px, {
-      region: null, ocr: true, legendOcr: true, cellCodes: true, treatBackgroundAsEmpty: true, signal: ctl.signal,
+      region: null, ocr: true, legendOcr: true, cellCodes: true, treatBackgroundAsEmpty: true, signal: ctl.signal, kitId: batchKitId(),
       ocrSource: full && full.width > px.width ? full : undefined,
       onProgress: (step) => batchStore.dispatch({ type: "step", id: it.id, step })
     });
@@ -135,9 +144,11 @@ export async function saveItem(it: BatchItem, status: PatternStatus): Promise<st
   if (!res || it.savedId || !Object.keys(res.counts).length) return null;
   const meta = await saveImage(it.file, it.file.name || it.name, "source");
   const method = res.method === "none" ? "manual" : res.method;
+  const kitId = batchKitId();
+  const plan = batchKitMap ? planKitMap({ counts: res.counts, matrix: res.grid?.matrix }, kitId) : null;
   const p = await createPattern(
     { name: savedName(it), tags: parseTags(it.tag), status, copies: 1 },
-    { kind: "recognized", method, counts: res.counts, imageId: meta.id, width: res.grid?.grid.cols, height: res.grid?.grid.rows, matrix: res.grid?.matrix, confidence: res.confidence, colorMatch: res.colorMatch, reviewReasons: it.reasons.length ? it.reasons : undefined, verifiedAt: it.verifiedAt }
+    { kind: "recognized", method, buildKitId: kitId, finalize: kitFinalizer(plan), counts: res.counts, imageId: meta.id, width: res.grid?.grid.cols, height: res.grid?.grid.rows, matrix: res.grid?.matrix, confidence: res.confidence, colorMatch: res.colorMatch, reviewReasons: it.reasons.length ? it.reasons : undefined, verifiedAt: it.verifiedAt }
   );
   batchStore.dispatch({ type: "saved", id: it.id, patternId: p.id });
   return p.id;

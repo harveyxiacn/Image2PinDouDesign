@@ -1155,6 +1155,41 @@
       "codesInCells": true,
       "confidence": "medium",
       "notes": "No stated total. Legend is clear at this resolution, but the cream chip code H12 and the many-digit counts are the most likely to be misread. Watermark states the image is not for commercial use."
-    }
+    },
+    {
+        "file": "招财猫-mard221-镜像.jpg",
+        "isChart": true,
+        "style": "phone screenshot (1279x2781, black bars top/bottom) of a 画像素 chart, header says Mard221, title 镜像版; 46x51 grid with rulers on all four sides, printed codes in cells, diagonal watermarks, footer @九岳的少女猪; legend row at bottom with code printed INSIDE each chip and count printed BELOW it",
+        "cols": 46,
+        "rows": 51,
+        "statedTotal": null,
+        "statedColors": null,
+        "legend": {
+              "A1": 6,
+              "A17": 9,
+              "A26": 48,
+              "B8": 37,
+              "B9": 19,
+              "C6": 89,
+              "E15": 38,
+              "F3": 10,
+              "F4": 100,
+              "F14": 1,
+              "F15": 43,
+              "F21": 2,
+              "G4": 7,
+              "G5": 26,
+              "H2": 542,
+              "H10": 37,
+              "M10": 51,
+              "M12": 403
+        },
+        "legendSum": 1468,
+        "codeFormat": "plain",
+        "emptyCells": "white",
+        "codesInCells": true,
+        "confidence": "high",
+        "notes": "Header reads Mard221 (kit = MARD 221). 18 legend chips read by eye on a 3x zoom; dark red chip is F15 (grid cells show F15, #d30022). White H2 542 is a real bead colour, not background. Sum 1468. Low resolution screenshot."
+  }
   ]
 }
