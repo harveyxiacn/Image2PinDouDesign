@@ -1190,6 +1190,11 @@
         "codesInCells": true,
         "confidence": "high",
         "notes": "Header reads Mard221 (kit = MARD 221). 18 legend chips read by eye on a 3x zoom; dark red chip is F15 (grid cells show F15, #d30022). White H2 542 is a real bead colour, not background. Sum 1468. Low resolution screenshot."
-  }
+  },
+    {"file": "小红书12月/吉伊招财猫.jpg", "isChart": true, "cols": 46, "rows": 51, "legend": {"A1": 6, "A17": 9, "A26": 48, "B8": 37, "B9": 19, "E15": 40, "F3": 10, "F4": 104, "F14": 1, "F15": 43, "G4": 7, "G5": 85, "G7": 60, "H2": 524, "H10": 33, "M10": 45, "M12": 370}, "legendSum": 1441, "codesInCells": true},
+    {"file": "小红书12月/小八招财猫.jpg", "isChart": true, "cols": 46, "rows": 51, "legend": {"A1": 6, "A17": 9, "A26": 48, "B8": 37, "B9": 19, "C6": 89, "E15": 38, "F3": 10, "F4": 100, "F14": 1, "F15": 43, "F21": 2, "G4": 7, "G5": 26, "H2": 542, "H10": 37, "M10": 51, "M12": 403}, "legendSum": 1468, "codesInCells": true},
+    {"file": "小红书12月/羊年对联.jpg", "isChart": true, "cols": 104, "rows": 104, "legend": {"A11": 219, "F15": 7404, "H7": 1882}, "legendSum": 9505, "codesInCells": true},
+    {"file": "小红书12月/羊福字.jpg", "isChart": true, "cols": 98, "rows": 98, "legend": {"A9": 6, "A12": 16, "F13": 60, "F15": 2882, "G9": 25, "H7": 1361, "H18": 354}, "legendSum": 4704, "codesInCells": true},
+    {"file": "小红书12月/线条小狗对联.jpg", "isChart": true, "cols": 104, "rows": 104, "legend": {"F15": 3071, "H7": 2101, "A8": 1024, "H2": 887, "A18": 330, "A26": 282, "H16": 201, "G10": 168, "H9": 144, "A13": 115, "F11": 53, "F8": 52, "F6": 36, "B5": 22, "B23": 21}, "legendSum": 8507, "codesInCells": true}
   ]
 }

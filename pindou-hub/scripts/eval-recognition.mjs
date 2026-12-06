@@ -75,6 +75,8 @@ export function score(mods, rec, t) {
       m.cellNamedTotal = codes.length;
       m.cellFake = [...names].filter((c) => !(c in tl)).length;
     }
+    m.extraCodes = Object.keys(got).filter(code => !(code in tl));
+    m.legendExact = m.codeExact === codes.length && m.extraCodes.length === 0;
     m.colorsFound = Object.keys(got).length;
     m.absErr = codes.reduce((a, c) => a + Math.abs((got[c] ?? 0) - tl[c]), 0) + Object.keys(got).filter((c) => !(c in tl)).reduce((a, c) => a + got[c], 0);
   }
@@ -98,6 +100,7 @@ function summarizeOne(results, mods, title) {
   lines.push(`总数误差 ≤1%: ${pct(tt.filter((r) => r.metrics.totalOk).length, tt.length)}`);
   const ce = withTruth.filter((r) => r.metrics.codeTotal);
   lines.push(`色号用量完全一致: ${pct(ce.reduce((a, r) => a + r.metrics.codeExact, 0), ce.reduce((a, r) => a + r.metrics.codeTotal, 0))}`);
+  lines.push(`整张逐色用量完全一致: ${pct(ce.filter(r => r.metrics.legendExact).length, ce.length)}；多报色号共 ${ce.reduce((n, r) => n + (r.metrics.extraCodes?.length ?? 0), 0)} 个`);
   const ic = withTruth.filter((r) => r.metrics.isChartOk !== undefined);
   const cn = withTruth.filter((r) => r.metrics.cellNamedTotal);
   lines.push(`格内色号命名正确(真图例码): ${pct(cn.reduce((a, r) => a + r.metrics.cellNamed, 0), cn.reduce((a, r) => a + r.metrics.cellNamedTotal, 0))}；多出的假色号共 ${cn.reduce((a, r) => a + r.metrics.cellFake, 0)}`);

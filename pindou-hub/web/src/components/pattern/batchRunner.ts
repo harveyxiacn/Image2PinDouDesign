@@ -1,5 +1,6 @@
 // 批量队列的运行器：模块级单例（切换页签/进入检查视图时队列和进度都不丢），一次只识别一张（OCR 很重）。
 import { useSyncExternalStore } from "react";
+import { countsEqual } from "../../lib/matrixEdit";
 import { analyzePattern } from "../../lib/recognize/assistant";
 import type { AnalyzeResult } from "../../lib/recognize/types";
 import { imageContentId, loadPixelSource, saveImage } from "../../lib/images";
@@ -84,7 +85,9 @@ async function runOne(it: BatchItem) {
     });
     // 低置信度或未读出色号时，若本地 Hub 配置了视觉模型（Ollama / OpenAI Vision），自动触发二次复核。
     let finalRes = res;
-    if (!ctl.signal.aborted && (res.confidence < 0.72 || Object.keys(res.counts).length === 0)) {
+    const verifiedUsage = res.legend?.verifiedPrint && countsEqual(res.counts, res.legend.counts);
+    const gridConflict = res.diff.some(item => item.grid !== item.legend);
+    if ((!verifiedUsage || gridConflict) && !ctl.signal.aborted && (res.confidence < 0.72 || Object.keys(res.counts).length === 0)) {
       try {
         const info = await hubInfo();
         if (info?.ai?.available && !ctl.signal.aborted) {
@@ -97,7 +100,13 @@ async function runOne(it: BatchItem) {
           const hint = Object.keys(res.counts).length ? `启发式初判：${JSON.stringify(res.counts)}` : "";
           const ai = await aiVision(b64, hint);
           const aiCounts = sanitizeAiCounts(ai.result?.counts);
-          if (Object.keys(aiCounts).length > 0 && !ctl.signal.aborted) {
+          if (verifiedUsage && Object.keys(aiCounts).length && !ctl.signal.aborted) {
+            const agrees = countsEqual(aiCounts, res.counts);
+            finalRes = { ...res, steps: [...res.steps, {
+              id: "ai-vision", label: "视觉模型复核", status: agrees ? "ok" : "warn",
+              detail: agrees ? "视觉模型与印刷清单逐色一致" : "视觉复核与印刷清单存在差异，请对照图纸核对后保存"
+            }] };
+          } else if (Object.keys(aiCounts).length > 0 && !ctl.signal.aborted) {
             finalRes = {
               ...res,
               counts: aiCounts,

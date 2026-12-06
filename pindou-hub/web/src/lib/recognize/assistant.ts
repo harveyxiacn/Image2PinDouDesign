@@ -21,6 +21,10 @@ import { refineSeparatedLegendPanels } from "./compactlegend";
 import { readCompactFieldHeader } from "./compactFieldHeader";
 import { hasDenseSideLegend, readDenseSideLegend } from "./historicalLegend";
 import { hasIncompleteRoundedLegend, preserveRoundedLegendCounts } from "./rulerSwatchLegend";
+import { readTitleQuantities, readTitleCheckedLegend } from "./titleCheckedLegend";
+import { locateMard221Footer, readMard221Footer } from "./mard221Footer";
+import { footerCellEvidence } from "./footerCellEvidence";
+import { readCaptionedFooter } from "./captionedFooter";
 import { reviewPrintedFooter } from "./reviewPrintedFooter";
 import { fitLegendToTotal, reconcileCounts } from "./reconcile";
 import type { ReconcileResult } from "./reconcile";
@@ -165,11 +169,18 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
 
   let header: HeaderInfo | null = null;
   let headerNonMard = false;
+  let titleFields: {colors: number; total: number} | null = null;
   if (ocrOn && options.headerOcr !== false) {
     try {
       const bottom = grid0 && grid0.y0 > 20 ? Math.floor(grid0.y0) : Math.round(src.height * 0.12);
       header = await withDeadline(signal, 6000, (sig) => readHeader(src, hiSrc, sig, bottom));
       headerNonMard = !!header.nonMard;
+      if (!headerNonMard && !options.region && options.legendOcr !== false && header.cols && header.rows) {
+        const capacity = header.cols * header.rows;
+        titleFields = await withDeadline(signal, 4000, sig => readTitleQuantities(src, capacity, sig))
+          .catch(err => { if (signal?.aborted) throw err; return null; });
+        if (titleFields) header = { ...header, ...titleFields };
+      }
       const bits = [header.cols && header.rows ? `${header.cols}×${header.rows} 格` : null, header.colors ? `${header.colors} 色` : null, header.total ? `${fmt(header.total)} 颗` : null, header.kit ? `色卡 ${getPaletteKit(header.kit).name}` : null].filter(Boolean);
       if (bits.length) step("header", "读取抬头", "ok", `抬头写着：${bits.join("，")}`);
       else { step("header", "读取抬头", "skip", "没有读到抬头信息"); header = null; }
@@ -178,6 +189,17 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
       header = null;
       step("header", "读取抬头", "skip", `没有读到抬头信息（${(err as Error)?.message ?? "识别不可用"}）`);
     }
+  }
+  const captionedFooter = ocrOn && !options.region && options.legendOcr !== false && options.headerOcr !== false
+    && !headerNonMard && !header?.total && grid0
+    ? await withDeadline(signal, 6000, sig => readCaptionedFooter(src, sig))
+      .catch(err => { if (signal?.aborted) throw err; return null; })
+    : null;
+  if (captionedFooter) {
+    header = { ...captionedFooter.header, ...header, total: captionedFooter.header.total,
+      cols: header?.cols ?? captionedFooter.header.cols, rows: header?.rows ?? captionedFooter.header.rows,
+      colors: header?.colors ?? captionedFooter.header.colors };
+    step("footer-spec", "核对页脚规格", "ok", `逐色用量之和与规格栏的 ${fmt(header.total!)} 颗一致`);
   }
   // 套装先验：抬头写的（“Mard221”，是这张图自己的证据）优先，其次界面传入的用户套装；都没有就不限制
   const headerKit = header?.kit;
@@ -236,6 +258,11 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
       grid = extended;
     }
   }
+  if (titleFields && grid && header?.cols && header.rows && !options.forceCols && !options.forceRows &&
+      (grid.cols !== header.cols || grid.rows !== header.rows)) {
+    const candidate = { ...grid, cols: header.cols, rows: header.rows };
+    if (hasMatchingGridRulers(src, candidate)) grid = candidate;
+  }
   if (grid) {
     const forced = options.forceCols || options.forceRows ? "（已按手动行列调整）" : "";
     const hdr = header?.cols && header.rows
@@ -258,7 +285,30 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
   } else {
     const t0 = performance.now();
     try {
-      const { swatches, ...parsed } = await withDeadline(signal, OCR_BUDGET_MS, (sig) => readLegend(src, hiSrc, grid, sig, ocrOn && options.headerOcr !== false, hardKit ?? preferredKit, preferredKit ? KIT_PREFERENCE_GAP : undefined));
+      const detectedGrid = grid;
+      const { swatches, ...parsed }: LegendReading & { swatches?: LegendSwatches } = captionedFooter?.legend ??
+        await withDeadline(signal, OCR_BUDGET_MS, async sig => {
+          if (header?.kit === "mard-221" && detectedGrid && !options.region) {
+            const slots = locateMard221Footer(src, detectedGrid);
+            if (slots.length) {
+              const board = readG(detectedGrid, {treatBackgroundAsEmpty: true});
+              const evidence = await footerCellEvidence(src, board, slots, sig);
+              const rounded = readMard221Footer(src, detectedGrid, sig, (index, code) => evidence.get(index) === code, slots);
+              if (rounded && board.inkChart && sum(board.counts) === sum(rounded.counts)) {
+                return { ...rounded, statedTotal: null, verifiedPrint: true };
+              }
+              step("footer-check", "核对页脚色块", "warn",
+                "检测到圆角色块，色号顺序或逐色用量未能与网格核实。已改用通用识别，请对照原图核对用量。");
+            }
+          }
+          if (titleFields && detectedGrid) {
+            const bottom = detectedGrid.y0 + detectedGrid.rows * detectedGrid.pitchY;
+            const verified = await readTitleCheckedLegend(src, bottom, titleFields, sig);
+            if (verified) return verified;
+          }
+          return readLegend(src, hiSrc, detectedGrid, sig, ocrOn && options.headerOcr !== false,
+            hardKit ?? preferredKit, preferredKit ? KIT_PREFERENCE_GAP : undefined);
+        });
       if (parsed.items.length >= 2) {
         legend = parsed;
         legendSwatches = swatches;
@@ -310,7 +360,7 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
 
   // 图例色块的色号多半是按颜色猜的（文字没读出）：猜出来的色号不能当“封闭色板”，格子里印的色号才是依据；读完格内色号再回头给图例改名
   const explicitOtherPalette = headerNonMard || (!header?.kit && hasNonMardBrand(legend?.rawText ?? ""));
-  const guessedLegend = !explicitOtherPalette && legendCodesGuessed(legend);
+  const guessedLegend = !legend?.verifiedPrint && !explicitOtherPalette && legendCodesGuessed(legend);
   const legendComplete = !!legend?.palette?.length && legend.palette.filter((p) => (p.count ?? 0) > 0).length >= 0.9 * legend.palette.length &&
     (!header?.colors || legend.items.length >= 0.9 * header.colors);
   const printedLegendTotal = legend?.statedTotal ?? (legendComplete ? sum(legend!.counts) : null);
@@ -404,7 +454,7 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
           coerceInvisibleWhiteVotes(reading.clusters ?? [], r.votes, nearWhite, r.confirmedVotes);
           for (const id of Object.keys(r.votes)) if (r.votes[Number(id)] === "H2" && !wasH2.has(id)) paperClusters.add(Number(id));
         }
-        if (compact && alternatives.size) {
+        if (compact && !compact.verifiedPrint && alternatives.size) {
           reconcileCompactLegendCodes(compact, reading, alternatives, r.votes);
           const confirmed = new Set(legendCodeList(compact));
           for (const [id, code] of Object.entries(r.votes)) if (!confirmed.has(code)) delete r.votes[Number(id)];
@@ -498,7 +548,7 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
   if (nearInfo && reading && (nearInfo.changed > 0 || nearInfo.glyphFailed)) {
     const ni: import("./glyph").NearInfo = nearInfo;
     const foundCodes = Object.keys(ni.found);
-    if (legend && foundCodes.length) {
+    if (legend && !legend.verifiedPrint && foundCodes.length) {
       // 图例里某个近白色号在格子里一格也没有、而格子里按底色 / 字形稳定读出了图例里没有的近白色号：图例那个色号是 OCR 误读（H9 读成 H8）
       for (const x of foundCodes) {
         if (legend.counts[x] !== undefined || (reading.counts[x] ?? 0) < 12) continue;
@@ -533,7 +583,7 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
   }
 
   // OCR 数字常见混淆（3↔8、末尾多读一位等）：与网格统计差得远、但改一位后吻合的，采用改后的值
-  if (legend && reading) {
+  if (legend && !legend.verifiedPrint && reading) {
     if (rulerRecovered && cellCodesRead && (legend as ChipLegendResult).compact) {
       const changed = refineSeparatedLegendPanels(src, reading, legend);
       if (changed) step("legend-panels", "核对分版格子", "ok", `按分隔留白和格子底色校正了 ${fmt(changed)} 格`);
@@ -582,7 +632,17 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
 
   // 只有色块色板、没读到几个数量的“图例”只用来限定色板，用量仍按网格统计
   const legendUsed = legend && legend.items.length >= 2 ? legend : null;
-  if (legendUsed && reading) {
+  if (legendUsed?.verifiedPrint && reading) {
+    counts = { ...legendUsed.counts };
+    for (const code of new Set([...Object.keys(counts), ...Object.keys(reading.counts)])) {
+      diff.push({ code, legend: counts[code] ?? 0, grid: reading.counts[code] ?? 0 });
+    }
+    const mismatches = diff.filter(item => item.grid !== item.legend).length;
+    method = mismatches ? "legend" : "legend+grid";
+    confidence = mismatches ? 0.8 : 0.95;
+    step("compare", "核对印刷用量", mismatches ? "warn" : "ok",
+      mismatches ? `采用已核对的印刷清单；逐格统计有 ${mismatches} 个色号与清单不同` : "逐格统计与印刷清单完全一致");
+  } else if (legendUsed && reading) {
     // 图例没读全（OCR 漏读色号）：网格里有、图例里没有的色号，用网格统计补上
     const added: string[] = [];
     const merged: string[] = [];
@@ -726,7 +786,7 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
         total: header?.total ?? legend?.statedTotal ?? null,
         colors: header?.colors ?? null
       });
-      if (recon.changed.length) {
+      if (!legend?.verifiedPrint && recon.changed.length) {
         counts = recon.counts;
         step("reconcile", "按总数核对读数", "warn", recon.notes.join("；"));
       }
@@ -752,7 +812,7 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
     }
   }
   // 与下方图例逐色核对
-  const footer = ocrOn && reading && !options.region
+  const footer = ocrOn && !legend?.verifiedPrint && reading && !options.region
     ? reviewPrintedFooter(src, reading, counts, header?.total ?? legend?.statedTotal ?? null, legend?.counts ?? {})
     : null;
   if (footer) {

@@ -79,6 +79,8 @@ export type ColorCluster = {
 export type LegendItem = { code: string; count: number; source: string; /** 数量的备选读法（OCR 多次识别结果不一致时，按票数降序） */ alts?: number[]; /** 数量被几遍识别一致读到（≥ 2 且没有备选 = 很可信） */ votes?: number };
 
 export type LegendReading = {
+  /** Printed quantities cross-checked against independent sheet or grid evidence. */
+  verifiedPrint?: boolean;
   items: LegendItem[];
   counts: Counts;
   /** 图上写的总数（如“总计 2140”），读不到为 null */
