@@ -969,10 +969,16 @@ h2 {
   background: #fff;
   border-radius: 18px;
   padding: 20px;
-  width: min(720px, 96vw);
+  width: min(720px, 100%);
   max-height: 92vh;
   overflow: auto;
   box-shadow: 0 20px 60px rgba(15, 23, 42, 0.35);
+}
+
+@media (min-width: 1440px) {
+  .crop-modal {
+    width: min(1040px, 100%);
+  }
 }
 
 .crop-head {
@@ -1955,6 +1961,21 @@ body {
   background: rgba(255, 255, 255, 0.78);
   box-shadow: 0 10px 34px rgba(41, 50, 65, 0.08);
   backdrop-filter: blur(14px);
+}
+
+/*
+ * 工作台是桌面优先的创作界面：此前顶部栏和三栏工作区分别在 1380 / 1720px
+ * 截止，2K/4K 显示器会留下比画布还宽的空白。大屏时扩展外框，同时把两侧
+ * 保持在可扫读的宽度，让新增的空间只交给图纸舞台。
+ */
+@media (min-width: 1440px) {
+  .topbar {
+    padding-inline: clamp(28px, 4vw, 120px);
+  }
+
+  .topbar-inner {
+    max-width: 2800px;
+  }
 }
 
 .brand {
@@ -3188,6 +3209,16 @@ body {
   animation: fade-slide-in var(--dur-slow) var(--ease-out) backwards;
 }
 
+/* 空工作区在超宽屏仍以“介绍 + 上传”作为一个清晰的首屏，而不是居中在窄岛中。 */
+@media (min-width: 1440px) {
+  .welcome {
+    grid-template-columns: minmax(0, 1.15fr) minmax(420px, 620px);
+    gap: clamp(32px, 4vw, 88px);
+    max-width: 2200px;
+    padding-inline: clamp(28px, 5vw, 140px);
+  }
+}
+
 .welcome-steps strong {
   color: var(--ink);
 }
@@ -3219,6 +3250,21 @@ body {
   max-width: 1720px;
   margin: 0 auto;
   padding: 0 clamp(12px, 2vw, 28px) 40px;
+}
+
+@media (min-width: 1440px) {
+  .workbench {
+    grid-template-columns: minmax(248px, 280px) minmax(0, 1fr) minmax(380px, 460px);
+    gap: clamp(18px, 1.25vw, 32px);
+    width: 100%;
+    max-width: 2800px;
+    padding-inline: clamp(28px, 4vw, 120px);
+  }
+
+  /* 4K 竖向空间也属于画布：保留横向缩放与命中坐标不变，只放宽可滚动视口。 */
+  .canvas-viewport {
+    max-height: min(80vh, 1520px);
+  }
 }
 
 .rail,
@@ -3324,6 +3370,7 @@ body {
 }
 
 .stage .preview-panel {
+  min-width: 0;
   min-height: 0;
 }
 
@@ -3400,6 +3447,14 @@ body {
 
 .preview-stage {
   display: grid;
+  min-width: 0;
+}
+
+/* 编辑模式会按实际格宽放大 canvas；只能由 viewport 承接横向滚动，
+ * 不能把它的内在宽度反向撑开舞台列（320/768px 尤其明显）。 */
+.canvas-shell,
+.canvas-viewport {
+  min-width: 0;
 }
 
 .canvas-toolbar {
@@ -3673,6 +3728,19 @@ body {
 
 .dialog-panel.is-wide {
   width: min(920px, 100%);
+}
+
+/* 色卡、识别和裁剪等 wide 对话框在大屏上有足够的横向阅读空间；
+ * 手机上仍由 100% 和遮罩留白限制，不产生横向滚动。 */
+@media (min-width: 1440px) {
+  .dialog-overlay {
+    padding: clamp(24px, 4vw, 88px);
+  }
+
+  .dialog-panel.is-wide {
+    width: min(1360px, 100%);
+    max-height: min(90vh, 1200px);
+  }
 }
 
 .dialog-panel:focus {
@@ -5147,6 +5215,27 @@ body {
   color: #7f1d1d;
   font-size: 0.78rem;
   font-weight: 700;
+}
+
+/* Keep this after the base compare-frame rules: wide/4K preview modes must use
+ * available vertical space instead of inheriting the compact 760px cap. */
+@media (min-width: 1440px) {
+  .canvas-viewport.is-fit {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: min(80vh, 1520px);
+    max-height: none;
+  }
+
+  .compare-frame.is-stage {
+    min-height: min(68vh, 920px);
+  }
+
+  .compare-frame.is-stage img,
+  .compare-frame.is-stage .compare-pixels {
+    max-height: min(80vh, 1520px);
+  }
 }
 
 .stage-notices .converting-banner {

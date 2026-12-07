@@ -132,6 +132,8 @@ export function DesignPreview({
     | null
   >(null);
   const [canvasWidth, setCanvasWidth] = useState(0);
+  const [canvasHeight, setCanvasHeight] = useState(0);
+  const [fitViewport, setFitViewport] = useState({ width: 0, height: 0 });
   const [mode, setMode] = useState<InteractionMode>("view");
   const [paintCode, setPaintCode] = useState("H7");
   const [focusCode, setFocusCode] = useState("H7");
@@ -307,14 +309,17 @@ export function DesignPreview({
     previewDirtyRef.current.clear();
     paintedRef.current = { canvas, snapshot };
     setCanvasWidth(canvasRef.current.width);
+    setCanvasHeight(canvasRef.current.height);
   }, [activeTile, completedCells, design, focusCode, mode, palette, showLabels, repaintTick]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!design || !canvas) return;
+    const viewport = viewportRef.current;
+    if (!design || !canvas || !viewport) return;
     const measure = () => {
       const shown = canvas.getBoundingClientRect().width;
       setScreenCell(canvas.width > 0 && shown > 0 ? renderCellSizeRef.current * shown / canvas.width : 0);
+      setFitViewport({ width: viewport.clientWidth, height: viewport.clientHeight });
     };
     measure();
     if (typeof ResizeObserver === "undefined") {
@@ -323,6 +328,7 @@ export function DesignPreview({
     }
     const observer = new ResizeObserver(measure);
     observer.observe(canvas);
+    observer.observe(viewport);
     return () => observer.disconnect();
   }, [design, zoom, canvasWidth, stageView]);
 
@@ -961,9 +967,19 @@ export function DesignPreview({
 
   const zoomLabel = zoom === "fit" ? "适应屏幕" : `${Math.round(zoom * 100)}%`;
   const viewportTouch = viewportTouchAction({ editing: mode !== "view", zoomed: zoom !== "fit" });
-  const stageStyle = zoom === "fit" || canvasWidth === 0
-    ? undefined
-    : { width: `${Math.round(canvasWidth * zoom)}px` };
+  const wideFit = zoom === "fit"
+    && canvasWidth > 0
+    && canvasHeight > 0
+    && fitViewport.width > 0
+    && fitViewport.height > 0
+    && typeof window !== "undefined"
+    && window.matchMedia("(min-width: 1440px)").matches;
+  const fitScale = wideFit
+    ? Math.min(fitViewport.width / canvasWidth, fitViewport.height / canvasHeight)
+    : null;
+  const stageStyle = zoom === "fit"
+    ? fitScale === null ? undefined : { width: `${Math.max(1, Math.floor(canvasWidth * fitScale))}px` }
+    : canvasWidth === 0 ? undefined : { width: `${Math.round(canvasWidth * zoom)}px` };
   const paintColor = byCode.get(paintCode);
   const sizeMini = design ? physicalSizeCm(design.boardWidth, design.boardHeight, BEAD_PITCH_MM.mini) : null;
   const sizeStandard = design ? physicalSizeCm(design.boardWidth, design.boardHeight, BEAD_PITCH_MM.standard) : null;
