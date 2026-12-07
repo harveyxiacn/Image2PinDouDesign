@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { PatternStatus } from "../../lib/model";
 import { STATUS_LABEL } from "../../lib/model";
 
@@ -12,17 +12,28 @@ export function parseTags(text: string): string[] {
 export default function SaveForm({ defaultName, defaultTags = "", defaultStatus = "planned", busy, success, disabled, label = "保存到图库", formId, onNameChange, onSave }: {
   defaultName: string; defaultTags?: string; defaultStatus?: PatternStatus; busy?: boolean; success?: boolean; disabled?: boolean; label?: string;
   /** 给表单一个 id，页面上的其它提交按钮可用 form={formId} 触发同一条保存路径 */
-  formId?: string; onNameChange?: (name: string) => void; onSave: (v: SaveValues) => void;
+  formId?: string; onNameChange?: (name: string) => void; onSave: (v: SaveValues) => void | Promise<void>;
 }) {
   const [name, setName] = useState(defaultName);
   const [tags, setTags] = useState(defaultTags);
   const [status, setStatus] = useState<PatternStatus>(defaultStatus);
   const [copies, setCopies] = useState("1");
+  const submitting = useRef(false);
   const copiesValue = () => Math.min(99, Math.max(1, Math.round(Number(copies)) || 1));
   useEffect(() => { setName(defaultName); }, [defaultName]);
   useEffect(() => { onNameChange?.(name.trim() || defaultName || "未命名图纸"); }, [name, defaultName, onNameChange]);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (submitting.current || busy || success || disabled) return;
+    submitting.current = true;
+    try {
+      await onSave({ name: name.trim() || defaultName || "未命名图纸", tags: parseTags(tags), status, copies: copiesValue() });
+    } finally {
+      submitting.current = false;
+    }
+  };
   return (
-    <form id={formId} className="stack" onSubmit={(e) => { e.preventDefault(); onSave({ name: name.trim() || defaultName || "未命名图纸", tags: parseTags(tags), status, copies: copiesValue() }); }}>
+    <form id={formId} className="stack" onSubmit={submit}>
       <label className="field"><span>名称</span><input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="给图纸起个名字" /></label>
       <label className="field"><span>标签（用逗号或空格分隔）</span><input className="input" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="例如 动物, 挂件" /></label>
       <div className="field">
