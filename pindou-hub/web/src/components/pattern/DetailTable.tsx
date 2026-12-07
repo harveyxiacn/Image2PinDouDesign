@@ -1,14 +1,16 @@
 import type { Counts } from "../../lib/model";
 import { totalOf } from "../../lib/model";
 import { compareCodes } from "../../lib/inventory";
+import { compareCodes as compareNaturalCodes } from "../../lib/build";
 import { BeadCode, fmt } from "../ui";
+import type { CountSort } from "./CountSortToggle";
 import "./pattern.css";
 
 /** 详情页用量表：每份 / ×份数 / 库存 / 缺口。缺口用熨斗红。点击一行高亮该色。 */
-export default function DetailTable({ counts, copies, stock, inventoryReady, focusCode, onPick }: {
-  counts: Counts; copies: number; stock: Counts; /** false = 还没录入过库存，0 不代表缺货 */ inventoryReady: boolean; focusCode: string | null; onPick: (code: string) => void;
+export default function DetailTable({ counts, copies, stock, inventoryReady, focusCode, onPick, sortBy = "code" }: {
+  counts: Counts; copies: number; stock: Counts; /** false = 还没录入过库存，0 不代表缺货 */ inventoryReady: boolean; focusCode: string | null; onPick: (code: string) => void; sortBy?: CountSort;
 }) {
-  const codes = Object.keys(counts).filter((c) => counts[c] > 0).sort((a, b) => counts[b] - counts[a] || compareCodes(a, b));
+  const codes = Object.keys(counts).filter((c) => counts[c] > 0).sort(sortBy === "code" ? compareNaturalCodes : (a, b) => counts[b] - counts[a] || compareCodes(a, b));
   const multi = copies > 1;
   let shortColors = 0;
   const rows = codes.map((c) => {
@@ -22,7 +24,7 @@ export default function DetailTable({ counts, copies, stock, inventoryReady, foc
     <div className="pt-counts">
       <div className="table-wrap">
         <table className="table">
-          <thead><tr><th>色号</th><th className="r">每份</th>{multi ? <th className="r">×{copies}</th> : null}<th className="r">库存</th><th className="r">缺口</th></tr></thead>
+          <thead><tr><th aria-sort={sortBy === "code" ? "ascending" : undefined}>色号</th><th className="r" aria-sort={sortBy === "quantity" ? "descending" : undefined}>每份</th>{multi ? <th className="r">×{copies}</th> : null}<th className="r">库存</th><th className="r">缺口</th></tr></thead>
           <tbody>
             {rows.map(({ c, need, have, gap }) => (
               <tr key={c} data-click="true" data-focus={focusCode === c} onClick={() => onPick(c)}>

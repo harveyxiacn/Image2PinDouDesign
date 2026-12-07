@@ -11,6 +11,7 @@ import { editedPatternPatch } from "../lib/patternEdit";
 import ZoomImage from "../components/pattern/ZoomImage";
 import DetailTable from "../components/pattern/DetailTable";
 import CountsEditor from "../components/pattern/CountsEditor";
+import CountSortToggle, { type CountSort } from "../components/pattern/CountSortToggle";
 import { cleanCounts } from "../components/pattern/save";
 import { matrixOf } from "../lib/matrix";
 import { getHighResolutionCellSize, renderDesignToBlob } from "@engine/rendering";
@@ -62,6 +63,7 @@ export default function PatternDetail({ id }: { id: string }) {
   const [focus, setFocus] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [editing, setEditing] = useState<Counts | null>(null);
+  const [sortBy, setSortBy] = useState<CountSort>("code");
   const [confirm, setConfirm] = useState(false);
   const [deleteAsk, setDeleteAsk] = useState(false);
   const [leaveHref, setLeaveHref] = useState<string | null>(null);
@@ -369,7 +371,8 @@ export default function PatternDetail({ id }: { id: string }) {
                 </div>
               ) : <button className="btn btn-sm" onClick={() => setEditing({ ...pattern.counts })}><Icon name="edit" />编辑用量</button>}
             </div>
-            {editing ? <CountsEditor counts={editing} onChange={setEditing} /> : <DetailTable counts={editingCells && liveCounts ? liveCounts : pattern.counts} copies={copies} stock={stock} inventoryReady={inventoryReady} focusCode={focus} onPick={(c) => setFocus((f) => (f === c ? null : c))} />}
+            <CountSortToggle value={sortBy} onChange={setSortBy} />
+            {editing ? <CountsEditor counts={editing} sortBy={sortBy} onChange={setEditing} /> : <DetailTable counts={editingCells && liveCounts ? liveCounts : pattern.counts} copies={copies} stock={stock} inventoryReady={inventoryReady} focusCode={focus} sortBy={sortBy} onPick={(c) => setFocus((f) => (f === c ? null : c))} />}
           </div>
 
           <ShortageSwapEntry pattern={pattern} inventoryReady={inventoryReady} />

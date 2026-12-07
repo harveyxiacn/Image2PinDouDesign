@@ -61,16 +61,36 @@ export default function MatrixView({
   const codeLen = useMemo(() => longestCodeLength(matrix), [matrix]);
   const codesReachable = LABEL_MIN_CELL <= maxCell;
   const codesMinCell = Math.min(labelMinCell(codeLen), maxCell);
+  const sizing = useRef<"auto" | "width" | "manual">("auto");
+  const minReadable = useRef(0);
+  minReadable.current = autoZoomCodes && showLabels && codesReachable ? codesMinCell : 0;
 
   useEffect(() => {
-    const w = wrap.current?.clientWidth ?? 360;
-    const fitCell = Math.max(4, Math.min(maxCell, Math.min(28, Math.floor((w - 2) / Math.max(1, width))))) || 8;
-    // 编辑时要看清每格的色号：开着色号而适应宽度放不下，就直接放大到刚好能看清（用户随时可点“适应宽度”）
-    const zoomIn = autoZoomCodes && showLabels && codesReachable && fitCell < codesMinCell;
-    // 放大后图比窗口大：把图的正中放到窗口正中，而不是停在左上角的空白处
-    if (zoomIn) { const el = wrap.current; anchor.current = { cx: width / 2, cy: height / 2, px: (el?.clientWidth ?? w) / 2, py: (el?.clientHeight ?? w) / 2 }; }
-    setCell(zoomIn ? codesMinCell : fitCell);
-  }, [width, maxCell]); // eslint-disable-line react-hooks/exhaustive-deps
+    const el = wrap.current;
+    if (!el) return;
+    sizing.current = "auto";
+    let lastWidth = -1, lastHeight = -1;
+    const resize = () => {
+      const w = el.clientWidth, h = window.innerHeight;
+      if (!w || (w === lastWidth && h === lastHeight)) return;
+      lastWidth = w; lastHeight = h;
+      if (sizing.current === "manual") return;
+      const fitWidth = Math.max(3, Math.min(maxCell, Math.floor((w - 2) / Math.max(1, width))));
+      const fitHeight = Math.floor((parseFloat(getComputedStyle(el).maxHeight) - 2) / Math.max(1, height));
+      const initial = autoZoomCodes ? Math.min(fitWidth, fitHeight || fitWidth) : Math.min(28, fitWidth);
+      const next = sizing.current === "width" ? fitWidth : Math.max(4, initial, minReadable.current);
+      if (next > fitWidth && el.scrollLeft === 0 && el.scrollTop === 0) {
+        anchor.current = { cx: width / 2, cy: height / 2, px: w / 2, py: Math.min(height * next, h * 0.7) / 2 };
+      }
+      setCell(next);
+    };
+    resize();
+    if (!autoZoomCodes) return;
+    const observer = new ResizeObserver(resize);
+    observer.observe(el);
+    window.addEventListener("resize", resize);
+    return () => { observer.disconnect(); window.removeEventListener("resize", resize); };
+  }, [width, height, maxCell, autoZoomCodes]);
 
   /** 重画整张图；拖动预览是直接画在位图上的，取消一笔时要靠它恢复。 */
   const draw = () => {
@@ -111,34 +131,38 @@ export default function MatrixView({
     ctx.restore();
   };
 
+  const canvasInset = () => canvas.current ? parseFloat(getComputedStyle(canvas.current).marginLeft) || 0 : 0;
+
   useLayoutEffect(() => {
     if (!canvas.current || !cell) return;
     draw();
     const a = anchor.current, el = wrap.current;
-    if (a && el) { el.scrollLeft = a.cx * cell - a.px; el.scrollTop = a.cy * cell - a.py; anchor.current = null; }
+    if (a && el) { el.scrollLeft = canvasInset() + a.cx * cell - a.px; el.scrollTop = a.cy * cell - a.py; anchor.current = null; }
   }, [design, cell, showLabels, focusCode]);
 
   const clampCell = (n: number) => Math.max(3, Math.min(maxCell, Math.round(n)));
   /** 以容器内 (px,py) 为中心缩放到 next */
   const zoomTo = (next: number, px?: number, py?: number) => {
+    sizing.current = "manual";
     const el = wrap.current;
     setCell((c) => {
       const n = clampCell(next);
       if (n === c || !el) return n;
       const x = px ?? el.clientWidth / 2, y = py ?? el.clientHeight / 2;
-      anchor.current = { cx: (el.scrollLeft + x) / c, cy: (el.scrollTop + y) / c, px: x, py: y };
+      anchor.current = { cx: (el.scrollLeft + x - canvasInset()) / c, cy: (el.scrollTop + y) / c, px: x, py: y };
       return n;
     });
   };
   const zoom = (f: number) => setCell((c) => {
+    sizing.current = "manual";
     let next = Math.round(c * f);
     if (next === c) next = c + (f > 1 ? 1 : -1);
     const n = clampCell(next);
     const el = wrap.current;
-    if (el && n !== c) anchor.current = { cx: (el.scrollLeft + el.clientWidth / 2) / c, cy: (el.scrollTop + el.clientHeight / 2) / c, px: el.clientWidth / 2, py: el.clientHeight / 2 };
+    if (el && n !== c) anchor.current = { cx: (el.scrollLeft + el.clientWidth / 2 - canvasInset()) / c, cy: (el.scrollTop + el.clientHeight / 2) / c, px: el.clientWidth / 2, py: el.clientHeight / 2 };
     return n;
   });
-  const fit = () => { anchor.current = null; setCell(clampCell(Math.floor(((wrap.current?.clientWidth ?? 360) - 2) / Math.max(1, width)))); };
+  const fit = () => { sizing.current = "width"; anchor.current = null; setCell(clampCell(Math.floor(((wrap.current?.clientWidth ?? 360) - 2) / Math.max(1, width)))); };
 
   // ---- 指针手势：1 指平移（滚动），2 指捏合；编辑工具下 1 指改格 ----
   const ptrs = useRef(new Map<number, { x: number; y: number }>());
@@ -258,12 +282,13 @@ export default function MatrixView({
 
   /** 双指缩放 + 平移：让两指中点下的内容点始终跟着中点走 */
   const pinZoom = (next: number, pin: { cx: number; cy: number }, mx: number, my: number) => {
+    sizing.current = "manual";
     const el = wrap.current;
     if (!el) return;
     const n = clampCell(next);
     if (n === cellRef.current) {
       const p = pinScroll(pin, n, mx, my);
-      el.scrollLeft = p.left; el.scrollTop = p.top;
+      el.scrollLeft = canvasInset() + p.left; el.scrollTop = p.top;
       return;
     }
     anchor.current = { cx: pin.cx, cy: pin.cy, px: mx, py: my };
@@ -283,7 +308,7 @@ export default function MatrixView({
       const [a, b] = [...ptrs.current.values()];
       const r0 = el.getBoundingClientRect();
       const m0 = { x: (a.x + b.x) / 2 - r0.left, y: (a.y + b.y) / 2 - r0.top };
-      gesture.current = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, cell: cellRef.current, pin: contentPoint(el.scrollLeft, el.scrollTop, m0.x, m0.y, cellRef.current) };
+      gesture.current = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, cell: cellRef.current, pin: contentPoint(el.scrollLeft - canvasInset(), el.scrollTop, m0.x, m0.y, cellRef.current) };
       pan.current = null;
       return;
     }

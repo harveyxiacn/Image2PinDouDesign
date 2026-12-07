@@ -21,6 +21,7 @@ import AnalysisImage, { type ImageView } from "./AnalysisImage";
 import EnhanceCard, { loadHdMode, saveHdMode, type EnhState, type HdMode } from "./EnhanceCard";
 import AssistantTimeline from "./AssistantTimeline";
 import CountsEditor, { type CheckMap, type DiffMap } from "./CountsEditor";
+import CountSortToggle from "./CountSortToggle";
 import SaveForm, { type SaveValues } from "./SaveForm";
 import MatrixView, { type MatrixTool } from "./MatrixView";
 import PerspectiveModal from "./PerspectiveModal";
@@ -115,6 +116,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
   const [ringOn, setRingOn] = useState<boolean>(loadRingPref);
   const result = useMemo(() => (rawResult ? setWhiteRing(rawResult, ringOn) : null), [rawResult, ringOn]);
   const [counts, setCounts] = useState<Counts>({});
+  const [sortBy, setSortBy] = useState<"code" | "quantity">("code");
   const [error, setError] = useState("");
   const [aiOn, setAiOn] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
@@ -786,7 +788,8 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
             {cap ? <p className="meta" style={{ padding: "8px 12px 0" }}>网格 {cap.cols}×{cap.rows}，最多 {fmt(cap.capacity)} 格；最终数出 <b className="num">{fmt(cap.total)}</b> 颗。</p> : null}
             {result.legend?.statedTotal != null ? <p className="meta" style={{ padding: "8px 12px 0" }}>图上标注的总数 {fmt(result.legend.statedTotal)}，当前合计 <DiffNumber value={totalOf(counts)} /></p> : null}
             {matrix ? <p className="meta" style={{ padding: "8px 12px 0" }}>{editing ? "点一个色号选为“原色”，再用上方整色按钮替换或删除；数量随格子改动增减。" : "点一个色号，图上只亮出它的格子。"}</p> : null}
-            <CountsEditor counts={counts} onChange={setCounts} diff={diff} checks={codeChecks} stagger readOnly={editing}
+            <CountSortToggle value={sortBy} onChange={setSortBy} />
+            <CountsEditor counts={counts} sortBy={sortBy} onChange={setCounts} diff={diff} checks={codeChecks} stagger readOnly={editing}
               focusCode={editing ? sourceCode : focus} onPick={matrix ? (editing ? selectSource : pick) : undefined} />
           </div>
         ) : running ? <div className="panel empty pegboard"><h3>豆探正在分析…</h3><p>步骤会实时显示在左侧</p></div> : null}

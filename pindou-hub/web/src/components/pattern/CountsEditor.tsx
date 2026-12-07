@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import type { Counts } from "../../lib/model";
 import { totalOf } from "../../lib/model";
 import { compareCodes } from "../../lib/inventory";
+import { compareCodes as compareAlphanumericCodes } from "../../lib/build";
 import { colorOf, normalizeCode } from "../../lib/palette";
 import { BeadCode, DiffNumber, Icon, fmt } from "../ui";
 import "./pattern.css";
@@ -11,7 +12,8 @@ export type CheckMap = Record<string, { status: "ok" | "short" | "over" | "no-le
 export type DiffMap = Record<string, { legend: number; grid: number }>;
 
 /** 可编辑的色号用量表。diff 提供时标出图例与网格不一致的色号。 */
-export default function CountsEditor({ counts, onChange, diff, checks, readOnly, focusCode, onPick, stagger }: {
+export default function CountsEditor({ counts, onChange, diff, checks, readOnly, focusCode, onPick, stagger, sortBy = "quantity" }: {
+  sortBy?: "code" | "quantity";
   counts: Counts; onChange?: (next: Counts) => void; diff?: DiffMap | null; checks?: CheckMap | null; readOnly?: boolean; focusCode?: string | null; onPick?: (code: string) => void;
   /** 结果刚出来时让行依次浮现（每行 ≤30ms，总时长封顶）；减少动态时无动画 */
   stagger?: boolean;
@@ -21,7 +23,7 @@ export default function CountsEditor({ counts, onChange, diff, checks, readOnly,
   const [error, setError] = useState("");
   const hasChecks = !!checks && Object.keys(checks).length > 0;
   const columns = 1 + (diff ? 2 : 0) + (hasChecks ? 1 : 0) + 1 + (readOnly ? 0 : 1);
-  const codes = Object.keys(counts).sort((a, b) => (counts[b] - counts[a]) || compareCodes(a, b));
+  const codes = Object.keys(counts).sort(sortBy === "code" ? compareAlphanumericCodes : (a, b) => (counts[b] - counts[a]) || compareCodes(a, b));
   const set = (c: string, n: number) => onChange?.({ ...counts, [c]: Math.max(0, Math.round(n) || 0) });
   const remove = (c: string) => { const next = { ...counts }; delete next[c]; onChange?.(next); };
 
@@ -41,11 +43,11 @@ export default function CountsEditor({ counts, onChange, diff, checks, readOnly,
         <table className="table">
           <thead>
             <tr>
-              <th>色号</th>
+              <th aria-sort={sortBy === "code" ? "ascending" : undefined}>色号</th>
               {diff ? <th className="r">图例</th> : null}
               {diff ? <th className="r">网格</th> : null}
               {hasChecks ? <th>采用</th> : null}
-              <th className="r">数量</th>
+              <th className="r" aria-sort={sortBy === "quantity" ? "descending" : undefined}>数量</th>
               {!readOnly ? <th aria-label="操作" /> : null}
             </tr>
           </thead>
