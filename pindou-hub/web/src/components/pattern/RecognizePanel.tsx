@@ -27,7 +27,7 @@ import CountSortToggle from "./CountSortToggle";
 import ReviewFilter from "../../../../../src/components/ReviewFilter";
 import { selectResultReviewRows } from "../../lib/recognize/reviewEvidence";
 import { hasPositiveUsage, mergeVisibleCodes } from "./countEdit";
-import { buildEditedPayload, type RecognizeEditPayload } from "./editedPayload";
+import { buildEditedPayload, sameCorrections, type RecognizeEditPayload } from "./editedPayload";
 import SaveForm, { type SaveValues } from "./SaveForm";
 import MatrixView, { type MatrixTool } from "./MatrixView";
 import PerspectiveModal from "./PerspectiveModal";
@@ -248,7 +248,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
     if (rawResult) { const next = setWhiteRing(rawResult, on); setCounts({ ...next.counts }); setSteps(next.steps); }
   };
   // 格子或用量有未保存的手工修改（纯数量修改也算）
-  const hasUnsavedEdits = matrixDirty || Object.keys(corrections).length > 0 || (!!result && !countsEqual(counts, result.counts));
+  const hasUnsavedEdits = matrixDirty || (!!result && (!sameCorrections(result.legendCorrections, corrections) || !countsEqual(counts, result.counts)));
   const toggleRing = (on: boolean) => {
     if (hasUnsavedEdits) {
       setConfirmAsk({ title: "切换白色外圈", message: "切换后会丢掉对格子或用量的修改，继续吗？", confirmLabel: "继续切换", danger: true, run: () => applyToggleRing(on) });
@@ -339,7 +339,10 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
     if (!result?.checks?.length || !result.checks.some((c) => c.legend !== null)) return null;
     return Object.fromEntries(result.checks.map((c) => [c.code, { status: c.status, delta: Math.abs((c.legend ?? 0) - c.read), legend: c.legend, read: c.read, source: c.source }]));
   }, [result]);
-  const reviewRows = useMemo(() => result ? selectResultReviewRows(counts, result, corrections) : [], [counts, result, corrections]);
+  const reviewResult = useMemo(() => matrixDirty && matrix && result?.grid
+    ? { ...result, grid: { ...result.grid, matrix, counts: countMatrixColors(matrix) } }
+    : result, [matrixDirty, matrix, result]);
+  const reviewRows = useMemo(() => reviewResult ? selectResultReviewRows(counts, reviewResult, corrections) : [], [counts, reviewResult, corrections]);
   const reviewCount = reviewRows.filter((row) => row.needsReview).length;
   // 每次新识别 / 重新识别都先显示完整用量表（疑点用“待核对”标出）；复核按钮仍可切换。
   // 只在结果换新时重置，用户手改期间不会改写筛选选择，也不会丢掉正在编辑的行。
@@ -354,16 +357,18 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
   // 一键清除非图例杂色（典型场景：空白底上的作者水印/文字被识别成图例里压根没有的色号）。
   // 必须和其余 hook 一起放在“没选图”的提前 return 之前：选图前后 hook 数量要一致。
   const nonLegendCodes = useMemo(() => {
-    if (!matrix) return [];
+    if (!matrix || !result?.legend?.items.length || result.legend.unresolvedSlots?.length) return [];
     const legendSet = new Set(reviewRows.filter(row => row.legend !== null && row.legend > 0).map(row => row.code));
-    if (legendSet.size === 0) return [];
+    if (!legendSet.size || (result.header?.colors != null && legendSet.size < result.header.colors)) return [];
     const present = countMatrixColors(matrix);
     return Object.keys(present).filter((c) => !legendSet.has(c) && (present[c] ?? 0) > 0);
-  }, [matrix, reviewRows]);
+  }, [matrix, reviewRows, result]);
   const hasCorrections = Object.keys(corrections).length > 0;
   const correctedDifferences = reviewRows.filter(row => row.delta !== null && row.delta !== 0).length;
-  const mismatches = hasCorrections ? correctedDifferences : result ? mismatchCount(result) : 0;
-  const comparable = hasCorrections ? correctedDifferences : result ? comparableMismatchCount(result) : 0;
+  const mismatches = hasCorrections || matrixDirty ? correctedDifferences : result ? mismatchCount(result) : 0;
+  const comparable = hasCorrections || matrixDirty
+    ? reviewRows.filter(row => row.delta !== null && row.delta !== 0 && (row.grid ?? 0) > 0 && (row.legend ?? 0) > 0).length
+    : result ? comparableMismatchCount(result) : 0;
   const cap = result ? gridCapacity(result, counts) : null;
   const capBad = !!(cap && cap.total > cap.capacity);
 
@@ -571,8 +576,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
   };
   const editedPayload = (): RecognizeEditPayload | undefined => (result ? buildEditedPayload(result, counts, matrix, matrixDirty, changedCells, corrections) : undefined);
   const requestClear = () => {
-    const modified = matrixDirty || (!!result && !countsEqual(counts, result.counts));
-    if (modified) {
+    if (hasUnsavedEdits) {
       setConfirmAsk({ title: "放弃未保存修改", message: "修改还没保存，确定离开当前图纸？", confirmLabel: "确定离开", danger: true, run: onClear });
       return;
     }
@@ -798,7 +802,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
                 </span>
               </div>
             ) : null}
-            {cap ? <p className="meta" style={{ padding: "8px 12px 0" }}>网格 {cap.cols}×{cap.rows}，最多 {fmt(cap.capacity)} 格；最终数出 <b className="num">{fmt(cap.total)}</b> 颗。</p> : null}
+            {cap && reviewResult?.grid ? <p className="meta" style={{ padding: "8px 12px 0" }}>网格 {cap.cols}×{cap.rows}，逐格数到 <b className="num">{fmt(totalOf(reviewResult.grid.counts))}</b> 颗，当前采用 <b className="num">{fmt(cap.total)}</b> 颗。</p> : null}
             {pendingFooter && <p className="notice" role="note">{pendingFooter}</p>}
             {result.legend?.statedTotal != null ? <p className="meta" style={{ padding: "8px 12px 0" }}>图上标注的总数 {fmt(result.legend.statedTotal)}，当前合计 <DiffNumber value={totalOf(counts)} /></p> : null}
             {matrix ? <p className="meta" style={{ padding: "8px 12px 0" }}>{editing ? "点一个色号选为“原色”，再用上方整色按钮替换或删除；数量随格子改动增减。" : "点一个色号，图上只亮出它的格子。"}</p> : null}
@@ -846,7 +850,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
             </div>
             {matrixDirty ? <div className="notice st-hint" role="status" style={{ marginBottom: 8 }}>已手动修改 {fmt(changedCells)} 格；保存时会保留修改后的矩阵，用量也会按改动增减。</div> : null}
             <label className="pt-check" style={{ marginBottom: 8 }}><input type="checkbox" checked={verified} onChange={(e) => setVerified(e.target.checked)} />我已对照原图核对（保存后标为「已核对」）</label>
-            {onVerified ? <div className="row" style={{ marginBottom: 8 }}><button type="button" className="btn btn-sm" onClick={() => onVerified?.(editedPayload())}><Icon name="check" size={14} />标为已核对，返回队列</button><span className="meta">{matrixDirty || !countsEqual(counts, result.counts) ? "修改会一并带回批量队列" : "不会保存，回到队列后可继续批量保存"}</span></div> : null}
+            {onVerified ? <div className="row" style={{ marginBottom: 8 }}><button type="button" className="btn btn-sm" onClick={() => onVerified?.(editedPayload())}><Icon name="check" size={14} />标为已核对，返回队列</button><span className="meta">{hasUnsavedEdits ? "修改会一并带回批量队列" : "不会保存，回到队列后可继续批量保存"}</span></div> : null}
             <SaveForm defaultName={seed?.name || (file.name || "").replace(/\.[^.]+$/, "") || "新图纸"} defaultTags={seed?.tags} defaultStatus={seed?.status} busy={saving} success={savedOk} disabled={!hasPositiveUsage(counts)} formId="recognize-save-form" onNameChange={setSaveName} onSave={save} />
           </div>
         ) : null}

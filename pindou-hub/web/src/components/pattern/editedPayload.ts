@@ -14,7 +14,7 @@ export type RecognizeEditPayload = {
   reasons: string[];
 };
 
-function sameCorrections(a: LegendCorrections | undefined, b: LegendCorrections): boolean {
+export function sameCorrections(a: LegendCorrections | undefined, b: LegendCorrections): boolean {
   const aKeys = Object.keys(a ?? {}).sort();
   const bKeys = Object.keys(b).sort();
   if (aKeys.length !== bKeys.length || aKeys.some((code, i) => code !== bKeys[i])) return false;
