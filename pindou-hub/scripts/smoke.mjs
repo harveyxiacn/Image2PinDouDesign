@@ -2,17 +2,15 @@
 // 用法：node scripts/smoke.mjs <hubUrl> <outDir> <图纸图片> <照片>
 // 浏览器路径：环境变量 BROWSER_PATH（默认 Windows Edge）。
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const [url, outDir, chartPath, photoPath, chartsArg] = process.argv.slice(2);
 if (!url || !outDir || !chartPath || !photoPath) { console.error("用法：node scripts/smoke.mjs <url> <outDir> <chart> <photo>"); process.exit(2); }
 mkdirSync(outDir, { recursive: true });
-const profile = resolve(outDir, "profile");
 // 真实图纸目录（拼豆图/数码暴龙|游戏王|chiikawa）：第 5 个参数、环境变量 CHARTS_DIR，或 cwd / cwd 上一级下的“拼豆图”
 const chartsDir = [chartsArg, process.env.CHARTS_DIR, resolve("拼豆图"), resolve("..", "拼豆图")].find((d) => d && existsSync(d));
 const realChart = (...parts) => { if (!chartsDir) throw new Error("找不到 拼豆图 目录（可用 CHARTS_DIR 指定）"); const f = resolve(chartsDir, ...parts); if (!existsSync(f)) throw new Error(`缺少测试图片 ${f}`); return f; };
-rmSync(profile, { recursive: true, force: true });
 const port = Number(process.env.CDP_PORT ?? 9347);
 const browserPath = process.env.BROWSER_PATH ?? "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
 // 端口已被占用（别的实例/浏览器）就直接失败，避免误连他人的浏览器而测错对象。
@@ -21,7 +19,8 @@ const browserPath = process.env.BROWSER_PATH ?? "C:\\Program Files (x86)\\Micros
   const busy = await new Promise((r) => { const c = createConnection({ port, host: "127.0.0.1" }); c.once("connect", () => { c.destroy(); r(true); }); c.once("error", () => r(false)); });
   if (busy) { console.error(`CDP 端口 ${port} 已被占用，拒绝连接他人的浏览器。请用 CDP_PORT=<空闲端口> 重试。`); process.exit(3); }
 }
-const browser = spawn(browserPath, ["--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--hide-scrollbars", "about:blank"], { stdio: "ignore" });
+const profile = mkdtempSync(resolve(outDir, "profile-"));
+const browser = spawn(browserPath, ["--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-first-run", "--disable-extensions", "--disable-gpu", "--hide-scrollbars", "about:blank"], { stdio: "ignore" });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const errors = [];
@@ -31,9 +30,8 @@ let ws; let seq = 0; const pending = new Map();
 async function connect() {
   for (let i = 0; i < 80; i++) {
     try {
-      const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-      const page = list.find((t) => t.type === "page");
-      if (page) return page.webSocketDebuggerUrl;
+      const response = await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" });
+      if (response.ok) return (await response.json()).webSocketDebuggerUrl;
     } catch { /* starting */ }
     await sleep(250);
   }
@@ -460,6 +458,22 @@ try {
     })`);
     const before = await recordCount();
     await clickText("计划拼", "#recognize-save-form button");
+    // Abort one real IndexedDB transaction, then retry without reloading the app.
+    await evaluate(`(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args) {
+        const request = put.apply(this, args);
+        if (this.name === 'patterns') {
+          IDBObjectStore.prototype.put = put;
+          this.transaction.addEventListener('abort', () => { window.__saveAborted = true; }, { once: true });
+          queueMicrotask(() => this.transaction.abort());
+        }
+        return request;
+      };
+      document.getElementById('recognize-save-form').requestSubmit();
+    })()`);
+    await waitFor(`window.__saveAborted && !document.querySelector('#recognize-save-form button[type=submit]').disabled`, 30000, "retry enabled after abort");
+    if (await recordCount() !== before) throw new Error("An aborted save left a pattern in IndexedDB");
     await evaluate(`(() => { const form = document.getElementById('recognize-save-form'); form.requestSubmit(); form.requestSubmit(); })()`);
     await waitFor(`document.querySelector('.pt-save[data-success="true"]') || location.hash.startsWith("#/pattern/")`, 30000, "save success state");
     await waitFor(`location.hash.startsWith("#/pattern/")`, 60000, "pattern detail");
@@ -467,6 +481,11 @@ try {
     if (await recordCount() !== before + 1) throw new Error("Saving one chart created more or fewer than one record");
     await shot("05-pattern-detail");
     recognizedHash = await evaluate("location.hash");
+    const savedName = await evaluate("document.querySelector('main h1').textContent.trim()");
+    await go("#/gallery");
+    const duplicates = await evaluate(`[...document.querySelectorAll('.ga-item .pt-card-title')].filter(el => el.textContent.trim() === ${JSON.stringify(savedName)}).length`);
+    if (duplicates !== 1) throw new Error(`Expected one gallery card after retry, saw ${duplicates}`);
+    await go(recognizedHash);
     return recognizedHash;
   });
 
@@ -1317,7 +1336,7 @@ try {
     await waitFor(`[...document.querySelectorAll('button')].some(b => b.innerText.trim() === '重新识别' && !b.disabled) && [...document.querySelectorAll('button[type=submit]')].some(b => b.innerText.includes('保存到图库'))`, 240000, "recognition done");
     await sleep(800);
     await waitFor(`document.querySelector('[data-white-ring-toggle]')`, 5000, "white ring toggle");
-    const h2 = async () => Number(String(await evaluate(`(() => { const row = [...document.querySelectorAll('main *')].find((el) => el.children.length >= 3 && /^\\s*H2\\b/.test(el.innerText) && el.querySelector('input')); return row ? row.querySelector('input').value : '-1'; })()`)).replace(/,/g, ''));
+    const h2 = async () => Number(await evaluate(`document.querySelector('input[aria-label="H2 数量"]')?.value ?? -1`));
     out.label = await evaluate(`document.querySelector('[data-white-ring]').innerText.replace(/\\s+/g, ' ').slice(0, 80)`);
     out.on = await evaluate(`document.querySelector('[data-white-ring-toggle]').checked`);
     // 用量表：网格数出 735 格的黑色不能被图例的错读（75）顶掉
@@ -1328,7 +1347,7 @@ try {
     await evaluate(`[...document.querySelectorAll('[aria-label="核对范围"] button')].find((x) => x.innerText.trim().startsWith('全部'))?.click()`);
     await sleep(300);
     out.codes = await evaluate(`[...document.querySelectorAll('.pt-counts tbody input[aria-label$=" 数量"]')].map((i) => i.getAttribute('aria-label').replace(/ 数量$/, '') + '=' + i.value).join(',')`);
-    out.h7 = await evaluate(`(() => { const row = [...document.querySelectorAll('main *')].find((el) => el.children.length >= 3 && /^\\s*H7\\b/.test(el.innerText) && el.querySelector('input')); return row ? row.querySelector('input').value : null; })()`);
+    out.h7 = await evaluate(`document.querySelector('input[aria-label="H7 数量"]')?.value ?? null`);
     if (/735→75\b|155→1165/.test(pageText) || out.h7 !== "735") throw new Error("counts table wrong: " + JSON.stringify(out));
     out.h2On = await h2();
     await evaluate(`document.querySelector('[data-white-ring]').scrollIntoView({ block: 'center' })`);
