@@ -103,7 +103,7 @@ export default function CountsEditor({ counts, onChange, diff, checks, evidenceR
                     {!adopted ? <span className="chip pt-check-chip">未采用</span> : null}
                     {evidence?.manualChanged ? <span className="chip pt-check-chip">已手工修改</span> : null}
                     {evidence?.needsReview ? <span className="pt-evidence-reason">{evidence.reason}</span> : null}
-                    {evidence && !evidence.needsReview && touchedCodes?.has(c) ? <span className="pt-evidence-reason" data-kept-note>本次已编辑 · 与读数一致</span> : null}
+                    {evidence?.correction && !evidence.needsReview ? <span className="pt-evidence-reason" data-kept-note>{evidence.reason}</span> : evidence && !evidence.needsReview && touchedCodes?.has(c) ? <span className="pt-evidence-reason" data-kept-note>本次已编辑 · 与读数一致</span> : null}
                     {!evidenceRows && checks?.[c] ? <CheckChip check={checks[c]} /> : null}
                     {differs && gridDelta !== null ? <span className="chip chip-amber pt-diff-chip" title="网格数量减去图例数量">网格 {signed(gridDelta)}</span> : null}
                   </td>

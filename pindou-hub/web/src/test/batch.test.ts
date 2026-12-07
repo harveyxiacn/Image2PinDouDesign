@@ -242,4 +242,17 @@ describe("buildEditedPayload", () => {
     const p = buildEditedPayload(orig(), { A1: 4000, B2: 50 }, [["A1", "B2"]], false, 0)!;
     expect(p.reasons.join()).toContain("最多 3355 格");
   });
+  it("图例校正即使采用数量不变也回带原 OCR；撤回也会清掉队列里的校正", () => {
+    const r = orig();
+    const correction = { A1: { value: 100, prior: 100, ocr: 96 } };
+    const first = buildEditedPayload(r, r.counts, r.grid!.matrix, false, 0, correction)!;
+    expect(first.result.counts).toEqual(r.counts);
+    expect(first.result.legendCorrections).toEqual(correction);
+    expect(first.result.adoptedBaseline).toEqual(r.counts);
+    expect(first.reasons.join()).toContain("人工校正图例：A1 设为 100（原识别图例 96，校正前采用 100）");
+
+    const undone = buildEditedPayload(first.result, first.counts, first.result.grid!.matrix, false, 0, {})!;
+    expect(undone.result.legendCorrections).toBeUndefined();
+    expect(undone.result.counts).toEqual(r.counts);
+  });
 });

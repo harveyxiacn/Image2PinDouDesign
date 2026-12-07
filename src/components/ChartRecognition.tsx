@@ -7,6 +7,8 @@ import { decodeJpegPixels, downscaleArea } from "../../pindou-hub/web/src/lib/jp
 import type { AnalyzeResult } from "../../pindou-hub/web/src/lib/recognize/types";
 import { selectResultReviewRows } from "../../pindou-hub/web/src/lib/recognize/reviewEvidence";
 import ReviewFilter from "./ReviewFilter";
+import LegendCorrectionEditor from "../../pindou-hub/web/src/components/pattern/LegendCorrectionEditor";
+import { legendCorrectionReasons, setLegendCorrection, undoAllLegendCorrections, undoLegendCorrection, type LegendCorrections } from "../../pindou-hub/web/src/lib/recognize/legendCorrection";
 import "./ChartRecognition.css";
 
 type Sort = "code" | "quantity";
@@ -26,7 +28,10 @@ async function loadRecognitionPixels(file: File, maxDimension: number) {
 }
 
 /** Read an already-made bead chart entirely inside the browser. No Hub, upload, or image retention is involved. */
-export default function ChartRecognition() {
+export default function ChartRecognition({ onGenerate }: {
+  /** 不是网格图片时，“用它生成图纸”：把同一个已选文件交给工坊 */
+  onGenerate?: (file: File) => void;
+} = {}) {
   const input = useRef<HTMLInputElement>(null);
   const abort = useRef<AbortController | null>(null);
   const [fileName, setFileName] = useState("");
@@ -36,6 +41,9 @@ export default function ChartRecognition() {
   const [error, setError] = useState("");
   const [sort, setSort] = useState<Sort>("code");
   const [onlyReview, setOnlyReview] = useState(false);
+  // 采用量与人工校正随每次上传重置，不跨文件。
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const [corrections, setCorrections] = useState<LegendCorrections>({});
   const [original, setOriginal] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState("");
   const [showOriginal, setShowOriginal] = useState(false);
@@ -48,18 +56,20 @@ export default function ChartRecognition() {
 
   const rows = useMemo(() => {
     if (!result) return [];
-    return selectResultReviewRows(result.counts, result).sort((a, b) =>
+    return selectResultReviewRows(counts, result, corrections).sort((a, b) =>
       sort === "quantity" ? b.count - a.count || compareColorCodes(a.code, b.code) : compareColorCodes(a.code, b.code));
-  }, [result, sort]);
+  }, [result, counts, corrections, sort]);
   const reviewRows = rows.filter(row => row.needsReview);
+  const legendRows = rows.filter(row => row.legend !== null);
   const visibleRows = onlyReview && reviewRows.length > 0 ? reviewRows : rows;
   const exportReview = () => {
     const csv = [
-      ["色号", "采用数量", "图例", "网格", "网格减图例", "采用依据", "核对说明"],
-      ...rows.map(row => [row.code, row.count, row.legend, row.grid, row.delta, row.adoptedFrom, row.reason]),
+      ["色号", "采用数量", "图例", "网格", "网格减图例", "采用依据", "核对说明", "原识别图例", "校正前采用量"],
+      ...rows.map(row => [row.code, row.count, row.legend, row.grid, row.delta, row.adoptedFrom, row.reason, row.correction ? row.correction.ocr : row.legend, corrections[row.code]?.prior ?? ""]),
       ...(result?.legend?.unresolvedSlots ?? []).map(slot => [
-        `页脚第 ${slot.position} 项`, "", slot.count, "", "", "未采用", "色号未读清"
-      ])
+        `页脚第 ${slot.position} 项`, "", slot.count, "", "", "未采用", "色号未读清", "", ""
+      ]),
+      ...legendCorrectionReasons(corrections).map(text => ["人工校正说明", "", "", "", "", "", text, "", ""])
     ].map(fields => fields.map(value => csvCell(String(value ?? ""))).join(",")).join("\r\n");
     downloadTextFile(`${fileName.replace(/\.[^.]+$/, "")}-完整核对清单.csv`, csv);
   };
@@ -80,7 +90,9 @@ export default function ChartRecognition() {
     setProgress("正在读取图片…");
     setError("");
     setResult(null);
-    setOnlyReview(true);
+    setCounts({});
+    setCorrections({});
+    setOnlyReview(false);
     setShowOriginal(false);
     setOriginal(file);
     setFileName(file.name);
@@ -105,7 +117,7 @@ export default function ChartRecognition() {
         ocrSource: ocrSource.width > source.width ? ocrSource : undefined,
         signal: controller.signal
       });
-      if (!controller.signal.aborted) setResult(next);
+      if (!controller.signal.aborted) { setResult(next); setCounts({ ...next.counts }); setCorrections({}); }
     } catch (caught) {
       if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : "图纸识别失败，请换一张清晰的完整截图重试。");
     } finally {
@@ -137,16 +149,25 @@ export default function ChartRecognition() {
       <div className={`chart-recognition-status ${result.isChart === false || result.confidence < .72 ? "warn" : "ok"}`}>
         <b>{fileName}</b><span>{status}</span>
       </div>
+      {result.isChart === false && onGenerate && original ? <div className="chart-recognition-generate">
+        <button type="button" className="button primary" onClick={() => onGenerate(original)}>用它生成图纸</button>
+        <span>沿用刚才选的这张图，不用重新上传。</span>
+      </div> : null}
       {result.isChart !== false ? <>
         <div className="chart-recognition-summary">
           <span>网格 <b>{result.grid ? `${result.grid.grid.cols}×${result.grid.grid.rows}` : "未识别"}</b></span>
           <span><b>{rows.filter(row => row.count > 0).length}</b> 色</span>
-          <span>采用 <b>{totalOf(result.counts).toLocaleString()}</b> 颗</span>
-          {result.legend && Object.keys(result.legend.counts).length > 0 && <span>图例合计 <b>{totalOf(result.legend.counts).toLocaleString()}</b></span>}
+          <span>采用 <b>{totalOf(counts).toLocaleString()}</b> 颗</span>
+          {legendRows.length > 0 && <span>图例合计 <b>{legendRows.reduce((sum, row) => sum + (row.legend ?? 0), 0).toLocaleString()}</b></span>}
           {result.grid && <span>网格合计 <b>{totalOf(result.grid.counts).toLocaleString()}</b></span>}
           {result.header?.total != null && <span>图上标注 <b>{result.header.total.toLocaleString()}</b> 颗</span>}
         </div>
         {result.legend?.unresolvedSlots?.length ? <p role="note">{result.steps.find(s => s.id === "unread-printed-codes")?.detail}</p> : null}
+        {!result.legend || !Object.keys(result.legend.counts).length ? <p role="note" className="chart-recognition-nolegend">图纸上没有读到图例，用量按网格里的格子数统计。</p> : null}
+        <LegendCorrectionEditor rows={rows} corrections={corrections}
+          onSet={(code, value, ocr) => { const next = setLegendCorrection(counts, corrections, code, value, ocr); setCounts(next.counts); setCorrections(next.corrections); }}
+          onUndo={code => { const next = undoLegendCorrection(counts, corrections, code); setCounts(next.counts); setCorrections(next.corrections); }}
+          onUndoAll={() => { const next = undoAllLegendCorrections(counts, corrections); setCounts(next.counts); setCorrections(next.corrections); }} />
         <div className="chart-recognition-tools">
           <ReviewFilter onlyReview={onlyReview} onChange={setOnlyReview} reviewCount={reviewRows.length} total={rows.length} />
           <div className="chart-recognition-sort" role="group" aria-label="识别用量排序">

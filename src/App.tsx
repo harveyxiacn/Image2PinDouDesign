@@ -1363,7 +1363,7 @@ export default function App() {
       <DropOverlay disabled={recognitionOpen} onFiles={(files) => { void handleFiles(files); }} />
       {recognitionOpen && (
         <Dialog title="识别已有图纸" wide onClose={() => setRecognitionOpen(false)}>
-          <Suspense fallback={<p role="status">正在加载图纸识别…</p>}><ChartRecognition /></Suspense>
+          <Suspense fallback={<p role="status">正在加载图纸识别…</p>}><ChartRecognition onGenerate={(file) => { setRecognitionOpen(false); void handleFiles([file]); }} /></Suspense>
         </Dialog>
       )}
 

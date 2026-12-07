@@ -6,6 +6,7 @@ import { VitePWA } from "vite-plugin-pwa";
 
 export default defineConfig({
   resolve: {
+    dedupe: ["react", "react-dom"],
     alias: {
       "@engine": path.resolve(path.dirname(fileURLToPath(import.meta.url)), "src/domain")
     }

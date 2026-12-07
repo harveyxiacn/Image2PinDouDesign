@@ -1,6 +1,7 @@
 // 图纸识别（“豆探”助手）对外接口。UI 只依赖这里的类型和 assistant.ts 的 analyzePattern()。
 import type { PixelSource } from "@engine/types";
 import type { EnhanceResult, EnhanceSummary } from "../enhance";
+import type { LegendCorrections } from "./legendCorrection";
 
 export type Counts = Record<string, number>;
 
@@ -164,6 +165,8 @@ export type AnalyzeResult = {
   counts: Counts;
   /** 原始采用量基线：批量核对手工编辑后 counts 会变成新用量，基线仍保留首次识别采用的数；缺省时 counts 即基线。 */
   adoptedBaseline?: Counts;
+  /** 人工逐项校正的图例数量。可选，旧识别结果和旧图纸没有这个字段。 */
+  legendCorrections?: LegendCorrections;
   /** cell = 以格内印的色号为主（覆盖率 ≥ 90%）；ai = 视觉模型自动复核 */
   method: "legend" | "grid" | "legend+grid" | "cell" | "ai" | "none";
   /** 整体可信度 0–1：综合颜色匹配、图例/网格差异、抬头核对；有疑点时最高 0.69 */

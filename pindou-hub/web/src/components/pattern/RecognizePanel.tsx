@@ -21,6 +21,8 @@ import AnalysisImage, { type ImageView } from "./AnalysisImage";
 import EnhanceCard, { loadHdMode, saveHdMode, type EnhState, type HdMode } from "./EnhanceCard";
 import AssistantTimeline from "./AssistantTimeline";
 import CountsEditor, { type CheckMap, type DiffMap } from "./CountsEditor";
+import LegendCorrectionEditor from "./LegendCorrectionEditor";
+import { legendCorrectionReasons, setLegendCorrection, undoAllLegendCorrections, undoLegendCorrection, type LegendCorrections } from "../../lib/recognize/legendCorrection";
 import CountSortToggle from "./CountSortToggle";
 import ReviewFilter from "../../../../../src/components/ReviewFilter";
 import { selectResultReviewRows } from "../../lib/recognize/reviewEvidence";
@@ -117,6 +119,8 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
   const [onlyReview, setOnlyReview] = useState(false);
   // 本次核对中刚操作过的色号：“待核对”筛选下即使已改对也继续显示，方便确认并撤回。
   const [touchedCodes, setTouchedCodes] = useState<ReadonlySet<string>>(() => new Set());
+  // 人工校正图例：每次新识别 / 重新识别 / 切换白圈都清空，不跨上传
+  const [corrections, setCorrections] = useState<LegendCorrections>({});
   const touchCode = useCallback((code: string) => setTouchedCodes((prev) => (prev.has(code) ? prev : new Set(prev).add(code))), []);
   const [error, setError] = useState("");
   const [aiOn, setAiOn] = useState(false);
@@ -240,10 +244,11 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
   const applyToggleRing = (on: boolean) => {
     saveRingPref(on);
     setRingOn(on);
+    setCorrections({});
     if (rawResult) { const next = setWhiteRing(rawResult, on); setCounts({ ...next.counts }); setSteps(next.steps); }
   };
   // 格子或用量有未保存的手工修改（纯数量修改也算）
-  const hasUnsavedEdits = matrixDirty || (!!result && !countsEqual(counts, result.counts));
+  const hasUnsavedEdits = matrixDirty || Object.keys(corrections).length > 0 || (!!result && !countsEqual(counts, result.counts));
   const toggleRing = (on: boolean) => {
     if (hasUnsavedEdits) {
       setConfirmAsk({ title: "切换白色外圈", message: "切换后会丢掉对格子或用量的修改，继续吗？", confirmLabel: "继续切换", danger: true, run: () => applyToggleRing(on) });
@@ -334,13 +339,14 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
     if (!result?.checks?.length || !result.checks.some((c) => c.legend !== null)) return null;
     return Object.fromEntries(result.checks.map((c) => [c.code, { status: c.status, delta: Math.abs((c.legend ?? 0) - c.read), legend: c.legend, read: c.read, source: c.source }]));
   }, [result]);
-  const reviewRows = useMemo(() => result ? selectResultReviewRows(counts, result) : [], [counts, result]);
+  const reviewRows = useMemo(() => result ? selectResultReviewRows(counts, result, corrections) : [], [counts, result, corrections]);
   const reviewCount = reviewRows.filter((row) => row.needsReview).length;
-  // 新图纸有疑点时优先呈现待核对项。用户之后切换或修改数量，当前筛选不会被强行改写。
+  // 每次新识别 / 重新识别都先显示完整用量表（疑点用“待核对”标出）；复核按钮仍可切换。
+  // 只在结果换新时重置，用户手改期间不会改写筛选选择，也不会丢掉正在编辑的行。
   useEffect(() => {
-    const initialRows = rawResult ? selectResultReviewRows(rawResult.counts, rawResult) : [];
-    setOnlyReview(initialRows.some((row) => row.needsReview));
+    setOnlyReview(false);
     setTouchedCodes(new Set());
+    setCorrections(rawResult?.legendCorrections ?? {});
   }, [rawResult]);
   // 当手工修改已消除全部疑点，仍保留完整用量表，避免出现没有行的筛选结果。
   const filteringReview = onlyReview && reviewCount > 0;
@@ -348,14 +354,16 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
   // 一键清除非图例杂色（典型场景：空白底上的作者水印/文字被识别成图例里压根没有的色号）。
   // 必须和其余 hook 一起放在“没选图”的提前 return 之前：选图前后 hook 数量要一致。
   const nonLegendCodes = useMemo(() => {
-    if (!matrix || !result?.legend?.counts) return [];
-    const legendSet = new Set(Object.keys(result.legend.counts).filter((c) => (result.legend!.counts[c] ?? 0) > 0));
+    if (!matrix) return [];
+    const legendSet = new Set(reviewRows.filter(row => row.legend !== null && row.legend > 0).map(row => row.code));
     if (legendSet.size === 0) return [];
     const present = countMatrixColors(matrix);
     return Object.keys(present).filter((c) => !legendSet.has(c) && (present[c] ?? 0) > 0);
-  }, [matrix, result?.legend]);
-  const mismatches = result ? mismatchCount(result) : 0;
-  const comparable = result ? comparableMismatchCount(result) : 0;
+  }, [matrix, reviewRows]);
+  const hasCorrections = Object.keys(corrections).length > 0;
+  const correctedDifferences = reviewRows.filter(row => row.delta !== null && row.delta !== 0).length;
+  const mismatches = hasCorrections ? correctedDifferences : result ? mismatchCount(result) : 0;
+  const comparable = hasCorrections ? correctedDifferences : result ? comparableMismatchCount(result) : 0;
   const cap = result ? gridCapacity(result, counts) : null;
   const capBad = !!(cap && cap.total > cap.capacity);
 
@@ -376,7 +384,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
 
   // 保存时会不会存格子（和下面 save 里一致），套装对照按同样的数据算
   const heavyNow = !result || result.method === "none" || editedHeavily(result.counts, counts);
-  const keepMatrixNow = (matrixDirty && !!matrix && !!result?.grid) || !heavyNow;
+  const keepMatrixNow = (hasCorrections || matrixDirty) && !!matrix && !!result?.grid || !heavyNow;
   const kitPlan = useKitPlan(counts, keepMatrixNow ? matrix : null, kitId, kitOverrides);
   useEffect(() => { setKitOverrides({}); }, [rawResult]);
   const kitMapping = kitChoice === "map" && kitPlan.rows.length > 0;
@@ -390,21 +398,24 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
       const meta = useHd ? await saveImage(hdBlob, `${(file.name || values.name).replace(/\.[^.]+$/, "")}-高清.png`, "source") : await saveImage(file, file.name || values.name, "source");
       const heavy = !result || result.method === "none" || editedHeavily(result.counts, counts);
       // 手工改过矩阵时必须保留它，哪怕用量变化已经达到“大幅手改”的阈值。
-      const keepMatrix = (matrixDirty && !!matrix && !!result?.grid) || !heavy;
+      const keepMatrix = (hasCorrections || matrixDirty) && !!matrix && !!result?.grid || !heavy;
       const grid = keepMatrix ? result?.grid : null;
       const savedMatrix = matrixDirty && matrix ? matrix : grid?.matrix;
-      const method = heavy ? "manual" : result!.method === "none" ? "manual" : result!.method;
-      const reasons = matrixDirty
+      const corrected = Object.keys(corrections).length > 0;
+      const method = heavy || corrected ? "manual" : result!.method === "none" ? "manual" : result!.method;
+      const baseReasons = matrixDirty
         ? [`已手动修改 ${changedCells} 格，自动检查基于修改前结果`, ...(heavy || !result ? [] : reviewReasonsFor(result, counts))]
         : heavy || !result ? [] : reviewReasonsFor(result, counts);
+      const reasons = [...legendCorrectionReasons(corrections), ...baseReasons];
       const p = await createPattern(values, {
         kind: "recognized", method, counts, imageId: meta.id,
+        legendCorrections: hasCorrections ? corrections : undefined,
         statedTotal: result?.legend?.statedTotal ?? undefined,
         width: keepMatrix ? result?.grid?.grid.cols : undefined,
         height: keepMatrix ? result?.grid?.grid.rows : undefined,
         matrix: savedMatrix,
         // 改了几格不代表其余格子都对：只有大幅手改（等于重画）才记 100%
-        confidence: heavy ? 1 : result?.confidence,
+        confidence: heavy && !hasCorrections ? 1 : result?.confidence,
         colorMatch: matrixDirty || heavy ? undefined : result?.colorMatch,
         reviewReasons: reasons.length ? reasons : undefined, verifiedAt: verified ? Date.now() : undefined,
         buildKitId: kitId, finalize: kitMapping ? kitFinalizer(kitPlan) : undefined
@@ -418,7 +429,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
 
   // 所有 hook 必须在下面的提前 return 之前：否则选图前后 hook 数量不同，React 会直接报错（#310）
   const notChart = !!result && result.isChart === false && !forceChart;
-  useLeaveGuard(!!result && !savedOk && (matrixDirty || !countsEqual(counts, result.counts)));
+  useLeaveGuard(!!result && !savedOk && hasUnsavedEdits);
   const settingsChanged = !ocr || !cellCodes || !bgEmpty || cols.trim() !== "" || rows.trim() !== "";
   useEffect(() => { if (settingsChanged) setSettingsOpen(true); }, [settingsChanged]);
   const showSave = !!result && !notChart;
@@ -558,7 +569,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
     setSourceCode(code);
     if (!brushCode || !colorOf(brushCode)) setBrushCode(code);
   };
-  const editedPayload = (): RecognizeEditPayload | undefined => (result ? buildEditedPayload(result, counts, matrix, matrixDirty, changedCells) : undefined);
+  const editedPayload = (): RecognizeEditPayload | undefined => (result ? buildEditedPayload(result, counts, matrix, matrixDirty, changedCells, corrections) : undefined);
   const requestClear = () => {
     const modified = matrixDirty || (!!result && !countsEqual(counts, result.counts));
     if (modified) {
@@ -581,7 +592,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
   })();
   const reviewReasons = result ? reviewReasonsFor(result, counts) : [];
   const pendingFooter = result ? pendingFooterNote(result, counts) : null;
-  const verdictOk = !!result && result.confidence >= 0.9 && reviewReasons.length === 0;
+  const verdictOk = !!result && result.confidence >= 0.9 && reviewReasons.length === 0 && correctedDifferences === 0;
   const focusSaveName = () => { const i = saveWrap.current?.querySelector<HTMLInputElement>("input"); i?.scrollIntoView({ block: "center" }); i?.focus(); };
   const checks = result ? headerChecks(result, counts) : [];
   const bgCount = result?.grid?.backgroundCells ?? 0;
@@ -739,11 +750,14 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
             </div>
             {result.method !== "none" && <p className="meta" style={{ margin: "0 12px 8px" }}>
               {result.grid
-                ? result.cellCodesRead
+                ? result.steps.some(s => s.id === "swatch-cells" && s.status === "ok")
+                  ? "已按图例色块、格子底色和重复印字逐格统计。"
+                  : result.cellCodesRead
                   ? `格子位置按网格定位，格内文字提供了 ${result.cellCodeStats?.names?.length ?? result.cellCodeStats?.read ?? 0} 个色号作为配色依据。`
                   : "格子颜色来自图像匹配，尚无格内文字佐证。按格拼之前请对照原图。"
                 : "只识别到用量，尚无逐格图纸。"}
             </p>}
+            {result.grid && !Object.keys(result.legend?.counts ?? {}).length && <p className="meta" role="note" style={{ margin: "0 12px 8px" }}>未读到印刷图例，网格列显示逐格统计的用量。</p>}
             <details className="rc-basis">
               <summary>查看依据</summary>
               <div className="row">
@@ -788,6 +802,10 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
             {pendingFooter && <p className="notice" role="note">{pendingFooter}</p>}
             {result.legend?.statedTotal != null ? <p className="meta" style={{ padding: "8px 12px 0" }}>图上标注的总数 {fmt(result.legend.statedTotal)}，当前合计 <DiffNumber value={totalOf(counts)} /></p> : null}
             {matrix ? <p className="meta" style={{ padding: "8px 12px 0" }}>{editing ? "点一个色号选为“原色”，再用上方整色按钮替换或删除；数量随格子改动增减。" : "点一个色号，图上只亮出它的格子。"}</p> : null}
+            {!editing ? <LegendCorrectionEditor rows={reviewRows} corrections={corrections}
+              onSet={(code, value, ocr) => { const next = setLegendCorrection(counts, corrections, code, value, ocr); setCounts(next.counts); setCorrections(next.corrections); touchCode(code); }}
+              onUndo={(code) => { const next = undoLegendCorrection(counts, corrections, code); setCounts(next.counts); setCorrections(next.corrections); touchCode(code); }}
+              onUndoAll={() => { const next = undoAllLegendCorrections(counts, corrections); setCounts(next.counts); setCorrections(next.corrections); }} /> : null}
             <div className="pt-count-controls">
               <ReviewFilter onlyReview={onlyReview} onChange={(v) => { setOnlyReview(v); setTouchedCodes(new Set()); }} reviewCount={reviewCount} total={reviewRows.length} />
               <CountSortToggle value={sortBy} onChange={setSortBy} />

@@ -3,6 +3,7 @@
 import type { BuildState } from "./build";
 import type { Order } from "./orders";
 import type { Seller } from "./sellers";
+import type { LegendCorrections } from "./recognize/legendCorrection";
 
 export type Counts = Record<string, number>;
 
@@ -36,6 +37,8 @@ export type Pattern = {
   statedTotal?: number;
   /** 保存时记录自动检查给出的疑点，便于之后回看。 */
   reviewReasons?: string[];
+  /** 人工校正过的图例数量（含原 OCR 和校正前采用值）；旧记录缺省即可。 */
+  legendCorrections?: LegendCorrections;
   /** 快速核对里标“有问题”时留的简短原因（同时给图纸加“待复查”标签）；标为没问题时清除。 */
   reviewNote?: string;
   status: PatternStatus;
