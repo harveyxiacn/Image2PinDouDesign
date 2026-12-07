@@ -6,7 +6,7 @@ import { hubInfo, aiVision } from "../../lib/sync";
 import { loadPixelSource, saveImage } from "../../lib/images";
 import { METHOD_LABEL, totalOf, type Counts, type PatternStatus } from "../../lib/model";
 import type { Matrix } from "../../lib/matrix";
-import { comparableMismatchCount, gridCapacity, headerChecks, mismatchCount, reviewReasonsFor } from "../../lib/batch";
+import { comparableMismatchCount, gridCapacity, headerChecks, mismatchCount, pendingFooterNote, reviewReasonsFor } from "../../lib/batch";
 import { checkSize } from "../../lib/recognize/sizecheck";
 import { setWhiteRing } from "../../lib/whiteRing";
 import { ALL_CODES, colorOf, managedCodes, normalizeCode, normalizeKitId } from "../../lib/palette";
@@ -580,6 +580,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
     return [...present, ...mine, ...ALL_CODES.filter((code) => !set.has(code) && !inMine.has(code))];
   })();
   const reviewReasons = result ? reviewReasonsFor(result, counts) : [];
+  const pendingFooter = result ? pendingFooterNote(result, counts) : null;
   const verdictOk = !!result && result.confidence >= 0.9 && reviewReasons.length === 0;
   const focusSaveName = () => { const i = saveWrap.current?.querySelector<HTMLInputElement>("input"); i?.scrollIntoView({ block: "center" }); i?.focus(); };
   const checks = result ? headerChecks(result, counts) : [];
@@ -784,6 +785,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
               </div>
             ) : null}
             {cap ? <p className="meta" style={{ padding: "8px 12px 0" }}>网格 {cap.cols}×{cap.rows}，最多 {fmt(cap.capacity)} 格；最终数出 <b className="num">{fmt(cap.total)}</b> 颗。</p> : null}
+            {pendingFooter && <p className="notice" role="note">{pendingFooter}</p>}
             {result.legend?.statedTotal != null ? <p className="meta" style={{ padding: "8px 12px 0" }}>图上标注的总数 {fmt(result.legend.statedTotal)}，当前合计 <DiffNumber value={totalOf(counts)} /></p> : null}
             {matrix ? <p className="meta" style={{ padding: "8px 12px 0" }}>{editing ? "点一个色号选为“原色”，再用上方整色按钮替换或删除；数量随格子改动增减。" : "点一个色号，图上只亮出它的格子。"}</p> : null}
             <div className="pt-count-controls">

@@ -171,6 +171,11 @@ export default function Shopping() {
     return `${subPending.length} 个色号只缺一点，用手上的相近色代替可以${saving}${money > 0.005 ? `，约省 ${formatMoney(money)}` : ""}${done ? `（另有 ${done} 个已采用）` : ""}。`;
   })();
   const unverifiedCount = useMemo(() => active.filter((p) => (!onlyVerified || p.verifiedAt != null) && !excluded.has(p.id) && p.verifiedAt == null).length, [active, onlyVerified, excluded]);
+  const printedGaps = scoped.flatMap(p => {
+    if (!p.statedTotal || excluded.has(p.id)) return [];
+    const gap = p.statedTotal - totalOf(p.counts);
+    return gap > 0 ? [{ pattern: p, gap }] : [];
+  });
   const verifiedCount = useMemo(() => active.filter((p) => p.verifiedAt != null).length, [active]);
   const patMatches = useMemo(() => {
     const q = patQuery.trim().toLowerCase();
@@ -326,6 +331,10 @@ export default function Shopping() {
 
       <OrdersSection />
 
+      {printedGaps.length > 0 && <div className="notice" role="note">
+        <span>以下图纸的已录入用量低于图上标注。采购清单按已录入的色号计算。</span>
+        {printedGaps.map(({ pattern, gap }) => <a key={pattern.id} href={`#/pattern/${pattern.id}`}>{pattern.name}（每份差 {fmt(gap)} 颗）</a>)}
+      </div>}
       {unverifiedCount ? (
         <div className="notice" role="note">
           <span><b>{unverifiedCount} 张</b>计入的图纸尚未核对，数量与成本可能偏差。</span>

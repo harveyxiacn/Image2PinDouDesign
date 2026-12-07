@@ -260,18 +260,20 @@ export async function readFramedLegend(
   const ordered = rows.flatMap(r => r.sort((a, b) => a.x0 - b.x0));
 
   const parts = ordered.map(c => splitCard(src, c));
-  if (parts.some(p => !inkBox(p.code) || !inkBox(p.count))) return null;
+  if (parts.some(p => !inkBox(p.count))) return null;
 
   signal.throwIfAborted();
   const codeSheet = await readSheet(parts.map(p => p.code), "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ", signal);
   signal.throwIfAborted();
   const countSheet = await readSheet(parts.map(p => p.count), DIGITS, signal);
 
-  const codes = codeSheet.texts.map(parseCode);
+  const hasCodeInk = parts.map(p => !!inkBox(p.code));
+  const codes = codeSheet.texts.map((txt, i) => hasCodeInk[i] ? parseCode(txt) : null);
   for (let i = 0; i < codes.length; i++) {
-    if (!codes[i]) codes[i] = await readSingleCode(parts[i].code, signal);
+    if (!codes[i] && hasCodeInk[i]) codes[i] = await readSingleCode(parts[i].code, signal);
   }
-  if (codes.some(c => !c) || new Set(codes).size !== codes.length) return null; // 缺项/重码
+  const knownCodes = codes.filter((code): code is string => code !== null);
+  if (knownCodes.length < 2 || new Set(knownCodes).size !== knownCodes.length) return null;
 
   const counts: (number | null)[] = countSheet.texts.map(parseCount);
   const source: string[] = counts.map(() => "页脚色号与数量");
@@ -301,15 +303,29 @@ export async function readFramedLegend(
   const total = counts.reduce<number>((a, v) => a + (v ?? 0), 0);
   if (total !== fields.total) return null;
 
-  const items = codes.map((code, i) => ({ code: code!, count: counts[i] as number, source: source[i] }));
-  const palette = items.map((it, i) => ({ code: it.code, count: it.count, rgb: parts[i].code.rgb }));
+  const items: LegendReading["items"] = [];
+  const palette: NonNullable<LegendReading["palette"]> = [];
+  const unresolvedSlots: NonNullable<LegendReading["unresolvedSlots"]> = [];
   const colors: Record<string, RGB> = {};
   const countMap: Record<string, number> = {};
-  for (const p of palette) { colors[p.code] = p.rgb; countMap[p.code] = p.count; }
+  for (const [i, code] of codes.entries()) {
+    const count = counts[i];
+    if (count === null) return null;
+    if (!code) {
+      unresolvedSlots.push({ position: i + 1, count });
+      continue;
+    }
+    items.push({ code, count, source: source[i] });
+    const rgb = parts[i].code.rgb;
+    palette.push({ code, count, rgb });
+    colors[code] = rgb;
+    countMap[code] = count;
+  }
 
   return {
     items, palette, colors, counts: countMap,
-    verifiedPrint: true, statedTotal: fields.total,
+    verifiedPrint: !unresolvedSlots.length, statedTotal: fields.total,
+    ...(unresolvedSlots.length ? { unresolvedSlots } : {}),
     rawText: rawParts.join("\n"),
   };
 }

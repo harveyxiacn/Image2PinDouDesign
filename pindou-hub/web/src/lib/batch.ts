@@ -79,6 +79,21 @@ export function makeItem(file: File, id = newId()): BatchItem {
 
 /** 图上标注（header）与实际读到的逐项核对。ok=null 表示读不到一方，无法比较。 */
 export type HeaderCheck = { key: "size" | "colors" | "total"; label: string; stated: string; read: string | null; ok: boolean | null };
+
+/** Newly entered colours can account for unread footer slots, one printed quantity per colour. */
+export function pendingFooterNote(result: AnalyzeResult, counts: Counts): string | null {
+  const legend = result.legend;
+  if (!legend?.unresolvedSlots?.length) return null;
+  const added = Object.entries(counts).filter(([code, n]) => n > 0 && !(code in legend.counts)).map(([, n]) => n);
+  const pending = legend.unresolvedSlots.filter(slot => {
+    const index = added.indexOf(slot.count);
+    if (index === -1) return true;
+    added.splice(index, 1);
+    return false;
+  });
+  if (!pending.length) return null;
+  return "页脚" + pending.map(s => `第 ${s.position} 项（${s.count} 颗）`).join("、") + "读到了数量，色号未读清。请对照原图补入对应色号。";
+}
 /** counts 默认是识别原始结果；传入用户采用中的用量时，总数/色数按它判断，尺寸与图上标注仍来自 result。 */
 export function headerChecks(result: AnalyzeResult, counts: Counts = result.counts): HeaderCheck[] {
   const h = result.header;
@@ -119,6 +134,8 @@ export function gridCapacity(result: AnalyzeResult, counts: Counts = result.coun
 export function reviewReasonsFor(result: AnalyzeResult, counts: Counts = result.counts): string[] {
   if (result.isChart === false || result.method === "none" || !Object.keys(counts).length) return [];
   const reasons: string[] = [];
+  const missing = pendingFooterNote(result, counts);
+  if (missing) reasons.push(missing);
   const mm = mismatchCount(result);
   if (mm) {
     const cmp = comparableMismatchCount(result);

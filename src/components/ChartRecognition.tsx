@@ -56,7 +56,10 @@ export default function ChartRecognition() {
   const exportReview = () => {
     const csv = [
       ["色号", "采用数量", "图例", "网格", "网格减图例", "采用依据", "核对说明"],
-      ...rows.map(row => [row.code, row.count, row.legend, row.grid, row.delta, row.adoptedFrom, row.reason])
+      ...rows.map(row => [row.code, row.count, row.legend, row.grid, row.delta, row.adoptedFrom, row.reason]),
+      ...(result?.legend?.unresolvedSlots ?? []).map(slot => [
+        `页脚第 ${slot.position} 项`, "", slot.count, "", "", "未采用", "色号未读清"
+      ])
     ].map(fields => fields.map(value => csvCell(String(value ?? ""))).join(",")).join("\r\n");
     downloadTextFile(`${fileName.replace(/\.[^.]+$/, "")}-完整核对清单.csv`, csv);
   };
@@ -143,6 +146,7 @@ export default function ChartRecognition() {
           {result.grid && <span>网格合计 <b>{totalOf(result.grid.counts).toLocaleString()}</b></span>}
           {result.header?.total != null && <span>图上标注 <b>{result.header.total.toLocaleString()}</b> 颗</span>}
         </div>
+        {result.legend?.unresolvedSlots?.length ? <p role="note">{result.steps.find(s => s.id === "unread-printed-codes")?.detail}</p> : null}
         <div className="chart-recognition-tools">
           <ReviewFilter onlyReview={onlyReview} onChange={setOnlyReview} reviewCount={reviewRows.length} total={rows.length} />
           <div className="chart-recognition-sort" role="group" aria-label="识别用量排序">

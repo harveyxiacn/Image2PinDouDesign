@@ -84,6 +84,19 @@ function done(tx: IDBTransaction): Promise<void> {
   });
 }
 
+/** Run related writes and reads in the same transaction. Resolve only after commit. */
+async function committedWrite<T>(db: IDBDatabase, stores: string[], work: (tx: IDBTransaction) => Promise<T>): Promise<T> {
+  const tx = db.transaction(stores, "readwrite");
+  const committed = done(tx);
+  try {
+    const [, result] = await Promise.all([committed, work(tx)]);
+    return result;
+  } catch (error) {
+    try { tx.abort(); } catch { /* Already aborted by IndexedDB. */ }
+    throw error;
+  }
+}
+
 // ---------- in-memory snapshot + subscription ----------
 function defaultDevice(): DeviceSettings {
   return {
@@ -197,23 +210,26 @@ export async function saveDevice(patch: Partial<DeviceSettings>): Promise<Device
 export async function putRecords<C extends CollectionName>(collection: C, records: Array<RecordOf<C>>): Promise<void> {
   if (!records.length) return;
   const db = await openDb();
-  const tx = db.transaction([collection, "outbox"], "readwrite");
-  const now = Date.now();
-  for (const incoming of records) {
-    // 统一在这里盖时间戳：不小于旧版本 + 1，并按与 Hub 的时钟偏差校正（见 syncPlan.bumpStamp）。
-    // 内容与时间都没变的重复写入保持原样。
-    const existing = (raw[collection] as Map<string, RecordOf<C>>).get(incoming.id);
-    const unchanged = existing && existing.updatedAt === incoming.updatedAt && JSON.stringify(existing) === JSON.stringify(incoming);
-    const record = unchanged ? incoming : ({ ...incoming, updatedAt: bumpStamp(incoming.updatedAt, existing?.updatedAt, syncMeta.skew, now) } as RecordOf<C>);
-    tx.objectStore(collection).put(record);
-    const entry: OutboxEntry = { key: `${collection}/${record.id}`, collection, id: record.id, updatedAt: record.updatedAt };
-    tx.objectStore("outbox").put(entry);
-    (raw[collection] as Map<string, RecordOf<C>>).set(record.id, record);
-  }
-  const count = promisify(tx.objectStore("outbox").count());
-  await done(tx);
+  const { saved, outbox } = await committedWrite(db, [collection, "outbox"], async tx => {
+    const store = tx.objectStore(collection);
+    const queue = tx.objectStore("outbox");
+    const saved: RecordOf<C>[] = [];
+    const now = Date.now();
+    for (const incoming of records) {
+      const existing: RecordOf<C> | undefined = await promisify(store.get(incoming.id));
+      const unchanged = existing && existing.updatedAt === incoming.updatedAt && JSON.stringify(existing) === JSON.stringify(incoming);
+      const record = unchanged ? incoming : { ...incoming, updatedAt: bumpStamp(incoming.updatedAt, existing?.updatedAt, syncMeta.skew, now) };
+      store.put(record);
+      const entry: OutboxEntry = { key: `${collection}/${record.id}`, collection, id: record.id, updatedAt: record.updatedAt };
+      queue.put(entry);
+      saved.push(record);
+    }
+    return { saved, outbox: await promisify(queue.count()) };
+  });
+  const map = raw[collection] as Map<string, RecordOf<C>>;
+  for (const record of saved) map.set(record.id, record);
   publish([collection]);
-  emit({ outbox: await count });
+  emit({ outbox });
   notifyLocalChange();
 }
 
@@ -232,38 +248,40 @@ export async function mergeRemote(changes: Array<{ collection: CollectionName; i
   if (!changes.length) return 0;
   const db = await openDb();
   const touched = new Set<CollectionName>();
-  const tx = db.transaction([...COLLECTIONS], "readwrite");
-  let applied = 0;
+  const accepted: Array<{ collection: CollectionName; record: { id: string; updatedAt: number } }> = [];
   const pendingBuild = new Map<string, BuildState>();
   const pendingPrefs = new Map<string, object[]>();
-  for (const change of changes) {
-    if (!COLLECTIONS.includes(change.collection)) continue;
-    const map = raw[change.collection] as Map<string, { updatedAt: number }>;
-    const local = map.get(change.id);
-    // 拼装进度合并钩子：本地和远端都有 pattern.build 时先记下两边的并集（只增不减，清空重来除外），
-    // 其余字段仍按后写者胜；循环结束后，若胜出一方的进度比并集少，就当作一次本地修改重新写入，让对方也收到。
-    if (change.collection === "patterns" && !change.deleted) {
-      const lb = (local as Pattern | undefined)?.build;
-      const rb = (change.data as { build?: unknown } | null)?.build;
-      if (local && !(local as Pattern).deleted && isBuildState(lb) && isBuildState(rb)) {
-        pendingBuild.set(change.id, mergeBuild(pendingBuild.get(change.id) ?? lb, rb) as BuildState);
+  await committedWrite(db, [...COLLECTIONS], async tx => {
+    for (const change of changes) {
+      if (!COLLECTIONS.includes(change.collection)) continue;
+      const store = tx.objectStore(change.collection);
+      const local: { updatedAt: number } | undefined = await promisify(store.get(change.id));
+      // 拼装进度合并钩子：本地和远端都有 pattern.build 时先记下两边的并集（只增不减，清空重来除外），
+      // 其余字段仍按后写者胜；循环结束后，若胜出一方的进度比并集少，就当作一次本地修改重新写入，让对方也收到。
+      if (change.collection === "patterns" && !change.deleted) {
+        const lb = (local as Pattern | undefined)?.build;
+        const rb = (change.data as { build?: unknown } | null)?.build;
+        if (local && !(local as Pattern).deleted && isBuildState(lb) && isBuildState(rb)) {
+          pendingBuild.set(change.id, mergeBuild(pendingBuild.get(change.id) ?? lb, rb) as BuildState);
+        }
       }
+      // 偏好合并钩子：偏好整条记录仍按后写者胜，但 prefs.orders（每张订单后写者胜 + 收货记录并集）和
+      // prefs.sellers（每个卖家后写者胜 + 删除墓碑）按各自的规则合并；这里只记下两边的来源，决定见 prefsMerge.ts。
+      if (change.collection === "prefs" && !change.deleted && local && !(local as { deleted?: boolean }).deleted) {
+        const list = pendingPrefs.get(change.id) ?? [local as object];
+        if (change.data && typeof change.data === "object") list.push(change.data as object);
+        pendingPrefs.set(change.id, list);
+      }
+      if (local && local.updatedAt >= change.updatedAt) continue;
+      const record = { ...(change.data as object), id: change.id, updatedAt: change.updatedAt, deleted: change.deleted || undefined };
+      store.put(record);
+      accepted.push({ collection: change.collection, record });
+      touched.add(change.collection);
     }
-    // 偏好合并钩子：偏好整条记录仍按后写者胜，但 prefs.orders（每张订单后写者胜 + 收货记录并集）和
-    // prefs.sellers（每个卖家后写者胜 + 删除墓碑）按各自的规则合并；这里只记下两边的来源，决定见 prefsMerge.ts。
-    if (change.collection === "prefs" && !change.deleted && local && !(local as { deleted?: boolean }).deleted) {
-      const list = pendingPrefs.get(change.id) ?? [local as object];
-      if (change.data && typeof change.data === "object") list.push(change.data as object);
-      pendingPrefs.set(change.id, list);
-    }
-    if (local && local.updatedAt >= change.updatedAt) continue;
-    const record = { ...(change.data as object), id: change.id, updatedAt: change.updatedAt, deleted: change.deleted || undefined };
-    tx.objectStore(change.collection).put(record);
-    map.set(change.id, record as never);
-    touched.add(change.collection);
-    applied += 1;
+  });
+  for (const { collection, record } of accepted) {
+    (raw[collection] as Map<string, { updatedAt: number }>).set(record.id, record);
   }
-  await done(tx);
   publish([...touched]);
   const rewrite: Pattern[] = [];
   for (const [id, pending] of pendingBuild) {
@@ -282,52 +300,56 @@ export async function mergeRemote(changes: Array<{ collection: CollectionName; i
     if (next) prefsRewrite.push(next);
   }
   if (prefsRewrite.length) await putRecords("prefs", prefsRewrite as never);
-  return applied;
+  return accepted.length;
 }
 
 export async function readOutbox(): Promise<Array<{ collection: CollectionName; id: string; data: unknown; updatedAt: number; deleted: boolean }>> {
   const db = await openDb();
-  const tx = db.transaction("outbox", "readonly");
-  const entries = (await promisify(tx.objectStore("outbox").getAll())) as OutboxEntry[];
-  return entries.flatMap((entry) => {
-    const record = (raw[entry.collection] as Map<string, { id: string; updatedAt: number; deleted?: boolean }>).get(entry.id);
-    if (!record) return [];
+  const tx = db.transaction([...COLLECTIONS, "outbox"], "readonly");
+  const entries: OutboxEntry[] = await promisify(tx.objectStore("outbox").getAll());
+  const changes = await Promise.all(entries.map(async entry => {
+    const record: { id: string; updatedAt: number; deleted?: boolean } | undefined =
+      await promisify(tx.objectStore(entry.collection).get(entry.id));
+    if (!record) return null;
     const { deleted, ...data } = record;
-    return [{ collection: entry.collection, id: entry.id, data, updatedAt: record.updatedAt, deleted: Boolean(deleted) }];
-  });
+    return { collection: entry.collection, id: entry.id, data, updatedAt: record.updatedAt, deleted: Boolean(deleted) };
+  }));
+  return changes.filter(change => change !== null);
 }
 
 /** Hub 数据库被恢复/替换后：把本机所有记录（含墓碑）重新放进发件箱。只是重新上传，Hub 仍按“后写者胜”决定取舍，不删除任何记录。 */
 export async function requeueAll(): Promise<number> {
   const db = await openDb();
-  const tx = db.transaction("outbox", "readwrite");
-  const store = tx.objectStore("outbox");
-  let n = 0;
-  for (const collection of COLLECTIONS) {
-    for (const record of (raw[collection] as Map<string, { id: string; updatedAt: number }>).values()) {
-      const entry: OutboxEntry = { key: `${collection}/${record.id}`, collection, id: record.id, updatedAt: record.updatedAt };
-      store.put(entry);
-      n += 1;
+  const { n, outbox } = await committedWrite(db, [...COLLECTIONS, "outbox"], async tx => {
+    const store = tx.objectStore("outbox");
+    let n = 0;
+    for (const collection of COLLECTIONS) {
+      const records: Array<{ id: string; updatedAt: number }> = await promisify(tx.objectStore(collection).getAll());
+      for (const record of records) {
+        const entry: OutboxEntry = { key: `${collection}/${record.id}`, collection, id: record.id, updatedAt: record.updatedAt };
+        store.put(entry);
+        n++;
+      }
     }
-  }
-  const count = promisify(store.count());
-  await done(tx);
-  emit({ outbox: await count });
+    return { n, outbox: await promisify(store.count()) };
+  });
+  emit({ outbox });
   return n;
 }
 
 /** 同步成功后清掉已送达的发件箱项（期间又被修改过的保留到下一轮）。 */
 export async function ackOutbox(sent: Array<{ collection: CollectionName; id: string; updatedAt: number }>): Promise<void> {
   const db = await openDb();
-  const tx = db.transaction("outbox", "readwrite");
-  const store = tx.objectStore("outbox");
-  for (const item of sent) {
-    const current = (raw[item.collection] as Map<string, { updatedAt: number }>).get(item.id);
-    if (!current || current.updatedAt === item.updatedAt) store.delete(`${item.collection}/${item.id}`);
-  }
-  const count = promisify(store.count());
-  await done(tx);
-  emit({ outbox: await count });
+  const outbox = await committedWrite(db, ["outbox"], async tx => {
+    const store = tx.objectStore("outbox");
+    for (const item of sent) {
+      const key = `${item.collection}/${item.id}`;
+      const queued: OutboxEntry | undefined = await promisify(store.get(key));
+      if (queued?.updatedAt === item.updatedAt) store.delete(key);
+    }
+    return promisify(store.count());
+  });
+  emit({ outbox });
 }
 
 // ---------- blobs (images) ----------

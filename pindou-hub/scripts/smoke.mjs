@@ -2,7 +2,7 @@
 // 用法：node scripts/smoke.mjs <hubUrl> <outDir> <图纸图片> <照片>
 // 浏览器路径：环境变量 BROWSER_PATH（默认 Windows Edge）。
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const [url, outDir, chartPath, photoPath, chartsArg] = process.argv.slice(2);
@@ -15,6 +15,12 @@ const realChart = (...parts) => { if (!chartsDir) throw new Error("找不到 拼
 rmSync(profile, { recursive: true, force: true });
 const port = Number(process.env.CDP_PORT ?? 9347);
 const browserPath = process.env.BROWSER_PATH ?? "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
+// 端口已被占用（别的实例/浏览器）就直接失败，避免误连他人的浏览器而测错对象。
+{
+  const { createConnection } = await import("node:net");
+  const busy = await new Promise((r) => { const c = createConnection({ port, host: "127.0.0.1" }); c.once("connect", () => { c.destroy(); r(true); }); c.once("error", () => r(false)); });
+  if (busy) { console.error(`CDP 端口 ${port} 已被占用，拒绝连接他人的浏览器。请用 CDP_PORT=<空闲端口> 重试。`); process.exit(3); }
+}
 const browser = spawn(browserPath, ["--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--hide-scrollbars", "about:blank"], { stdio: "ignore" });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -204,17 +210,86 @@ try {
     await waitFor(`[...document.querySelectorAll('button')].some(b => b.innerText.trim() === '重新识别' && !b.disabled) && [...document.querySelectorAll('button[type=submit]')].some(b => b.innerText.includes('保存到图库'))`, 240000, "recognition done");
     await sleep(800);
     await shot("04-recognize-result");
+    // 「查看依据」默认折叠：像用户一样点开后再读格内色号等依据。
+    await evaluate(`(() => { const d = document.querySelector('details.rc-basis'); if (d && !d.open) d.querySelector('summary').click(); return !!d; })()`);
+    await sleep(300);
     recognizedText = await evaluate("document.querySelector('main').innerText");
-    if (!/格内色号 [\d,]+\/[\d,]+ (色|格)/.test(recognizedText)) throw new Error("in-cell code chip missing");
-    // 测试图纸可替换：不写死总颗数，改为核对“抬头总数”和“合计行总数”是否一致。
-    const header = recognizedText.match(/抬头写着[：:]\s*(\d+)\s*[×x]\s*(\d+)\s*格[，,]\s*(\d+)\s*色[，,]\s*([\d,]+)\s*颗/);
-    const totalRow = recognizedText.match(/合计\s*(\d+)\s*色\s*([\d,]+)/);
-    if (!totalRow) throw new Error("total row missing");
-    const total = Number(totalRow[2].replace(/,/g, ""));
-    if (!(total > 0)) throw new Error("recognized total is zero");
-    if (header && Number(header[4].replace(/,/g, "")) !== total) throw new Error(`header ${header[4]} != total ${totalRow[2]}`);
-    console.log("recognized total", totalRow[2], header ? `header ${header[1]}x${header[2]}, ${header[3]} colors` : "no header");
-    return recognizedText.match(/读取格内色号[^\n]*\n[^\n]*/)?.[0] ?? recognizedText.slice(0, 400);
+    if (!/格内色号 [\d,]+\/[\d,]+ (色|格)/.test(recognizedText)) throw new Error("in-cell code chip missing (details 查看依据 opened)");
+    // 用量表：页脚「显示 N 色，共 M 色」+ 合计颗数（.pt-evidence-total）。测试图纸可替换：不写死总颗数。
+    const table = await evaluate(`(() => { const f = document.querySelector('.pt-counts tfoot'); const t = f?.querySelector('.pt-evidence-total'); return { foot: f?.innerText ?? '', total: (t?.querySelector('.sr-only')?.textContent ?? t?.innerText ?? ''), rows: document.querySelectorAll('.pt-counts tbody tr').length }; })()`);
+    const colors = Number(table.foot.match(/共\s*(\d+)\s*色/)?.[1] ?? NaN);
+    const total = Number(table.total.replace(/[^\d]/g, ""));
+    if (!(colors > 0)) throw new Error("counts table footer missing colour count: " + JSON.stringify(table.foot));
+    if (!(total > 0)) throw new Error("recognized total is zero/missing: " + JSON.stringify(table.total));
+    if (table.rows < 1) throw new Error("counts table has no rows");
+    // 与界面其它读数交叉核对：「最终数出 N 颗」「图上标注的总数 N，当前合计 M」应与表格合计一致。
+    const finalCount = recognizedText.match(/最终数出\s*([\d,]+)\s*颗/);
+    if (finalCount && Number(finalCount[1].replace(/,/g, "")) !== total) throw new Error(`final count ${finalCount[1]} != table total ${total}`);
+    const current = recognizedText.match(/图上标注的总数\s*([\d,]+)[，,]\s*当前合计\s*([\d,]+)/);
+    if (current && Number(current[2].replace(/,/g, "")) !== total) throw new Error(`current total ${current[2]} != table total ${total}`);
+    // 抬头标注与合计是否一致：由界面「图上标注」核对 chip 给出，任何“不符”都视为失败。
+    const mism = await evaluate(`[...document.querySelectorAll('.pt-header-chips .chip')].map((c) => c.innerText).filter((t) => t.includes('不符'))`);
+    if (mism.length) throw new Error("header check mismatch: " + mism.join(" | "));
+    console.log("recognized total", total, `${colors} colors`, current ? `stated ${current[1]}` : "no stated total");
+    return recognizedText.match(/格内色号[^\n]*/)?.[0] ?? recognizedText.slice(0, 400);
+  });
+  // ---- 用量表回归：表尾“设为原值”不累加 / 行内 +1 再恢复 / 焦点与全表合计 ----
+  await step("counts table: footer set-to-same twice does not accumulate; row +1 then restore keeps focus and total", async () => {
+    const typeInto = async (selector, text) => {
+      const ok = await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.scrollIntoView({block:'center'}); el.focus(); el.select(); return document.activeElement === el; })()`);
+      if (!ok) throw new Error("cannot focus " + selector);
+      await send("Input.insertText", { text: String(text) });
+      await sleep(250);
+    };
+    const snapshot = () => evaluate(`(() => { const rows = {}; for (const i of document.querySelectorAll('.pt-counts tbody input[aria-label$=" 数量"]')) rows[i.getAttribute('aria-label').replace(/ 数量$/, '')] = i.value; const t = document.querySelector('.pt-counts tfoot .pt-evidence-total'); return { rows, total: Number((t?.querySelector('.sr-only')?.textContent ?? t?.innerText ?? '').replace(/[^\\d]/g, '')) }; })()`);
+    // 有“待核对”开关时用筛选（刚操作的行必须在筛选下保持可见）
+    const hasFilter = await evaluate(`!!document.querySelector('[aria-label="核对范围"] button')`);
+    if (hasFilter) {
+      await clickText("全部", '[aria-label="核对范围"] button');
+      await sleep(300);
+    }
+    const allBefore = await snapshot();
+    const filtered = await evaluate(`(() => { const b = [...document.querySelectorAll('[aria-label="核对范围"] button')].find((x) => x.innerText.trim().startsWith('待核对')); if (!b) return false; b.click(); return true; })()`);
+    await sleep(300);
+    const base = await snapshot();
+    const code = Object.keys(base.rows).find((c) => Number(base.rows[c]) > 0);
+    if (!code) throw new Error("no adopted colour row to test: " + JSON.stringify(base));
+    const n = Number(base.rows[code]);
+    const rowSel = `.pt-counts tbody input[aria-label="${code} 数量"]`;
+    if (!(base.total > 0)) throw new Error("no total before edit");
+    const note = () => evaluate(`document.querySelector('.pt-add + [role=status], .pt-counts [role=status]')?.innerText ?? ''`);
+    for (let k = 1; k <= 2; k++) {
+      await typeInto('input[aria-label="新增色号"]', code);
+      await typeInto('input[aria-label="新增数量"]', n);
+      await evaluate(`document.querySelector('.pt-add button[type=submit]').click()`);
+      await sleep(350);
+      const cur = await snapshot();
+      if (Number(cur.rows[code]) !== n) throw new Error(`footer set #${k}: ${code} ${n} -> ${cur.rows[code]} (accumulated?)`);
+      if (cur.total !== base.total) throw new Error(`footer set #${k}: total ${base.total} -> ${cur.total}`);
+      if (!/数量不变/.test(await note())) throw new Error(`footer set #${k}: notice is not "数量不变": ${await note()}`);
+    }
+    // 行内 +1，再恢复
+    await typeInto(rowSel, n + 1);
+    let cur = await snapshot();
+    const focusedUp = await evaluate(`document.activeElement?.getAttribute('aria-label')`);
+    if (Number(cur.rows[code]) !== n + 1 || cur.total !== base.total + 1) throw new Error(`row +1: ${code} ${cur.rows[code]}, total ${cur.total} (want ${n + 1}/${base.total + 1})`);
+    if (focusedUp !== `${code} 数量`) throw new Error("row input lost focus while editing: " + focusedUp);
+    await typeInto(rowSel, n);
+    cur = await snapshot();
+    const focusedBack = await evaluate(`document.activeElement?.getAttribute('aria-label')`);
+    if (Number(cur.rows[code]) !== n || cur.total !== base.total) throw new Error(`restore: ${code} ${cur.rows[code]}, total ${cur.total} (want ${n}/${base.total})`);
+    if (focusedBack !== `${code} 数量`) throw new Error("row input lost focus after restore: " + focusedBack);
+    await evaluate(`document.activeElement?.blur()`);
+    if (filtered) await clickText("全部", '[aria-label="核对范围"] button');
+    await sleep(300);
+    // 全表恢复：逐色数量与合计与编辑前完全一致（含未被筛选的行）
+    const after = await snapshot();
+    const keys = new Set([...Object.keys(allBefore.rows), ...Object.keys(after.rows)]);
+    for (const c of keys) {
+      if (allBefore.rows[c] !== after.rows[c]) throw new Error(`table not restored at ${c}: ${allBefore.rows[c]} -> ${after.rows[c]}`);
+    }
+    if (after.total !== base.total) throw new Error(`table total not restored: ${base.total} -> ${after.total}`);
+    return `${code}=${n}, total ${base.total}${filtered ? " (待核对 filter)" : ""}: footer set x2 stable, +1 -> ${n + 1}/${base.total + 1}, restored`;
   });
   // ---- 信任工具：色号高亮 / 复原预览 / 图上标注 ----
   await step("color highlight toggles on the analysis image", async () => {
@@ -372,13 +447,24 @@ try {
     const t = await evaluate(`document.querySelector('.pt-header')?.innerText ?? ''`);
     return t ? t.replace(/\n/g, " ") : "header not provided by engine (skipped)";
   });
-  await step("save recognized pattern", async () => {
-    await evaluate(`(() => { const f = document.querySelector('form'); const s = f.querySelector('[aria-pressed]') ; const btns=[...f.querySelectorAll('button[type=button]')]; const plan = btns.find(b => b.innerText.includes('计划拼')); plan?.click(); })()`);
-    await sleep(200);
-    await clickText("保存到图库", "button[type=submit]");
+  await step("save recognized pattern exactly once across two quick submits", async () => {
+    const recordCount = () => evaluate(`new Promise((resolve, reject) => {
+      const opened = indexedDB.open('pindou-hub');
+      opened.onerror = () => reject(opened.error);
+      opened.onsuccess = () => {
+        const db = opened.result;
+        const request = db.transaction('patterns').objectStore('patterns').count();
+        request.onsuccess = () => { db.close(); resolve(request.result); };
+        request.onerror = () => { db.close(); reject(request.error); };
+      };
+    })`);
+    const before = await recordCount();
+    await clickText("计划拼", "#recognize-save-form button");
+    await evaluate(`(() => { const form = document.getElementById('recognize-save-form'); form.requestSubmit(); form.requestSubmit(); })()`);
     await waitFor(`document.querySelector('.pt-save[data-success="true"]') || location.hash.startsWith("#/pattern/")`, 30000, "save success state");
     await waitFor(`location.hash.startsWith("#/pattern/")`, 60000, "pattern detail");
     await sleep(1200);
+    if (await recordCount() !== before + 1) throw new Error("Saving one chart created more or fewer than one record");
     await shot("05-pattern-detail");
     recognizedHash = await evaluate("location.hash");
     return recognizedHash;
@@ -578,29 +664,52 @@ try {
     return "open → closed (remembered) → open";
   });
   await step("make 4 overlapping phone screenshots (fake status/nav bars, JPEG) from the chart", async () => {
-    await freshRecognize();
-    await setFile(chartPath);
-    await waitFor(`(() => { const i = document.querySelector('.pt-stage img'); return i && i.naturalWidth > 100; })()`, 60000, "chart image shown");
-    const tiles = await evaluate(`new Promise(async (res) => {
-      const img = document.querySelector('.pt-stage img');
-      const W = 3200, H = Math.round(img.naturalHeight * W / img.naturalWidth);
-      const base = document.createElement('canvas'); base.width = W; base.height = H;
-      const bx = base.getContext('2d'); bx.imageSmoothingQuality = 'high'; bx.drawImage(img, 0, 0, W, H);
-      const cw = 1900, ch = 1700, xs = [0, W - cw], ys = [0, H - ch], out = [];
-      for (const y of ys) for (const x of xs) {
-        const c = document.createElement('canvas'); c.width = cw; c.height = ch + 130;
-        const g = c.getContext('2d');
-        g.fillStyle = '#111'; g.fillRect(0, 0, cw, 60); g.fillStyle = '#f2f2f2'; g.fillRect(0, 60, cw, 70);
-        g.fillStyle = '#eee'; g.font = '28px sans-serif'; g.fillText('9:41', 24, 40); g.fillRect(cw - 120, 22, 90, 18);
-        g.fillStyle = '#222'; g.font = '30px sans-serif'; g.fillText('< 拼豆图纸', 24, 108);
-        g.drawImage(base, x, y, cw, ch, 0, 130, cw, ch);
-        g.fillStyle = '#fafafa'; g.fillRect(0, 130 + ch - 0, cw, 0);
-        out.push(await new Promise((r) => c.toBlob((b) => { const f = new FileReader(); f.onload = () => r(String(f.result).split(',')[1]); f.readAsDataURL(b); }, 'image/jpeg', 0.8)));
-      }
-      res(out);
-    })`, 120000);
-    tiles.forEach((b64, i) => writeFileSync(tilePaths[i], Buffer.from(b64, "base64")));
-    return tiles.map((t) => Math.round(t.length * 0.75 / 1024) + " KB").join(", ");
+    // fixture 直接由 Node 读文件，作为 data URL 交给浏览器 decode，不依赖页面上 .pt-stage img（可能是占位/丢失）。
+    const src = readFileSync(chartPath);
+    const mime = /\.jpe?g$/i.test(chartPath) ? "image/jpeg" : /\.webp$/i.test(chartPath) ? "image/webp" : "image/png";
+    const result = await evaluate(`new Promise(async (res, rej) => {
+      try {
+        const bin = ${JSON.stringify(src.toString("base64"))};
+        const blob = await (await fetch('data:${mime};base64,' + bin)).blob();
+        const bmp = await createImageBitmap(blob);
+        const dims = { w: bmp.width, h: bmp.height };
+        if (dims.w < 400 || dims.h < 400) throw new Error('Chart fixture too small');
+        // 色彩统计：缩到 96px 宽采样，亮度标准差、不同颜色数、平均值
+        const stats = (srcCanvas, x, y, w, h) => {
+          const k = 96 / w, c = document.createElement('canvas'); c.width = 96; c.height = Math.max(8, Math.round(h * k));
+          const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(srcCanvas, x, y, w, h, 0, 0, c.width, c.height);
+          const d = g.getImageData(0, 0, c.width, c.height).data; let n = 0, sum = 0, sq = 0; const seen = new Set();
+          for (let i = 0; i < d.length; i += 4) { const l = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; sum += l; sq += l * l; n++; seen.add((d[i] >> 4) << 8 | (d[i + 1] >> 4) << 4 | d[i + 2] >> 4); }
+          const mean = sum / n; return { mean: +mean.toFixed(1), sd: +Math.sqrt(Math.max(0, sq / n - mean * mean)).toFixed(1), colors: seen.size };
+        };
+        const W = 3200, H = Math.round(bmp.height * W / bmp.width);
+        const base = document.createElement('canvas'); base.width = W; base.height = H;
+        const bx = base.getContext('2d'); bx.imageSmoothingQuality = 'high'; bx.drawImage(bmp, 0, 0, W, H);
+        bmp.close();
+        const srcStats = stats(base, 0, 0, W, H);
+        const cw = 1900, ch = 1700, xs = [0, W - cw], ys = [0, H - ch], out = [], tileStats = [];
+        for (const y of ys) for (const x of xs) {
+          const c = document.createElement('canvas'); c.width = cw; c.height = ch + 130;
+          const g = c.getContext('2d');
+          g.fillStyle = '#111'; g.fillRect(0, 0, cw, 60); g.fillStyle = '#f2f2f2'; g.fillRect(0, 60, cw, 70);
+          g.fillStyle = '#eee'; g.font = '28px sans-serif'; g.fillText('9:41', 24, 40); g.fillRect(cw - 120, 22, 90, 18);
+          g.fillStyle = '#222'; g.font = '30px sans-serif'; g.fillText('< 拼豆图纸', 24, 108);
+          g.drawImage(base, x, y, cw, ch, 0, 130, cw, ch);
+          const jb = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.8));
+          // JPEG 编码后再 decode 回来量内容区（排除顶部状态栏 130px），保证写盘的就是彩色内容
+          const back = await createImageBitmap(jb); const bc = document.createElement('canvas'); bc.width = back.width; bc.height = back.height; bc.getContext('2d').drawImage(back, 0, 0);
+          tileStats.push({ ...stats(bc, 0, 130, back.width, back.height - 130), w: back.width, h: back.height });
+          back.close();
+          out.push(await new Promise((r) => { const f = new FileReader(); f.onload = () => r(String(f.result).split(',')[1]); f.readAsDataURL(jb); }));
+        }
+        res({ out, srcStats, tileStats, dims });
+      } catch (e) { rej(e); }
+    })`, 180000);
+    const bad = (st) => !(st.sd > 20 && st.colors >= 8 && st.mean > 25 && st.mean < 245);
+    if (bad(result.srcStats)) throw new Error("source chart looks blank/black: " + JSON.stringify(result.srcStats));
+    result.tileStats.forEach((st, i) => { if (bad(st) || st.w !== 1900 || st.h !== 1830) throw new Error(`tile${i + 1} content blank/black or wrong size: ` + JSON.stringify(st)); });
+    result.out.forEach((b64, i) => writeFileSync(tilePaths[i], Buffer.from(b64, "base64")));
+    return `src ${result.dims.w}x${result.dims.h} sd ${result.srcStats.sd}/${result.srcStats.colors} colours; tiles ` + result.tileStats.map((t) => `${t.w}x${t.h} mean ${t.mean} sd ${t.sd}`).join("; ");
   });
   await step("multi-select in the drop area asks: 拼接 vs 批量导入", async () => {
     await freshRecognize();
@@ -1108,7 +1217,7 @@ try {
     await waitFor(`document.querySelector('textarea')`, 8000, "manual textarea");
     await evaluate(`(() => { const t = document.querySelector('textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'P1 30, R3 20, A4 50'); t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await sleep(200);
-    await clickText("解析并加入");
+    await clickText("解析并设置用量");
     await waitFor(`document.querySelector('[data-outside-hint]')`, 5000, "outside-kit hint");
     out.hint = await evaluate(`document.querySelector('[data-outside-hint]').innerText.slice(0, 12)`);
     await evaluate(`(() => { const i = document.querySelector('form input.input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '套装外测试'); i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
@@ -1214,7 +1323,11 @@ try {
     // 用量表：网格数出 735 格的黑色不能被图例的错读（75）顶掉
     const pageText = await evaluate(`document.querySelector('main').innerText`);
     out.recon = (pageText.match(/按总数核对读数\s*\n?[^\n]*/)?.[0] ?? "").replace(/\s+/g, " ").slice(0, 160);
-    out.total = (pageText.match(/合计 \d+ 色\s*([\d,]+)/)?.[1] ?? "");
+    out.total = await evaluate(`document.querySelector('.pt-counts tfoot .pt-evidence-total .sr-only')?.textContent ?? ""`);
+    // 默认可能只显示“待核对”行：先看全部，再按色号读（读数仍是同一张表）。
+    await evaluate(`[...document.querySelectorAll('[aria-label="核对范围"] button')].find((x) => x.innerText.trim().startsWith('全部'))?.click()`);
+    await sleep(300);
+    out.codes = await evaluate(`[...document.querySelectorAll('.pt-counts tbody input[aria-label$=" 数量"]')].map((i) => i.getAttribute('aria-label').replace(/ 数量$/, '') + '=' + i.value).join(',')`);
     out.h7 = await evaluate(`(() => { const row = [...document.querySelectorAll('main *')].find((el) => el.children.length >= 3 && /^\\s*H7\\b/.test(el.innerText) && el.querySelector('input')); return row ? row.querySelector('input').value : null; })()`);
     if (/735→75\b|155→1165/.test(pageText) || out.h7 !== "735") throw new Error("counts table wrong: " + JSON.stringify(out));
     out.h2On = await h2();

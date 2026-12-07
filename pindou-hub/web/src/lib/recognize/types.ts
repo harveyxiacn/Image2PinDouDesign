@@ -81,6 +81,8 @@ export type LegendItem = { code: string; count: number; source: string; /** 数�
 export type LegendReading = {
   /** Printed quantities cross-checked against independent sheet or grid evidence. */
   verifiedPrint?: boolean;
+  /** One-based position in the printed footer. Quantity was read but the colour code was illegible. */
+  unresolvedSlots?: Array<{ position: number; count: number }>;
   items: LegendItem[];
   counts: Counts;
   /** 图上写的总数（如“总计 2140”），读不到为 null */

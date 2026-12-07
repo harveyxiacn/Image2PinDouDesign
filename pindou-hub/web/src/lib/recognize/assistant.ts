@@ -307,6 +307,12 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
             const bottom = detectedGrid.y0 + detectedGrid.rows * detectedGrid.pitchY;
             const framed = await readFramedLegend(src, bottom, {colors: header.colors, total: header.total}, sig);
             if (framed) {
+              // Single-row labels can use separately segmented glyphs when the framed reader misses a code.
+              if (framed.unresolvedSlots?.length) {
+                const reread = await readTitleCheckedLegend(src, bottom, { colors: header.colors, total: header.total }, sig);
+                if (reread && framed.items.every(it => reread.counts[it.code] === it.count) &&
+                    framed.unresolvedSlots.every(s => reread.items[s.position - 1]?.count === s.count)) return reread;
+              }
               framedPrint = true;
               return framed;
             }
@@ -377,7 +383,8 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
       step("grid-origin", "核对标尺", "ok", "已用上下、左右标尺的相同刻度定位第一格");
     }
   }
-  const guessedLegend = !legend?.verifiedPrint && !explicitOtherPalette && legendCodesGuessed(legend);
+  const partialFooter = !!legend?.unresolvedSlots?.length;
+  const guessedLegend = !framedPrint && !legend?.verifiedPrint && !explicitOtherPalette && legendCodesGuessed(legend);
   const legendComplete = !!legend?.palette?.length && legend.palette.filter((p) => (p.count ?? 0) > 0).length >= 0.9 * legend.palette.length &&
     (!header?.colors || legend.items.length >= 0.9 * header.colors);
   const printedLegendTotal = legend?.statedTotal ?? (legendComplete ? sum(legend!.counts) : null);
@@ -388,7 +395,7 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
   let capacityBad = false;
   let reading: GridReading | null = null;
   if (grid) {
-    const legendCodes = legend && !guessedLegend ? legendCodeList(legend) : null;
+    const legendCodes = legend && !guessedLegend && !partialFooter ? legendCodeList(legend) : null;
     reading = readG(grid, {
       closedPalette: guessedLegend ? false : closedOf(legend),
       allowedCodes: allowedGrid,
@@ -439,7 +446,7 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
         const compact = legend as ChipLegendResult | null;
         const alternatives = compact?.compact ? compactLegendAlternatives(compact) : new Map<string, string[]>();
         const allowed = [...new Set([...existingCodes, ...[...alternatives.values()].flat()])].filter((code) => !hardKit || hardKit.has(code));
-        const canUseLegendCodes = allowed.length >= 2 && !(guessedLegend && preferredKit);
+        const canUseLegendCodes = !partialFooter && allowed.length >= 2 && !(guessedLegend && preferredKit);
         const cellOptions = guessedLegend && kit?.source === "header"
           ? { allowed: allowedGrid, templateVotes: true, orderedLegend: legend?.palette ? { palette: legend.palette, kit: hardKit, swatches: legendSwatches } : undefined }
           : legend && legend.items.length >= 3
@@ -453,7 +460,7 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
         }
         // 有可信图例（≥3 色）时，图例就是这张图的色号全集：格内 OCR 读出图例之外的色号（如把 “A1” 读成 “P11”）一律不采用，
         // 否则会把一整簇颜色改名，再被“补全图例”当成漏读色号重复计数。
-        if (legend && legend.items.length >= 3 && !guessedLegend) {
+        if (legend && legend.items.length >= 3 && !guessedLegend && !partialFooter) {
           for (const [id, code] of Object.entries(r.votes)) if (!allowed.includes(code)) delete r.votes[Number(id)];
         }
         if (guessedLegend && legend && r.ordered) {
@@ -485,7 +492,7 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
             allowedCodes: allowedGrid,
             preferredCodes: explicitOtherPalette ? null : preferredKit,
             treatBackgroundAsEmpty: options.treatBackgroundAsEmpty ?? true,
-            legendCodes: legend && !guessedLegend ? legendCodeList(legend) : null,
+            legendCodes: legend && !guessedLegend && !partialFooter ? legendCodeList(legend) : null,
             closedPalette: guessedLegend ? false : closedOf(legend),
             legendColors: guessedLegend ? null : legend?.colors ?? null,
             cellVotes: r.votes,
@@ -568,7 +575,7 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
   if (nearInfo && reading && (nearInfo.changed > 0 || nearInfo.glyphFailed)) {
     const ni: import("./glyph").NearInfo = nearInfo;
     const foundCodes = Object.keys(ni.found);
-    if (legend && !legend.verifiedPrint && foundCodes.length) {
+    if (legend && !framedPrint && !legend.verifiedPrint && foundCodes.length) {
       // 图例里某个近白色号在格子里一格也没有、而格子里按底色 / 字形稳定读出了图例里没有的近白色号：图例那个色号是 OCR 误读（H9 读成 H8）
       for (const x of foundCodes) {
         if (legend.counts[x] !== undefined || (reading.counts[x] ?? 0) < 12) continue;
@@ -603,7 +610,7 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
   }
 
   // OCR 数字常见混淆（3↔8、末尾多读一位等）：与网格统计差得远、但改一位后吻合的，采用改后的值
-  if (legend && !legend.verifiedPrint && reading) {
+  if (legend && !framedPrint && !legend.verifiedPrint && reading) {
     if (rulerRecovered && cellCodesRead && (legend as ChipLegendResult).compact) {
       const changed = refineSeparatedLegendPanels(src, reading, legend);
       if (changed) step("legend-panels", "核对分版格子", "ok", `按分隔留白和格子底色校正了 ${fmt(changed)} 格`);
@@ -652,7 +659,18 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
 
   // 只有色块色板、没读到几个数量的“图例”只用来限定色板，用量仍按网格统计
   const legendUsed = legend && legend.items.length >= 2 ? legend : null;
-  if (legendUsed?.verifiedPrint && reading) {
+  if (legendUsed?.unresolvedSlots?.length) {
+    counts = { ...legendUsed.counts };
+    method = "legend";
+    confidence = 0.6;
+    if (reading) {
+      for (const code of new Set([...Object.keys(counts), ...Object.keys(reading.counts)])) {
+        diff.push({ code, legend: counts[code] ?? 0, grid: reading.counts[code] ?? 0 });
+      }
+    }
+    const slots = legendUsed.unresolvedSlots.map(s => `第 ${s.position} 项（${fmt(s.count)} 颗）`).join("、");
+    step("unread-printed-codes", "页脚色号未读清", "warn", `页脚${slots}读到了数量，色号未读清。识别用量仅包含色号已读出的项目。`);
+  } else if (legendUsed?.verifiedPrint && reading) {
     counts = { ...legendUsed.counts };
     for (const code of new Set([...Object.keys(counts), ...Object.keys(reading.counts)])) {
       diff.push({ code, legend: counts[code] ?? 0, grid: reading.counts[code] ?? 0 });
@@ -806,7 +824,7 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
         total: header?.total ?? legend?.statedTotal ?? null,
         colors: header?.colors ?? null
       });
-      if (!legend?.verifiedPrint && recon.changed.length) {
+      if (!framedPrint && !legend?.verifiedPrint && recon.changed.length) {
         counts = recon.counts;
         step("reconcile", "按总数核对读数", "warn", recon.notes.join("；"));
       }
@@ -814,7 +832,7 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
   }
     // 抬头总数核对 / 色数核对
   if (header?.total && sum(counts) > 0) {
-    const ok = Math.abs(sum(counts) - header.total) / header.total <= 0.01;
+    const ok = partialFooter ? sum(counts) === header.total : Math.abs(sum(counts) - header.total) / header.total <= 0.01;
     step("header-check", "核对抬头总数", ok ? "ok" : "warn", ok
       ? `最终用量 ${fmt(sum(counts))} 颗，与抬头 ${fmt(header.total)} 颗一致`
       : `最终用量 ${fmt(sum(counts))} 颗，抬头写的是 ${fmt(header.total)} 颗，有出入`);
@@ -832,7 +850,7 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
     }
   }
   // 与下方图例逐色核对
-  const footer = ocrOn && !legend?.verifiedPrint && reading && !options.region
+  const footer = ocrOn && !framedPrint && !legend?.verifiedPrint && reading && !options.region
     ? reviewPrintedFooter(src, reading, counts, header?.total ?? legend?.statedTotal ?? null, legend?.counts ?? {})
     : null;
   if (footer) {
@@ -1051,7 +1069,7 @@ function reconcileCompactLegendCodes(legend: ChipLegendResult, reading: GridRead
 
 /** 色块基本找全了（≥ 3 个）时，格子只在图例色板里匹配。 */
 function closedOf(legend: LegendReading | null): boolean {
-  return !!legend?.palette && legend.palette.length >= 3;
+  return !legend?.unresolvedSlots?.length && !!legend?.palette && legend.palette.length >= 3;
 }
 
 export function trimRulersForTest(src: PixelSource, g: GridDetection) { const t0 = trimRulerBands(src, g); const t = trimRulers(src, t0.grid, true); return t.grid; }

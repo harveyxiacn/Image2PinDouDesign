@@ -63,8 +63,15 @@ describe("readFramedLegend", () => {
     expect(r!.counts[c0]).not.toBe(10);
   });
 
-  it("漏读一个色号 → null", async () => {
-    expect(await run([c0, c1, null, c3], ["10", "20", "30", "40"])).toBeNull();
+  it("保留漏读色号的位置与数量，已读色号和数量仍逐卡配对", async () => {
+    const r = await run([c0, c1, null, c3], ["10", "20", "30", "40"]);
+    expect(r?.verifiedPrint).toBe(false);
+    expect(r?.unresolvedSlots).toEqual([{ position: 3, count: 30 }]);
+    expect(r?.counts).toEqual({ [c0]: 10, [c1]: 20, [c3]: 40 });
+  });
+
+  it("缺数量时不会用标题总数反推", async () => {
+    expect(await run([c0, c1, c2, c3], ["10", "20", "", "40"])).toBeNull();
   });
 
   it("重复色号 → null", async () => {
