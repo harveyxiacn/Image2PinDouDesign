@@ -54,6 +54,8 @@ export default function ChartRecognition() {
       const source = await loadRecognitionPixels(file, 2400);
       const ocrSource = await loadRecognitionPixels(file, 5000);
       const { analyzePattern } = await import("../../pindou-hub/web/src/lib/recognize/assistant");
+      const { prepareOcr } = await import("../../pindou-hub/web/src/lib/recognize/ocr");
+      await prepareOcr(controller.signal);
       const next = await analyzePattern(source, {
         ocr: true,
         cellCodes: true,

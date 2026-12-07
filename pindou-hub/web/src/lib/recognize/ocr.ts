@@ -67,6 +67,15 @@ function makeWorker(slot: Slot): Promise<any> {
   return slot.p;
 }
 
+/** 等首个 worker 下载好语言包，再初始化其余 worker，避免网络耗时占用识别步骤的时限。 */
+export async function prepareOcr(signal: AbortSignal): Promise<void> {
+  for (const slot of slots) {
+    signal.throwIfAborted();
+    await makeWorker(slot);
+  }
+  signal.throwIfAborted();
+}
+
 async function acquire(): Promise<Slot> {
   for (;;) {
     const free = slots.find((x) => !x.busy);
