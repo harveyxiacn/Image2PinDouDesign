@@ -243,7 +243,7 @@ export default function PrintPattern({ id }: { id: string }) {
   const [boardSizeTouched, setTouched] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [zoom, setZoom] = useState(1);
-  const stageRef = useRef<HTMLDivElement>(null);
+  const pagesRef = useRef<HTMLDivElement>(null);
   const set = (patch: Partial<PrintOptions>) => setOpts((o) => { const n = { ...o, ...patch }; storeOpts({ paper: n.paper, orientation: n.orientation, style: n.style }); return n; });
 
   // 默认板大小：沿用拼装模式里选过的
@@ -289,7 +289,7 @@ export default function PrintPattern({ id }: { id: string }) {
   // 屏幕上把纸张缩到容器宽度（打印时不缩放）
   const page = pageMm(opts.paper, opts.orientation);
   useLayoutEffect(() => {
-    const el = stageRef.current;
+    const el = pagesRef.current;
     if (!el) return;
     const fit = () => setZoom(Math.min(1, Math.max(0.2, (el.clientWidth - 2) / (page.w * 3.7795))));
     fit();
@@ -399,8 +399,8 @@ export default function PrintPattern({ id }: { id: string }) {
         ) : null}
       </div>
 
-      <div className="pp-stage" ref={stageRef}>
-        <div className="pp-pages" style={{ ["--pw" as string]: `${page.w}mm`, ["--ph" as string]: `${page.h}mm`, ["--pz" as string]: zoom }}>
+      <div className="pp-stage">
+        <div className="pp-pages" ref={pagesRef} style={{ ["--pw" as string]: `${page.w}mm`, ["--ph" as string]: `${page.h}mm`, ["--pz" as string]: zoom }}>
           {opts.overview ? (
             <LazyPage force={printing} className="pp-page" data-print-page="overview">
               {() => <OverviewSheet name={pattern.name} matrix={matrix} width={width} height={height} plan={plan} opts={opts} symbols={symbols} legend={legend} />}
