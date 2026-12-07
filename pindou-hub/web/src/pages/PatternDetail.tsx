@@ -13,6 +13,9 @@ import DetailTable from "../components/pattern/DetailTable";
 import CountsEditor from "../components/pattern/CountsEditor";
 import CountSortToggle, { type CountSort } from "../components/pattern/CountSortToggle";
 import { cleanCounts } from "../components/pattern/save";
+import LegendCorrectionEditor from "../components/pattern/LegendCorrectionEditor";
+import { legendCorrectionReasons, setLegendCorrection, undoAllLegendCorrections, undoLegendCorrection, type LegendCorrections } from "../lib/recognize/legendCorrection";
+import { savedLegendSnapshot, selectSavedReviewRows } from "../lib/recognize/reviewEvidence";
 import { matrixOf } from "../lib/matrix";
 import { getHighResolutionCellSize, renderDesignToBlob } from "@engine/rendering";
 import { previewCellSize } from "../lib/generate";
@@ -63,6 +66,8 @@ export default function PatternDetail({ id }: { id: string }) {
   const [focus, setFocus] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [editing, setEditing] = useState<Counts | null>(null);
+  /** 编辑用量时的暂存图例校正；取消前绝不落盘。 */
+  const [editingCorrections, setEditingCorrections] = useState<LegendCorrections | null>(null);
   const [sortBy, setSortBy] = useState<CountSort>("code");
   const [confirm, setConfirm] = useState(false);
   const [deleteAsk, setDeleteAsk] = useState(false);
@@ -127,6 +132,48 @@ export default function PatternDetail({ id }: { id: string }) {
     : reviewedCodes;
   const discrepancy = (code: string) => Math.abs((review?.counts[code] ?? 0) - (review?.recognitionCounts[code] ?? 0));
   reviewCodes.sort((a, b) => discrepancy(b) - discrepancy(a) || compareCodes(a, b));
+  const canCorrectSavedLegend = pattern.kind === "recognized" && !pattern.stockRecolor;
+  // 早期记录只存了 correction.ocr。把这条真正读过的值合成只读快照，
+  // 这样撤回校正后仍能看见原读数；从未读到的色号仍是“未读到”。
+  const savedLegend = savedLegendSnapshot(pattern.recognitionLegend, pattern.legendCorrections);
+  const savedEvidenceParts = [
+    savedLegend ? "原图图例" : null,
+    pattern.recognitionGrid ? "逐格网格" : null,
+    pattern.recognitionCounts ? "原色采用量" : null
+  ].filter((part): part is string => !!part);
+  const savedEvidenceHint = savedEvidenceParts.length
+    ? `这张图纸保存了${savedEvidenceParts.join("、")}；它们不会被这次编辑或格子修改覆盖。${savedEvidenceParts.length < 3 ? `未保存的${[!savedLegend && "图例", !pattern.recognitionGrid && "网格", !pattern.recognitionCounts && "原色采用量"].filter(Boolean).join("、")}会显示“未读到”。` : ""}`
+    : "这是一张旧图，未保留原图的图例、网格或原色采用读数；不能把现在手填的数量当成 OCR，缺失项会显示“未读到”。";
+  const savedEvidenceRows = editing && canCorrectSavedLegend ? selectSavedReviewRows(editing, {
+    legend: savedLegend,
+    grid: pattern.recognitionGrid,
+    baseline: pattern.recognitionCounts,
+    verifiedPrint: pattern.recognitionLegendVerified,
+    corrections: editingCorrections ?? {}
+  }) : undefined;
+
+  const startUsageEdit = () => {
+    setEditing({ ...pattern.counts });
+    setEditingCorrections({ ...pattern.legendCorrections });
+  };
+  const cancelUsageEdit = () => { setEditing(null); setEditingCorrections(null); };
+  const saveUsageEdit = async () => {
+    if (!editing) return;
+    const corrections = editingCorrections ?? {};
+    const keptReasons = (pattern.reviewReasons ?? []).filter((reason) => !reason.startsWith("人工校正图例："));
+    const reviewReasons = [...legendCorrectionReasons(corrections), ...keptReasons];
+    await save({
+      counts: cleanCounts(editing),
+      // 用量编辑绝不能改写 recognition* 原图证据，也不会写库存流水。
+      // 老记录若仅在 correction.ocr 留下读数，这次保存把它冻结为正式快照；
+      // 之后撤回 correction / 刷新页面仍能看见真正读过的原图例。
+      recognitionLegend: savedLegend ? { ...savedLegend } : undefined,
+      legendCorrections: Object.keys(corrections).length ? corrections : undefined,
+      reviewReasons: reviewReasons.length ? reviewReasons : undefined
+    });
+    cancelUsageEdit();
+    toast("用量已更新");
+  };
 
   const startBuild = () => {
     if (pattern.status === "idea" || pattern.status === "planned") void save({ status: "making" });
@@ -366,13 +413,31 @@ export default function PatternDetail({ id }: { id: string }) {
               <h3>用量与库存</h3>
               {editing ? (
                 <div className="row">
-                  <button className="btn btn-sm btn-ghost" onClick={() => setEditing(null)}>取消</button>
-                  <button className="btn btn-sm btn-primary" onClick={async () => { await save({ counts: cleanCounts(editing), confidence: 1 }); setEditing(null); toast("用量已更新"); }}>保存</button>
+                  <button className="btn btn-sm btn-ghost" onClick={cancelUsageEdit}>取消</button>
+                  <button className="btn btn-sm btn-primary" onClick={() => void saveUsageEdit()}>保存</button>
                 </div>
-              ) : <button className="btn btn-sm" onClick={() => setEditing({ ...pattern.counts })}><Icon name="edit" />编辑用量</button>}
+              ) : <button className="btn btn-sm" onClick={startUsageEdit}><Icon name="edit" />编辑用量</button>}
             </div>
             <CountSortToggle value={sortBy} onChange={setSortBy} />
-            {editing ? <CountsEditor counts={editing} sortBy={sortBy} onChange={setEditing} /> : <DetailTable counts={editingCells && liveCounts ? liveCounts : pattern.counts} copies={copies} stock={stock} inventoryReady={inventoryReady} focusCode={focus} sortBy={sortBy} onPick={(c) => setFocus((f) => (f === c ? null : c))} />}
+            {editing ? <>
+              {canCorrectSavedLegend && savedEvidenceRows ? <>
+                <p className="meta pd-legend-snapshot" data-original-legend>{savedEvidenceHint}</p>
+                <LegendCorrectionEditor rows={savedEvidenceRows} corrections={editingCorrections ?? {}}
+                  onSet={(code, value, ocr) => {
+                    const next = setLegendCorrection(editing, editingCorrections ?? {}, code, value, ocr);
+                    setEditing(next.counts); setEditingCorrections(next.corrections);
+                  }}
+                  onUndo={(code) => {
+                    const next = undoLegendCorrection(editing, editingCorrections ?? {}, code);
+                    setEditing(next.counts); setEditingCorrections(next.corrections);
+                  }}
+                  onUndoAll={() => {
+                    const next = undoAllLegendCorrections(editing, editingCorrections ?? {});
+                    setEditing(next.counts); setEditingCorrections(next.corrections);
+                  }} />
+              </> : pattern.kind === "recognized" && pattern.stockRecolor ? <p className="notice" data-original-legend-locked>这张图纸已按库存/套装换色；当前数量是替代色，不能与原图图例混用。请先恢复原色，再校正原图例。</p> : null}
+              <CountsEditor counts={editing} sortBy={sortBy} onChange={setEditing} evidenceRows={savedEvidenceRows} />
+            </> : <DetailTable counts={editingCells && liveCounts ? liveCounts : pattern.counts} copies={copies} stock={stock} inventoryReady={inventoryReady} focusCode={focus} sortBy={sortBy} onPick={(c) => setFocus((f) => (f === c ? null : c))} />}
           </div>
 
           <ShortageSwapEntry pattern={pattern} inventoryReady={inventoryReady} />

@@ -35,6 +35,17 @@ export type Pattern = {
   verifiedAt?: number;
   /** 识别时图例 / 图上标注的总颗数（保存时记下，快速核对用它和实际用量比；旧图纸没有）。 */
   statedTotal?: number;
+  /**
+   * 保存时冻结的识别证据。它们永远是原图的读数，不能由“编辑用量”、矩阵编辑或库存换色改写：
+   * - recognitionLegend：OCR 从原图图例读到的每色数量；缺键即当时未读到。
+   * - recognitionGrid：原图网格逐格计数；没有网格时整个字段缺省。
+   * - recognitionCounts：识别器当时采用的原色用量，用于标出后来手工改动。
+   * 老图没有这些字段时，界面必须显示“未读到”，而不是把当前手填数当作 OCR。
+   */
+  recognitionLegend?: Counts;
+  recognitionGrid?: Counts;
+  recognitionCounts?: Counts;
+  recognitionLegendVerified?: boolean;
   /** 保存时记录自动检查给出的疑点，便于之后回看。 */
   reviewReasons?: string[];
   /** 人工校正过的图例数量（含原 OCR 和校正前采用值）；旧记录缺省即可。 */

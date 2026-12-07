@@ -159,3 +159,52 @@ export function selectResultReviewRows(counts: Counts, result: AnalyzeResult, co
     corrections
   });
 }
+
+/**
+ * Rebuilds the review table for a pattern already saved in the gallery.
+ *
+ * Unlike `selectResultReviewRows`, this function deliberately accepts only the
+ * frozen recognition snapshot saved with the pattern. In particular, it never
+ * infers a printed legend from the current usage: a hand-edited old pattern
+ * must continue to say “未读到”, not quietly acquire OCR evidence.
+ */
+export function selectSavedReviewRows(counts: Counts, saved: {
+  legend?: Counts;
+  grid?: Counts;
+  baseline?: Counts;
+  verifiedPrint?: boolean;
+  corrections?: LegendCorrections;
+}): ReviewEvidenceRow[] {
+  const legendCounts = saved.legend ?? {};
+  const gridCounts = saved.grid ?? {};
+  const gridAvailable = saved.grid !== undefined;
+  const baseline = saved.baseline ?? counts;
+  const codes = new Set([
+    ...Object.keys(counts), ...Object.keys(baseline), ...Object.keys(legendCounts), ...Object.keys(gridCounts), ...Object.keys(saved.corrections ?? {})
+  ]);
+  const checks: Check[] = [...codes].map((code) => {
+    const legend = hasOwn(legendCounts, code) ? legendCounts[code] : null;
+    const read = hasOwn(gridCounts, code) ? gridCounts[code] : 0;
+    return { code, legend, read, status: statusFor(legend, read) };
+  });
+  return buildRows(counts, checks, {
+    gridAvailable,
+    gridEvidenceCodes: gridAvailable ? codes : [],
+    baselineCounts: baseline,
+    verifiedPrint: saved.verifiedPrint,
+    corrections: saved.corrections
+  });
+}
+
+/**
+ * Older records may have an OCR reading only inside a saved correction. Promote
+ * those readings into the persistent snapshot before removing that correction.
+ * Explicit snapshots always win, and `ocr: null` is intentionally not invented.
+ */
+export function savedLegendSnapshot(legend: Counts | undefined, corrections: LegendCorrections | undefined): Counts | undefined {
+  const legacy = Object.fromEntries(Object.entries(corrections ?? {})
+    .filter(([, correction]) => correction.ocr !== null)
+    .map(([code, correction]) => [code, correction.ocr!])) as Counts;
+  const merged = { ...legacy, ...(legend ?? {}) };
+  return Object.keys(merged).length ? merged : undefined;
+}

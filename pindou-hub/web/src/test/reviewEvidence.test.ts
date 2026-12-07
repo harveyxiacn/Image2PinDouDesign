@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { selectResultReviewRows, selectReviewRows } from "../lib/recognize/reviewEvidence";
+import { savedLegendSnapshot, selectResultReviewRows, selectReviewRows, selectSavedReviewRows } from "../lib/recognize/reviewEvidence";
 import type { AnalyzeResult } from "../lib/recognize/types";
 
 type Check = NonNullable<AnalyzeResult["checks"]>[number];
@@ -96,4 +96,29 @@ it("keeps a removed adopted colour visible when there was no legend or grid for 
   expect(selectResultReviewRows({}, result)).toMatchObject([
     { code: "A3", count: 0, manualChanged: true, adoptedFrom: "未采用", grid: null, legend: null }
   ]);
+});
+
+it("saved-pattern evidence survives edit/cancel/reopen and correction undo without turning hand counts into OCR", async () => {
+  const { setLegendCorrection, undoLegendCorrection } = await import("../lib/recognize/legendCorrection");
+  const snapshot = { legend: { A1: 6 }, grid: { A1: 6, B2: 5 }, baseline: { A1: 6, B2: 5 } };
+  const corrected = setLegendCorrection({ A1: 6, B2: 5 }, {}, "A1", 12, 6);
+  expect(selectSavedReviewRows(corrected.counts, { ...snapshot, corrections: corrected.corrections }).find((r) => r.code === "A1"))
+    .toMatchObject({ legend: 12, grid: 6, correction: { value: 12, ocr: 6 }, adoptedFrom: "人工图例" });
+  // “取消”只丢弃编辑中的 correction state；持久化快照没有被污染。
+  const afterCancel = selectSavedReviewRows({ A1: 6, B2: 5 }, snapshot).find((r) => r.code === "A1")!;
+  expect(afterCancel).toMatchObject({ legend: 6, grid: 6 });
+  expect(afterCancel.correction).toBeUndefined();
+  const undone = undoLegendCorrection(corrected.counts, corrected.corrections, "A1");
+  const afterUndo = selectSavedReviewRows(undone.counts, { ...snapshot, corrections: undone.corrections }).find((r) => r.code === "A1")!;
+  expect(afterUndo).toMatchObject({ legend: 6, grid: 6 });
+  expect(afterUndo.correction).toBeUndefined();
+  // 旧记录只在 correction.ocr 中保存过读数：第一次详情保存会冻结快照，
+  // 后面即使撤回 correction，刷新也仍能展示原图例 6。
+  const legacySnapshot = savedLegendSnapshot(undefined, corrected.corrections);
+  expect(legacySnapshot).toEqual({ A1: 6 });
+  expect(selectSavedReviewRows(undone.counts, { legend: legacySnapshot, grid: snapshot.grid, baseline: snapshot.baseline }).find((r) => r.code === "A1"))
+    .toMatchObject({ legend: 6, grid: 6 });
+  // 老图没有快照时，当前手填数绝不可伪装成 OCR 图例。
+  expect(selectSavedReviewRows({ A3: 13 }, {}).find((r) => r.code === "A3"))
+    .toMatchObject({ legend: null, grid: null });
 });
