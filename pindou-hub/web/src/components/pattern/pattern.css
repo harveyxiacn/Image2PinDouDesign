@@ -179,7 +179,40 @@
 
 /* 与图例用量核对的小标签 */
 .pt-check-chip { margin-left: 6px; white-space: nowrap; }
+.pt-evidence-reason { display: inline-block; margin-left: 6px; color: var(--ink-2); font-size: var(--t-small); }
 /* 拼豆图工具条：显示色号开关靠右，触控目标 ≥ 40px */
 .pt-codes-toggle { margin-left: auto; min-height: 40px; }
 .pt-matrix-tools .btn { min-height: 40px; min-width: 40px; }
 .pt-sort-bar { padding: 8px 12px; }
+.pt-count-controls { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--rule-soft); }
+.pt-count-controls .pt-sort-bar { margin-left: auto; }
+@media (max-width: 560px) {
+  .pt-count-controls { align-items: stretch; flex-direction: column; gap: 0; }
+  .pt-count-controls .pt-sort-bar { margin-left: 0; border-top: 1px solid var(--rule-soft); }
+}
+/* 识别结果的证据列在窄手机上改为逐项卡片。普通手工用量表继续使用原本的横向表格。 */
+@media (max-width: 400px) {
+  .pt-counts[data-review-table="true"] .table-wrap { overflow: visible; }
+  .pt-counts[data-review-table="true"] .table,
+  .pt-counts[data-review-table="true"] .table tbody,
+  .pt-counts[data-review-table="true"] .table tfoot { display: block; width: 100%; min-width: 0; }
+  .pt-counts[data-review-table="true"] .table thead { display: none; }
+  .pt-counts[data-review-table="true"] .table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 10px 12px; border-bottom: 1px solid var(--rule-soft); }
+  .pt-counts[data-review-table="true"] .table tbody td { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 2px 0; border: 0; text-align: left; }
+  .pt-counts[data-review-table="true"] .table tbody tr:hover td { background: transparent; }
+  .pt-counts[data-review-table="true"] .pt-evidence-code { grid-column: 1 / -1; flex-wrap: wrap; max-width: 100%; font-weight: 600; }
+  .pt-counts[data-review-table="true"] .pt-evidence-reason { display: block; flex-basis: 100%; width: 100%; min-width: 0; margin: 4px 0 0; overflow-wrap: anywhere; font-weight: 400; }
+  .pt-counts[data-review-table="true"] .pt-evidence-legend,
+  .pt-counts[data-review-table="true"] .pt-evidence-grid,
+  .pt-counts[data-review-table="true"] .pt-evidence-source { grid-column: 1 / -1; color: var(--ink-2); font-size: var(--t-small); }
+  .pt-counts[data-review-table="true"] .pt-evidence-legend::before { content: "图例"; }
+  .pt-counts[data-review-table="true"] .pt-evidence-grid::before { content: "网格"; }
+  .pt-counts[data-review-table="true"] .pt-evidence-source::before { content: "采用"; }
+  .pt-counts[data-review-table="true"] .pt-evidence-count { grid-column: 1; font-weight: 600; }
+  .pt-counts[data-review-table="true"] .pt-evidence-count::before { content: "最终数量"; color: var(--ink-2); font-size: var(--t-small); font-weight: 400; }
+  .pt-counts[data-review-table="true"] .pt-evidence-action { grid-column: 2; grid-row: auto; }
+  .pt-counts[data-review-table="true"] .table tfoot tr { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; }
+  .pt-counts[data-review-table="true"] .table tfoot td { display: none; border: 0; padding: 0; }
+  .pt-counts[data-review-table="true"] .table tfoot td:first-child,
+  .pt-counts[data-review-table="true"] .table tfoot .pt-evidence-total { display: block; }
+}

@@ -22,6 +22,8 @@ import EnhanceCard, { loadHdMode, saveHdMode, type EnhState, type HdMode } from 
 import AssistantTimeline from "./AssistantTimeline";
 import CountsEditor, { type CheckMap, type DiffMap } from "./CountsEditor";
 import CountSortToggle from "./CountSortToggle";
+import ReviewFilter from "../../../../../src/components/ReviewFilter";
+import { selectResultReviewRows } from "../../lib/recognize/reviewEvidence";
 import SaveForm, { type SaveValues } from "./SaveForm";
 import MatrixView, { type MatrixTool } from "./MatrixView";
 import PerspectiveModal from "./PerspectiveModal";
@@ -117,6 +119,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
   const result = useMemo(() => (rawResult ? setWhiteRing(rawResult, ringOn) : null), [rawResult, ringOn]);
   const [counts, setCounts] = useState<Counts>({});
   const [sortBy, setSortBy] = useState<"code" | "quantity">("code");
+  const [onlyReview, setOnlyReview] = useState(false);
   const [error, setError] = useState("");
   const [aiOn, setAiOn] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
@@ -331,6 +334,15 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
     if (!result?.checks?.length || !result.checks.some((c) => c.legend !== null)) return null;
     return Object.fromEntries(result.checks.map((c) => [c.code, { status: c.status, delta: Math.abs((c.legend ?? 0) - c.read), legend: c.legend, read: c.read, source: c.source }]));
   }, [result]);
+  const reviewRows = useMemo(() => result ? selectResultReviewRows(counts, result) : [], [counts, result]);
+  const reviewCount = reviewRows.filter((row) => row.needsReview).length;
+  // 新图纸有疑点时优先呈现待核对项。用户之后切换或修改数量，当前筛选不会被强行改写。
+  useEffect(() => {
+    const initialRows = rawResult ? selectResultReviewRows(rawResult.counts, rawResult) : [];
+    setOnlyReview(initialRows.some((row) => row.needsReview));
+  }, [rawResult]);
+  // 当手工修改已消除全部疑点，仍保留完整用量表，避免出现没有行的筛选结果。
+  const shownReviewRows = onlyReview && reviewCount > 0 ? reviewRows.filter((row) => row.needsReview) : reviewRows;
   // 一键清除非图例杂色（典型场景：空白底上的作者水印/文字被识别成图例里压根没有的色号）。
   // 必须和其余 hook 一起放在“没选图”的提前 return 之前：选图前后 hook 数量要一致。
   const nonLegendCodes = useMemo(() => {
@@ -788,8 +800,12 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
             {cap ? <p className="meta" style={{ padding: "8px 12px 0" }}>网格 {cap.cols}×{cap.rows}，最多 {fmt(cap.capacity)} 格；最终数出 <b className="num">{fmt(cap.total)}</b> 颗。</p> : null}
             {result.legend?.statedTotal != null ? <p className="meta" style={{ padding: "8px 12px 0" }}>图上标注的总数 {fmt(result.legend.statedTotal)}，当前合计 <DiffNumber value={totalOf(counts)} /></p> : null}
             {matrix ? <p className="meta" style={{ padding: "8px 12px 0" }}>{editing ? "点一个色号选为“原色”，再用上方整色按钮替换或删除；数量随格子改动增减。" : "点一个色号，图上只亮出它的格子。"}</p> : null}
-            <CountSortToggle value={sortBy} onChange={setSortBy} />
-            <CountsEditor counts={counts} sortBy={sortBy} onChange={setCounts} diff={diff} checks={codeChecks} stagger readOnly={editing}
+            <div className="pt-count-controls">
+              <ReviewFilter onlyReview={onlyReview} onChange={setOnlyReview} reviewCount={reviewCount} total={reviewRows.length} />
+              <CountSortToggle value={sortBy} onChange={setSortBy} />
+            </div>
+            <CountsEditor counts={counts} sortBy={sortBy} onChange={setCounts} diff={diff} checks={codeChecks} evidenceRows={reviewRows}
+              visibleCodes={shownReviewRows.map((row) => row.code)} stagger readOnly={editing}
               focusCode={editing ? sourceCode : focus} onPick={matrix ? (editing ? selectSource : pick) : undefined} />
           </div>
         ) : running ? <div className="panel empty pegboard"><h3>豆探正在分析…</h3><p>步骤会实时显示在左侧</p></div> : null}

@@ -1,0 +1,66 @@
+import { expect, it } from "vitest";
+import { selectResultReviewRows, selectReviewRows } from "../lib/recognize/reviewEvidence";
+import type { AnalyzeResult } from "../lib/recognize/types";
+
+type Check = NonNullable<AnalyzeResult["checks"]>[number];
+
+it("keeps every evidence colour and preserves zero quantities", () => {
+  const checks: Check[] = [
+    { code: "A10", legend: 0, read: 0, status: "ok" },
+    { code: "A2", legend: 25, read: 21, status: "short", source: "legend", confidence: .85, uncertain: false },
+    { code: "A3", legend: null, read: 6, status: "no-legend" },
+    { code: "B1", legend: 8, read: 8, status: "ok" },
+    { code: "F1", legend: 2, read: 9, status: "over", source: "cell", confidence: .98, uncertain: false },
+    { code: "M12", legend: 7, read: 7, status: "ok", uncertain: true }
+  ];
+  const rows = selectReviewRows({ A2: 21, A10: 0, B1: 8, H2: 0 }, checks, true);
+  expect(rows.map((row) => row.code)).toEqual(["A2", "A3", "A10", "B1", "F1", "H2", "M12"]);
+  expect(rows.find((row) => row.code === "A10")).toMatchObject({ count: 0, legend: 0, grid: 0, delta: 0, adoptedFrom: "两者一致", needsReview: false });
+  expect(rows.find((row) => row.code === "A3")).toMatchObject({ count: 0, legend: null, grid: 6, delta: null, needsReview: true });
+  expect(rows.find((row) => row.code === "H2")).toMatchObject({ count: 0, legend: null, grid: null, needsReview: true });
+});
+
+it("retains every printed/grid conflict for review, including trusted printed quantities", () => {
+  const checks: Check[] = [
+    { code: "A1", legend: 30, read: 20, status: "short", source: "legend", confidence: .85, uncertain: false },
+    { code: "A2", legend: 30, read: 20, status: "short", source: "legend", confidence: .79, uncertain: false },
+    { code: "A3", legend: 30, read: 20, status: "short", source: "legend", confidence: .95, uncertain: true }
+  ];
+  const rows = selectReviewRows({ A1: 30, A2: 30, A3: 30 }, checks, true);
+  expect(rows.map((row) => [row.code, row.needsReview])).toEqual([["A1", true], ["A2", true], ["A3", true]]);
+});
+
+it("does not present final-count fallbacks as grid evidence", () => {
+  const rows = selectReviewRows({ A1: 12, A2: 9 }, [
+    { code: "A1", legend: 12, read: 12, status: "ok" },
+    { code: "A2", legend: 10, read: 9, status: "ok" }
+  ]);
+  expect(rows).toEqual(expect.arrayContaining([
+    expect.objectContaining({ code: "A1", count: 12, legend: 12, grid: null, needsReview: true }),
+    expect.objectContaining({ code: "A2", count: 9, legend: 10, grid: null, needsReview: true })
+  ]));
+});
+
+it("prioritizes a verified-print/grid conflict over an uncertain grid reading", () => {
+  const result = {
+    counts: { A1: 10, A2: 7, F15: 7404, A4: 4, A5: 8, H2: 0 },
+    checks: [{ code: "F15", legend: 7404, read: 7325, status: "short", uncertain: true }],
+    legend: {
+      verifiedPrint: true,
+      counts: { A1: 10, A2: 7, F15: 7404, A4: 4, A5: 9, A6: 9 },
+      items: [{ code: "A2", count: 7, source: "OCR", alts: [1] }],
+      palette: [{ code: "A1", count: 10, rgb: { r: 1, g: 1, b: 1 }, guessed: true }],
+      statedTotal: null, rawText: ""
+    },
+    grid: { counts: { A1: 8, A2: 7, F15: 7325, A4: 4, A5: 7, A6: 7 } },
+    diff: [], steps: [], method: "legend+grid", confidence: .8, source: { width: 1, height: 1 }
+  } as unknown as AnalyzeResult;
+  const rows = selectResultReviewRows({ A1: 9, A2: 7, F15: 7404, A4: 5, A5: 8, H2: 0 }, result);
+  expect(rows.find((row) => row.code === "A1")).toMatchObject({ delta: -2, manualChanged: true, adoptedFrom: "手工", reason: "色号按色块推测", needsReview: true });
+  expect(rows.find((row) => row.code === "A2")).toMatchObject({ adoptedFrom: "两者一致", reason: "印刷数量存在备选读法", needsReview: true });
+  expect(rows.find((row) => row.code === "F15")).toMatchObject({ count: 7404, legend: 7404, grid: 7325, delta: -79, adoptedFrom: "印刷已核实", reason: "印刷已核实，仍需核对网格", needsReview: true });
+  expect(rows.find((row) => row.code === "A4")).toMatchObject({ manualChanged: true, adoptedFrom: "手工", reason: "手工数量与识别证据不同", needsReview: true });
+  expect(rows.find((row) => row.code === "A5")).toMatchObject({ adoptedFrom: "待确认", needsReview: true });
+  expect(rows.find((row) => row.code === "A6")).toMatchObject({ count: 0, adoptedFrom: "未采用", needsReview: true });
+  expect(rows.find((row) => row.code === "H2")).toMatchObject({ adoptedFrom: "待确认", needsReview: true });
+});

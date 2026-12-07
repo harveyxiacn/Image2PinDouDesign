@@ -1,0 +1,4 @@
+.bead-review-filter { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 3px; border: 1px solid var(--line, #d9d3c7); border-radius: 9px; }
+.bead-review-filter button { padding: 6px 10px; min-height: 34px; border: 0; border-radius: 6px; font: inherit; color: inherit; background: transparent; cursor: pointer; }
+.bead-review-filter button[aria-pressed="true"] { background: var(--ink, #28231e); color: white; }
+.bead-review-filter button:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
