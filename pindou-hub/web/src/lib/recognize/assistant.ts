@@ -8,10 +8,14 @@ import { detectWhiteRing, setWhiteRing } from "../whiteRing";
 import { refineLattice } from "./lattice";
 import { trimRulerBands } from "./ruler";
 import { checkCellFills } from "./cellFillCheck";
-import { applyCellReview } from "./applyCellReview";
+import { applyCellReview, commitCellMatrix } from "./applyCellReview";
+import { reviewCaptionedGrid } from "./captionedGrid";
+import { reviewTintedPaperGrid } from "./tintedPaperGrid";
 import { reviewLightCells } from "./lightCellReview";
 import { reviewPrintedCells } from "./printedCellReview";
+import { reviewCellGlyphs } from "./cellGlyphReview";
 import { extendGridToRulers, hasMatchingGridRulers } from "./rulerGeometry";
+import { gridFromSparseRulers } from "./sparseRulers";
 import { assignBelowBands, cellCodeCandidates, chipStack, findChips, findStatedTotal, hasNonMardBrand, parseChipTexts, parseHeaderText, parseLegendWords } from "./legend";
 import type { HeaderInfo } from "./legend";
 import { verifyBelowDigits } from "./belowDigitEvidence";
@@ -22,6 +26,7 @@ import { readCompactFieldHeader } from "./compactFieldHeader";
 import { hasDenseSideLegend, readDenseSideLegend } from "./historicalLegend";
 import { hasIncompleteRoundedLegend, preserveRoundedLegendCounts } from "./rulerSwatchLegend";
 import { readFramedLegend } from "./framedLegend";
+import { reviewFramedGrid } from "./framedGrid";
 import { readTitleQuantities, readTitleCheckedLegend } from "./titleCheckedLegend";
 import { locateMard221Footer, readMard221Footer } from "./mard221Footer";
 import { footerCellEvidence } from "./footerCellEvidence";
@@ -264,6 +269,11 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
     const candidate = { ...grid, cols: header.cols, rows: header.rows };
     if (hasMatchingGridRulers(src, candidate)) grid = candidate;
   }
+  const sparseRulers = !hasHint && !header && !options.region && grid ? gridFromSparseRulers(src, grid) : null;
+  if (sparseRulers) {
+    grid = sparseRulers;
+    step("sparse-rulers", "核对四边坐标", "ok", `按四边重复的坐标确定 ${grid.cols}×${grid.rows} 格`);
+  }
   if (grid) {
     const forced = options.forceCols || options.forceRows ? "（已按手动行列调整）" : "";
     const hdr = header?.cols && header.rows
@@ -366,7 +376,7 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
     const plausible = !!r0 && (rf > 1 || !!grid?.faint || strongLattice || r0.inkChart || (r0.flatFrac ?? 0) >= 0.55 && (r0.clusters?.length ?? 999) <= 150);
     // 只有 1–2 个“色号 + 数字”的零散文字（插画里的字、水印）不足以证明是图纸：没网格、没抬头时，图例至少要 3 色。
     const legendEvidence = !!legend && (!!grid || legend.items.length >= 3);
-    const chartLike = !!header || legendEvidence || options.forceCols || options.forceRows || (grid && (r0 ? plausible : true));
+    const chartLike = !!header || !!sparseRulers || legendEvidence || options.forceCols || options.forceRows || (grid && (r0 ? plausible : true));
     if (!chartLike) {
       const reason = "没有找到规则网格，也没有图例或抬头——这更像一张普通图片，可以用“生成图纸”把它转成拼豆图";
       step("chart", "判断是否图纸", "fail", reason);
@@ -376,10 +386,16 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
 
   // 图例色块的色号多半是按颜色猜的（文字没读出）：猜出来的色号不能当“封闭色板”，格子里印的色号才是依据；读完格内色号再回头给图例改名
   const explicitOtherPalette = headerNonMard || (!header?.kit && hasNonMardBrand(legend?.rawText ?? ""));
-  if (framedPrint && grid && !options.forceCols && !options.forceRows && !hasMatchingGridRulers(src, grid)) {
-    const insideRulers = { ...grid, x0: grid.x0 + grid.pitchX, y0: grid.y0 + grid.pitchY };
-    if (hasMatchingGridRulers(src, insideRulers)) {
-      grid = insideRulers;
+  if ((framedPrint || (legend?.verifiedPrint && header?.rows && header.cols)) && grid && !options.region &&
+      !options.forceCols && !options.forceRows && !hasMatchingGridRulers(src, grid)) {
+    const base = grid;
+    // The detector can include the numbering band on just one axis. Require
+    // the same sequence of ruler digits on both sides of both corrected axes.
+    const aligned = [[1, 1], [0, 1], [1, 0]].map(([dx, dy]) => ({
+      ...base, x0: base.x0 + dx * base.pitchX, y0: base.y0 + dy * base.pitchY
+    })).filter(candidate => hasMatchingGridRulers(src, candidate));
+    if (aligned.length === 1) {
+      grid = aligned[0];
       step("grid-origin", "核对标尺", "ok", "已用上下、左右标尺的相同刻度定位第一格");
     }
   }
@@ -609,6 +625,52 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
 
   }
 
+  if (reading && captionedFooter && options.treatBackgroundAsEmpty !== false && !options.allowedCodes && !explicitOtherPalette) {
+    const matrix = reviewCaptionedGrid(src, reading.grid, captionedFooter.legend.colors);
+    if (matrix) {
+      const changed = commitCellMatrix(src, reading, matrix);
+      step("swatch-cells", "逐格核对底色和印字", "ok", `用原图色块和重复印字逐格对照，修正 ${fmt(changed)} 格`);
+    }
+  }
+  if (reading && legend?.verifiedPrint && !captionedFooter && options.treatBackgroundAsEmpty !== false &&
+      !options.allowedCodes && !explicitOtherPalette && !options.region && !options.forceCols && !options.forceRows) {
+    const matrix = reviewTintedPaperGrid(src, reading, legend.colors);
+    if (matrix) {
+      const changed = commitCellMatrix(src, reading, matrix);
+      if (changed) step("tinted-paper", "核对底纸与水印", "ok", `按纸面底色与透过水印可见的颜色，修正 ${fmt(changed)} 格`);
+    }
+  }
+  // Framed legends independently prove the usable code set and every footer
+  // quantity.  Re-read only their repeated in-cell glyph strips before any
+  // count reconciliation.  This is deliberately restricted to the framed
+  // path: sparse ruler / ordinary legends retain their existing handling.
+  // reviewFramedGrid never sees legend quantities, only valid code labels.
+  if (ocrOn && options.cellCodes !== false && reading?.inkChart && framedPrint && legend?.verifiedPrint && !options.region &&
+      !options.forceCols && !options.forceRows && !options.allowedCodes && !explicitOtherPalette) {
+    try {
+      const { ocrWords } = await import("./ocr");
+      const reviewed = await withDeadline(signal, CELL_BUDGET_MS, sig =>
+        reviewFramedGrid(src, reading!, legend!, (image, innerSignal, o) => ocrWords(image, innerSignal, o), sig));
+      if (reviewed) {
+        const changed = commitCellMatrix(src, reading, reviewed.matrix);
+        if (changed) step("framed-glyphs", "复核带框图例格内字", "ok",
+          `按同图重复印字和色块逐格复核，修正 ${fmt(changed)} 格（不按页脚数量分配）`);
+      }
+    } catch (err) {
+      if (signal?.aborted && (err as Error)?.name === "AbortError" && !(err as { timeout?: boolean }).timeout) throw err;
+      step("framed-glyphs", "复核带框图例格内字", "skip", (err as { timeout?: boolean }).timeout
+        ? "逐格字形复核超时，保留原有网格结果"
+        : "逐格字形复核不可用，保留原有网格结果");
+    }
+  }
+  // 逐格字形复核：水印 / 标识会拉偏底色或在纸面上压出假豆子，格内印的色号字形是水印改不了的独立证据。
+  // 不依赖标尺定位；只在逐格数出的用量与已核对的印刷用量不一致时才看，且每一格都要有字形证据（不按用量配额凑）。
+  if (options.cellCodes !== false && !options.allowedCodes && reading?.inkChart && legend?.verifiedPrint && legend.items.length >= 2) {
+    const glyph = applyCellReview(src, reading, legend.counts, reviewCellGlyphs(src, reading, legend, legend.counts));
+    if (glyph) {
+      step("glyph-cells", "复核格内字形", "ok", `按同图印刷字形逐格复核，修正了 ${glyph} 格（水印压色 / 纸面假豆子）`);
+    }
+  }
   // OCR 数字常见混淆（3↔8、末尾多读一位等）：与网格统计差得远、但改一位后吻合的，采用改后的值
   if (legend && !framedPrint && !legend.verifiedPrint && reading) {
     if (rulerRecovered && cellCodesRead && (legend as ChipLegendResult).compact) {

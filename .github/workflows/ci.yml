@@ -62,3 +62,9 @@ jobs:
           src/test/build.test.ts
           src/test/pricing.test.ts
           src/test/purchase.test.ts
+          src/test/legendCorrection.test.ts
+          src/test/reviewEvidence.test.ts
+          src/lib/recognize/cellGlyphReview.test.ts
+          src/lib/recognize/framedGrid.test.ts
+          src/lib/recognize/gridFillEvidence.test.ts
+          src/lib/recognize/sparseRulers.test.ts

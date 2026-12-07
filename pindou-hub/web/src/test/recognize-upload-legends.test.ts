@@ -24,6 +24,11 @@ for (const chart of cases) {
       { ocr: true, kitId: "mard-221", dropWhiteRing: true });
     expect(result.counts).toEqual(chart.legend);
     expect(result.grid?.grid).toMatchObject({ cols: chart.cols, rows: chart.rows });
+    if (chart.file.endsWith("/羊年对联.jpg")) {
+      expect(result.grid?.counts).toEqual(chart.legend);
+      expect(result.grid!.matrix[0]).not.toContain("H2");
+      expect(result.grid!.grid.y0).toBeGreaterThan(80);
+    }
   }, 60_000);
 }
 

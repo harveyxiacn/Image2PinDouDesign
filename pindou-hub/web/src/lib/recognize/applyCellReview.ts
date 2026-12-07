@@ -18,16 +18,19 @@ export function applyCellReview(src: PixelSource, reading: GridReading, totals: 
     const target = totals[code] ?? 0;
     if (Math.abs((counts[code] ?? 0) - target) > Math.abs((reading.counts[code] ?? 0) - target)) return 0;
   }
+  return commitCellMatrix(src, reading, matrix, counts);
+}
 
+/** Update the grid and its derived quantities together, including the preview overlay. */
+export function commitCellMatrix(src: PixelSource, reading: GridReading, matrix: GridReading["matrix"], counts = countMatrixColors(matrix)): number {
+  const { rows, cols } = reading.grid;
   let changed = 0;
   for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
     const code = matrix[y][x];
     if (code === reading.matrix[y][x]) continue;
     changed++;
     const index = y * cols + x;
-    if (code && reading.backgroundMask?.[index]) {
-      reading.backgroundMask[index] = 0;
-    }
+    if (reading.backgroundMask) reading.backgroundMask[index] = code === null ? 1 : 0;
     if (code && !reading.colors.some(c => c.code === code)) {
       const color = palette.get(code);
       const sample = cellPaperRgb(src, 1, reading.grid, index);
