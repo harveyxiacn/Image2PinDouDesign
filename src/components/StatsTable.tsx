@@ -3,6 +3,7 @@ import { findBrandEquivalent, getBeadBrand, type BeadBrandId, type BrandColorMat
 import type { PaletteColor } from "../domain/types";
 import type { StatsSourceFilter } from "../domain/projectStats";
 import { ColorShareBar } from "./ColorShareBar";
+import { compareColorCodes } from "../domain/sheetLayout";
 
 type StatsTableProps = {
   title: string;
@@ -48,6 +49,7 @@ export function StatsTable({
   onBrandChange
 }: StatsTableProps) {
   const [internalBrandId, setInternalBrandId] = useState<BeadBrandId>("mard");
+  const [sortBy, setSortBy] = useState<"code" | "quantity">("code");
   const activeBrandId = brandId ?? internalBrandId;
   const handleBrandChange = (next: BeadBrandId) => {
     if (brandId === undefined) {
@@ -64,11 +66,11 @@ export function StatsTable({
     .sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
   const rows = useMemo(() => Object.entries(counts)
     .sort(([leftCode, leftCount], [rightCode, rightCount]) => {
-      if (rightCount !== leftCount) {
+      if (sortBy === "quantity" && rightCount !== leftCount) {
         return rightCount - leftCount;
       }
-      return leftCode.localeCompare(rightCode);
-    }), [counts]);
+      return compareColorCodes(leftCode, rightCode);
+    }), [counts, sortBy]);
 
   const brandMatches = useMemo(() => {
     const map = new Map<string, BrandColorMatch>();
@@ -90,6 +92,12 @@ export function StatsTable({
           <h2 id={`${title}-title`}>{title}</h2>
         </div>
         <div className="stats-header-actions">
+          {rows.length > 0 && (
+            <div className="stats-source-filter" role="group" aria-label={`${title}排序`}>
+              <button type="button" aria-pressed={sortBy === "code"} onClick={() => setSortBy("code")}>色号 A–Z</button>
+              <button type="button" aria-pressed={sortBy === "quantity"} onClick={() => setSortBy("quantity")}>数量从多到少</button>
+            </div>
+          )}
           <label className="stats-brand-select">
             <span>色卡对照</span>
             <select
@@ -159,10 +167,10 @@ export function StatsTable({
             <thead>
               <tr>
                 <th>颜色</th>
-                <th>色号</th>
+                <th aria-sort={sortBy === "code" ? "ascending" : undefined}>色号</th>
                 {showBrandCompare && <th>对照色号</th>}
                 <th className="col-hex">HEX</th>
-                <th className="col-num">数量</th>
+                <th className="col-num" aria-sort={sortBy === "quantity" ? "descending" : undefined}>数量</th>
                 {showInventory && (
                   <>
                     <th className="col-num">已有</th>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { CropDialog, type CropFractions } from "./components/CropDialog";
 import type { MattingSettings } from "./components/BackgroundMattingPanel";
 import { DesignGallery } from "./components/DesignGallery";
@@ -56,6 +56,7 @@ type UploadedImage = {
 };
 
 const VALID_COLOR_CODES = new Set(MARD_PALETTE.map((color) => color.code));
+const ChartRecognition = lazy(() => import("./components/ChartRecognition"));
 // “从拼豆仓导入库存”入口：线上版本默认不显示；构建时设 VITE_HUB_LINK=1 才打开（自己局域网里配合拼豆仓用）。
 const HUB_LINK_ENABLED = import.meta.env.VITE_HUB_LINK === "1";
 const STATS_SOURCE_LABELS: Record<StatsSourceFilter, string> = {
@@ -98,6 +99,7 @@ export default function App() {
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("size");
   const [mobileNavTarget, setMobileNavTarget] = useState<"stage" | InspectorTab>("stage");
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [recognitionOpen, setRecognitionOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [fitTolerance, setFitTolerance] = useState<FitTolerance>(8);
   const projectInputRef = useRef<HTMLInputElement | null>(null);
@@ -1043,6 +1045,7 @@ export default function App() {
               </li>
             ))}
           </ol>
+          <button type="button" className="button small" onClick={() => setRecognitionOpen(true)}>识别已有图纸</button>
           <div className="topbar-stats" aria-label={`${STATS_SOURCE_LABELS[sourceFilter]}统计`}>
             <span><strong>{filteredDesignCount.toLocaleString()}</strong> 张图纸</span>
             <span><strong>{totalBeads.toLocaleString()}</strong> 颗豆</span>
@@ -1357,7 +1360,12 @@ export default function App() {
         </nav>
       )}
 
-      <DropOverlay onFiles={(files) => { void handleFiles(files); }} />
+      <DropOverlay disabled={recognitionOpen} onFiles={(files) => { void handleFiles(files); }} />
+      {recognitionOpen && (
+        <Dialog title="识别已有图纸" wide onClose={() => setRecognitionOpen(false)}>
+          <Suspense fallback={<p role="status">正在加载图纸识别…</p>}><ChartRecognition /></Suspense>
+        </Dialog>
+      )}
 
       {paletteOpen && (
         <Dialog title={`${activeKit.name} · 色卡与库存`} wide onClose={() => setPaletteOpen(false)}>

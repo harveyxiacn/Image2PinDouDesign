@@ -7,9 +7,10 @@
     "node": "^20.19.0 || >=22.12.0"
   },
   "scripts": {
+    "predev": "node scripts/copy-ocr-assets.mjs",
     "dev": "vite --host 0.0.0.0",
     "postinstall": "node scripts/copy-bg-assets.mjs",
-    "prebuild": "node scripts/copy-bg-assets.mjs",
+    "prebuild": "node scripts/copy-bg-assets.mjs && node scripts/copy-ocr-assets.mjs",
     "build": "tsc -b && vite build",
     "test": "vitest --run",
     "test:watch": "vitest",
@@ -17,9 +18,13 @@
     "smoke": "node scripts/smoke/browser-smoke.mjs"
   },
   "dependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@tesseract.js-data/chi_sim": "^1.0.0",
     "@imgly/background-removal": "^1.7.0",
+    "jpeg-js": "^0.4.4",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.9.1",

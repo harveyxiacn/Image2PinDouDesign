@@ -1,0 +1,24 @@
+.chart-recognition { display: grid; gap: 16px; min-width: min(700px, 85vw); }
+.chart-recognition-head { display: flex; gap: 16px; align-items: center; justify-content: space-between; }
+.chart-recognition-head h2 { margin: 0; }
+.chart-recognition-head .muted { margin: 4px 0 0; }
+.chart-recognition-running, .chart-recognition-status { margin: 0; padding: 12px 14px; border-radius: 10px; background: #eef5ff; color: #274566; }
+.chart-recognition-status { display: grid; gap: 4px; }
+.chart-recognition-status.ok { background: #edf8ef; color: #245b37; }
+.chart-recognition-status.warn { background: #fff4df; color: #7c5316; }
+.chart-recognition-summary { display: flex; flex-wrap: wrap; gap: 10px; }
+.chart-recognition-summary span { padding: 7px 10px; border-radius: 999px; background: #f1f3f5; color: #45505e; }
+.chart-recognition-sort { display: flex; gap: 6px; }
+.chart-recognition-sort button { padding: 8px 11px; border: 1px solid #d9dee5; border-radius: 8px; background: #fff; font: inherit; cursor: pointer; }
+.chart-recognition-sort button[aria-pressed="true"] { border-color: var(--brand); background: #fff1eb; color: var(--brand-ink); font-weight: 700; }
+.chart-recognition-table-wrap { max-height: min(44vh, 480px); overflow: auto; border: 1px solid #e2e5e8; border-radius: 10px; }
+.chart-recognition-table { width: 100%; border-collapse: collapse; }
+.chart-recognition-table th, .chart-recognition-table td { padding: 10px 12px; border-bottom: 1px solid #e9ecef; text-align: left; }
+.chart-recognition-table th { position: sticky; top: 0; background: #fbfaf7; }
+.chart-recognition-table .right { text-align: right; font-variant-numeric: tabular-nums; }
+.chart-recognition-table i { display: inline-block; width: 14px; height: 14px; margin-right: 8px; border: 1px solid rgba(0,0,0,.16); border-radius: 50%; vertical-align: -2px; }
+.chart-recognition-steps { display: grid; gap: 7px; margin: 0; padding-left: 20px; color: #53606d; font-size: .88rem; }
+.chart-recognition-steps li { display: grid; gap: 2px; }
+.chart-recognition-steps li[data-status="warn"] b { color: #9a6412; }
+.chart-recognition-steps li[data-status="fail"] b { color: #a73527; }
+@media (max-width: 600px) { .chart-recognition { min-width: 0; } .chart-recognition-head { align-items: flex-start; flex-direction: column; } }

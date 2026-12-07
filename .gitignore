@@ -25,6 +25,7 @@ vite-*.log
 
 # 抠图模型（安装时由 scripts/copy-bg-assets.mjs 下载，约 100MB）
 public/bg-model/
+public/ocr/
 public/.bg-model-tmp/
 
 # Tesseract OCR 与识别评测临时文件

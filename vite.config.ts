@@ -1,8 +1,15 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      "@engine": path.resolve(path.dirname(fileURLToPath(import.meta.url)), "src/domain")
+    }
+  },
   plugins: [
     react(),
     VitePWA({
@@ -49,7 +56,7 @@ export default defineConfig({
         globPatterns: ["**/*.{js,css,html,svg,png,woff2}"],
         // 抠图用的 onnxruntime + 24MB WASM 是按需懒加载，别塞进首屏预缓存；
         // 用到时再下载，并交给浏览器/Cloudflare 缓存。
-        globIgnores: ["**/ort*", "**/*.wasm", "bg-model/**"],
+        globIgnores: ["**/ort*", "**/*.wasm", "bg-model/**", "ocr/**"],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         cleanupOutdatedCaches: true,
         // 本地抠图模型（public/bg-model/，约 100MB）不进预缓存；首次用到后缓存优先，之后离线也能抠图。
@@ -97,6 +104,9 @@ export default defineConfig({
           : "assets/[name]-[hash][extname]"
       }
     }
+  },
+  server: {
+    fs: { allow: [path.resolve(path.dirname(fileURLToPath(import.meta.url)))] }
   },
   test: {
     environment: "node",
