@@ -41,7 +41,11 @@ export default function ChartRecognition() {
   useEffect(() => () => abort.current?.abort(), []);
 
   const choose = () => input.current?.click();
-  const cancel = () => abort.current?.abort();
+  const cancel = () => {
+    abort.current?.abort();
+    abort.current = null;
+    setRunning(false);
+  };
   const recognize = async (file: File) => {
     abort.current?.abort();
     const controller = new AbortController();
