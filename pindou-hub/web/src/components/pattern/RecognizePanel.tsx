@@ -24,6 +24,8 @@ import CountsEditor, { type CheckMap, type DiffMap } from "./CountsEditor";
 import CountSortToggle from "./CountSortToggle";
 import ReviewFilter from "../../../../../src/components/ReviewFilter";
 import { selectResultReviewRows } from "../../lib/recognize/reviewEvidence";
+import { hasPositiveUsage, mergeVisibleCodes } from "./countEdit";
+import { buildEditedPayload, type RecognizeEditPayload } from "./editedPayload";
 import SaveForm, { type SaveValues } from "./SaveForm";
 import MatrixView, { type MatrixTool } from "./MatrixView";
 import PerspectiveModal from "./PerspectiveModal";
@@ -60,14 +62,7 @@ async function toJpegBase64(file: Blob, maxEdge = 1600): Promise<string> {
 /** 从批量队列“需要检查”打开时带入：已有的识别结果（不重新跑 OCR）、标签与状态默认值 */
 export type RecognizeSeed = { result: AnalyzeResult; name: string; tags: string; status: PatternStatus; verifiedAt?: number };
 
-/** 手工改格后回传给批量队列的数据；未改动的项不传。 */
-export type RecognizeEditPayload = {
-  result: AnalyzeResult;
-  counts: Counts;
-  matrix: Matrix;
-  changedCells: number;
-  reasons: string[];
-};
+export type { RecognizeEditPayload };
 
 type EditSnapshot = { matrix: Matrix; counts: Counts };
 const MAX_EDIT_HISTORY = 30;
@@ -120,6 +115,9 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
   const [counts, setCounts] = useState<Counts>({});
   const [sortBy, setSortBy] = useState<"code" | "quantity">("code");
   const [onlyReview, setOnlyReview] = useState(false);
+  // 本次核对中刚操作过的色号：“待核对”筛选下即使已改对也继续显示，方便确认并撤回。
+  const [touchedCodes, setTouchedCodes] = useState<ReadonlySet<string>>(() => new Set());
+  const touchCode = useCallback((code: string) => setTouchedCodes((prev) => (prev.has(code) ? prev : new Set(prev).add(code))), []);
   const [error, setError] = useState("");
   const [aiOn, setAiOn] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
@@ -244,16 +242,18 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
     setRingOn(on);
     if (rawResult) { const next = setWhiteRing(rawResult, on); setCounts({ ...next.counts }); setSteps(next.steps); }
   };
+  // 格子或用量有未保存的手工修改（纯数量修改也算）
+  const hasUnsavedEdits = matrixDirty || (!!result && !countsEqual(counts, result.counts));
   const toggleRing = (on: boolean) => {
-    if (matrixDirty) {
-      setConfirmAsk({ title: "切换白色外圈", message: "切换后会丢掉对格子的修改，继续吗？", confirmLabel: "继续切换", danger: true, run: () => applyToggleRing(on) });
+    if (hasUnsavedEdits) {
+      setConfirmAsk({ title: "切换白色外圈", message: "切换后会丢掉对格子或用量的修改，继续吗？", confirmLabel: "继续切换", danger: true, run: () => applyToggleRing(on) });
       return;
     }
     applyToggleRing(on);
   };
   const withDiscardEditsConfirm = (title: string, action: () => void) => {
-    if (!matrixDirty) { action(); return; }
-    setConfirmAsk({ title, message: "重新识别会丢掉对格子的修改，继续吗？", confirmLabel: "重新识别", danger: true, run: action });
+    if (!hasUnsavedEdits) { action(); return; }
+    setConfirmAsk({ title, message: "重新识别会丢掉对格子或用量的修改，继续吗？", confirmLabel: "重新识别", danger: true, run: action });
   };
   const setHdMode = (m: HdMode) => {
     if (m === hdMode) return;
@@ -340,9 +340,11 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
   useEffect(() => {
     const initialRows = rawResult ? selectResultReviewRows(rawResult.counts, rawResult) : [];
     setOnlyReview(initialRows.some((row) => row.needsReview));
+    setTouchedCodes(new Set());
   }, [rawResult]);
   // 当手工修改已消除全部疑点，仍保留完整用量表，避免出现没有行的筛选结果。
-  const shownReviewRows = onlyReview && reviewCount > 0 ? reviewRows.filter((row) => row.needsReview) : reviewRows;
+  const filteringReview = onlyReview && reviewCount > 0;
+  const shownReviewCodes = mergeVisibleCodes(filteringReview ? reviewRows.filter((row) => row.needsReview).map((row) => row.code) : reviewRows.map((row) => row.code), touchedCodes, reviewRows.map((row) => row.code), filteringReview);
   // 一键清除非图例杂色（典型场景：空白底上的作者水印/文字被识别成图例里压根没有的色号）。
   // 必须和其余 hook 一起放在“没选图”的提前 return 之前：选图前后 hook 数量要一致。
   const nonLegendCodes = useMemo(() => {
@@ -354,7 +356,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
   }, [matrix, result?.legend]);
   const mismatches = result ? mismatchCount(result) : 0;
   const comparable = result ? comparableMismatchCount(result) : 0;
-  const cap = result ? gridCapacity(result) : null;
+  const cap = result ? gridCapacity(result, counts) : null;
   const capBad = !!(cap && cap.total > cap.capacity);
 
   const askAi = async () => {
@@ -381,6 +383,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
 
   const save = async (values: SaveValues) => {
     if (!file) return;
+    if (!hasPositiveUsage(counts)) { toast("用量不能全为 0，无法保存空图纸"); return; }
     setSaving(true);
     try {
       const useHd = useHdSource && hdBlob;
@@ -392,8 +395,8 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
       const savedMatrix = matrixDirty && matrix ? matrix : grid?.matrix;
       const method = heavy ? "manual" : result!.method === "none" ? "manual" : result!.method;
       const reasons = matrixDirty
-        ? [`已手动修改 ${changedCells} 格，自动检查基于修改前结果`, ...(heavy || !result ? [] : reviewReasonsFor(result))]
-        : heavy || !result ? [] : reviewReasonsFor(result);
+        ? [`已手动修改 ${changedCells} 格，自动检查基于修改前结果`, ...(heavy || !result ? [] : reviewReasonsFor(result, counts))]
+        : heavy || !result ? [] : reviewReasonsFor(result, counts);
       const p = await createPattern(values, {
         kind: "recognized", method, counts, imageId: meta.id,
         statedTotal: result?.legend?.statedTotal ?? undefined,
@@ -555,24 +558,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
     setSourceCode(code);
     if (!brushCode || !colorOf(brushCode)) setBrushCode(code);
   };
-  const editedPayload = (): RecognizeEditPayload | undefined => {
-    if (!result?.grid || !matrix) return undefined;
-    const changed = matrixDirty || !countsEqual(counts, result.counts);
-    if (!changed) return undefined;
-    const reasons = matrixDirty
-      ? [`已手动修改 ${changedCells} 格，自动检查基于修改前结果`, ...reviewReasonsFor(result)]
-      : reviewReasonsFor(result);
-    return {
-      result: {
-        ...result,
-        counts,
-        grid: { ...result.grid, matrix, counts },
-        confidence: result.confidence,
-        colorMatch: matrixDirty ? undefined : result.colorMatch
-      },
-      counts, matrix, changedCells, reasons
-    };
-  };
+  const editedPayload = (): RecognizeEditPayload | undefined => (result ? buildEditedPayload(result, counts, matrix, matrixDirty, changedCells) : undefined);
   const requestClear = () => {
     const modified = matrixDirty || (!!result && !countsEqual(counts, result.counts));
     if (modified) {
@@ -593,10 +579,10 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
     const inMine = new Set(managedList);
     return [...present, ...mine, ...ALL_CODES.filter((code) => !set.has(code) && !inMine.has(code))];
   })();
-  const reviewReasons = result ? reviewReasonsFor(result) : [];
+  const reviewReasons = result ? reviewReasonsFor(result, counts) : [];
   const verdictOk = !!result && result.confidence >= 0.9 && reviewReasons.length === 0;
   const focusSaveName = () => { const i = saveWrap.current?.querySelector<HTMLInputElement>("input"); i?.scrollIntoView({ block: "center" }); i?.focus(); };
-  const checks = result ? headerChecks(result) : [];
+  const checks = result ? headerChecks(result, counts) : [];
   const bgCount = result?.grid?.backgroundCells ?? 0;
   // 尺寸存疑提示：识别中、用户已手动指定尺寸、或点过“尺寸没错”时不显示（换新结果自动恢复）
   const sizeAsk = result && !notChart && !running && !ranForced && sizeDismissed !== result ? checkSize(result) : null;
@@ -801,11 +787,11 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
             {result.legend?.statedTotal != null ? <p className="meta" style={{ padding: "8px 12px 0" }}>图上标注的总数 {fmt(result.legend.statedTotal)}，当前合计 <DiffNumber value={totalOf(counts)} /></p> : null}
             {matrix ? <p className="meta" style={{ padding: "8px 12px 0" }}>{editing ? "点一个色号选为“原色”，再用上方整色按钮替换或删除；数量随格子改动增减。" : "点一个色号，图上只亮出它的格子。"}</p> : null}
             <div className="pt-count-controls">
-              <ReviewFilter onlyReview={onlyReview} onChange={setOnlyReview} reviewCount={reviewCount} total={reviewRows.length} />
+              <ReviewFilter onlyReview={onlyReview} onChange={(v) => { setOnlyReview(v); setTouchedCodes(new Set()); }} reviewCount={reviewCount} total={reviewRows.length} />
               <CountSortToggle value={sortBy} onChange={setSortBy} />
             </div>
             <CountsEditor counts={counts} sortBy={sortBy} onChange={setCounts} diff={diff} checks={codeChecks} evidenceRows={reviewRows}
-              visibleCodes={shownReviewRows.map((row) => row.code)} stagger readOnly={editing}
+              visibleCodes={shownReviewCodes} onTouch={touchCode} touchedCodes={touchedCodes} stagger readOnly={editing}
               focusCode={editing ? sourceCode : focus} onPick={matrix ? (editing ? selectSource : pick) : undefined} />
           </div>
         ) : running ? <div className="panel empty pegboard"><h3>豆探正在分析…</h3><p>步骤会实时显示在左侧</p></div> : null}
@@ -841,7 +827,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
             {matrixDirty ? <div className="notice st-hint" role="status" style={{ marginBottom: 8 }}>已手动修改 {fmt(changedCells)} 格；保存时会保留修改后的矩阵，用量也会按改动增减。</div> : null}
             <label className="pt-check" style={{ marginBottom: 8 }}><input type="checkbox" checked={verified} onChange={(e) => setVerified(e.target.checked)} />我已对照原图核对（保存后标为「已核对」）</label>
             {onVerified ? <div className="row" style={{ marginBottom: 8 }}><button type="button" className="btn btn-sm" onClick={() => onVerified?.(editedPayload())}><Icon name="check" size={14} />标为已核对，返回队列</button><span className="meta">{matrixDirty || !countsEqual(counts, result.counts) ? "修改会一并带回批量队列" : "不会保存，回到队列后可继续批量保存"}</span></div> : null}
-            <SaveForm defaultName={seed?.name || (file.name || "").replace(/\.[^.]+$/, "") || "新图纸"} defaultTags={seed?.tags} defaultStatus={seed?.status} busy={saving} success={savedOk} disabled={!Object.keys(counts).length} formId="recognize-save-form" onNameChange={setSaveName} onSave={save} />
+            <SaveForm defaultName={seed?.name || (file.name || "").replace(/\.[^.]+$/, "") || "新图纸"} defaultTags={seed?.tags} defaultStatus={seed?.status} busy={saving} success={savedOk} disabled={!hasPositiveUsage(counts)} formId="recognize-save-form" onNameChange={setSaveName} onSave={save} />
           </div>
         ) : null}
 
@@ -852,7 +838,7 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
               <button type="button" className="btn btn-sm btn-ghost" onClick={focusSaveName}>改名</button>
               <span className={`chip ${verified ? "chip-leaf" : ""}`}>{verified ? "已核对" : "未核对"}</span>
             </div>
-            <button className="btn btn-iron rc-savebar-btn" type="submit" form="recognize-save-form" data-success={savedOk ? "true" : undefined} disabled={saving || savedOk || !Object.keys(counts).length}>{savedOk ? "已保存" : saving ? "保存中…" : "保存到图库"}</button>
+            <button className="btn btn-iron rc-savebar-btn" type="submit" form="recognize-save-form" data-success={savedOk ? "true" : undefined} disabled={saving || savedOk || !hasPositiveUsage(counts)}>{savedOk ? "已保存" : saving ? "保存中…" : "保存到图库"}</button>
           </div>
         ) : null}
       </section>

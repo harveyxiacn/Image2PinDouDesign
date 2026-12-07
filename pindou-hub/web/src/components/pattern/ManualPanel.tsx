@@ -27,12 +27,16 @@ export default function ManualPanel() {
     const reading = parseLegendText(text, VALID);
     if (!reading.items.length) { setNote("没有解析出色号。格式示例：A1 120, H7×300"); return; }
     const next = { ...counts };
-    for (const [code, n] of Object.entries(reading.counts)) next[code] = (next[code] ?? 0) + n;
+    let replaced = 0;
+    for (const [code, n] of Object.entries(reading.counts)) { if (next[code] !== undefined && next[code] !== n) replaced++; next[code] = n; }
     setCounts(next); setText("");
-    setNote(`已加入 ${reading.items.length} 个色号`);
+    setNote(`已设置 ${reading.items.length} 个色号的用量（覆盖同色号${replaced ? `，其中 ${replaced} 个数值已更新` : ""}，其它色号保留）`);
   };
 
+  const hasUsage = Object.values(counts).some((n) => n > 0);
+
   const save = async (values: SaveValues) => {
+    if (!hasUsage) { toast("用量不能全为 0"); return; }
     setSaving(true);
     try {
       const meta = image ? await saveImage(image, image.name, "source") : null;
@@ -49,7 +53,7 @@ export default function ManualPanel() {
           <label className="field"><span>粘贴用量文字</span>
             <textarea className="textarea code" rows={4} value={text} onChange={(e) => setText(e.target.value)} placeholder={"A1 120, H7×300\nB12: 45"} />
           </label>
-          <div className="row"><button className="btn btn-sm" onClick={parse} disabled={!text.trim()}>解析并加入</button>{note ? <span className="meta" role="status">{note}</span> : null}</div>
+          <div className="row"><button className="btn btn-sm" onClick={parse} disabled={!text.trim()}>解析并设置用量</button>{note ? <span className="meta" role="status">{note}</span> : null}</div>
         </div>
         <div className="panel panel-pad stack">
           <b>参考图（可选）</b>
@@ -60,7 +64,7 @@ export default function ManualPanel() {
         <div className="panel"><div className="panel-head"><h3>用量</h3></div><CountsEditor counts={counts} onChange={setCounts} />
           {outside.length ? <p className="meta" role="status" data-outside-hint style={{ padding: "0 14px 12px" }}>{outside.join("、")} 不在你的色卡套装里（也没有库存）。可以照常保存，只是这些颜色需要另外购买。</p> : null}
         </div>
-        <div className="panel panel-pad"><SaveForm defaultName="" busy={saving} disabled={!Object.keys(counts).length} onSave={save} /></div>
+        <div className="panel panel-pad"><SaveForm defaultName="" busy={saving} disabled={!hasUsage} onSave={save} /></div>
       </section>
     </div>
   );

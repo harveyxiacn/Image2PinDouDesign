@@ -1,6 +1,6 @@
 // 批量导入的纯逻辑：队列状态机、文件夹→标签、结果分类、图上标注核对。无 DOM / React 依赖，便于单测。
 import type { AnalyzeResult, AssistantStep } from "./recognize/types";
-import { totalOf } from "./model";
+import { totalOf, type Counts } from "./model";
 
 export type BatchState = "waiting" | "running" | "done" | "notchart" | "duplicate" | "failed" | "cancelled";
 
@@ -79,7 +79,8 @@ export function makeItem(file: File, id = newId()): BatchItem {
 
 /** 图上标注（header）与实际读到的逐项核对。ok=null 表示读不到一方，无法比较。 */
 export type HeaderCheck = { key: "size" | "colors" | "total"; label: string; stated: string; read: string | null; ok: boolean | null };
-export function headerChecks(result: AnalyzeResult): HeaderCheck[] {
+/** counts 默认是识别原始结果；传入用户采用中的用量时，总数/色数按它判断，尺寸与图上标注仍来自 result。 */
+export function headerChecks(result: AnalyzeResult, counts: Counts = result.counts): HeaderCheck[] {
   const h = result.header;
   if (!h) return [];
   const out: HeaderCheck[] = [];
@@ -88,10 +89,11 @@ export function headerChecks(result: AnalyzeResult): HeaderCheck[] {
     const read = g ? `${g.cols}×${g.rows}` : null;
     out.push({ key: "size", label: "尺寸", stated: `${h.cols}×${h.rows}`, read, ok: read ? g!.cols === h.cols && g!.rows === h.rows : null });
   }
-  const colors = Object.values(result.counts).filter((n) => n > 0).length;
-  if (h.colors != null) out.push({ key: "colors", label: "色数", stated: `${h.colors} 色`, read: colors ? `${colors} 色` : null, ok: colors ? colors === h.colors : null });
-  const total = totalOf(result.counts);
-  if (h.total != null) out.push({ key: "total", label: "总数", stated: `${h.total} 颗`, read: total ? `${total} 颗` : null, ok: total ? total === h.total : null });
+  const hasUsage = Object.keys(counts).length > 0 || Object.keys(result.adoptedBaseline ?? result.counts).length > 0;
+  const colors = Object.values(counts).filter((n) => n > 0).length;
+  if (h.colors != null) out.push({ key: "colors", label: "色数", stated: `${h.colors} 色`, read: hasUsage ? `${colors} 色` : null, ok: hasUsage ? colors === h.colors : null });
+  const total = totalOf(counts);
+  if (h.total != null) out.push({ key: "total", label: "总数", stated: `${h.total} 颗`, read: hasUsage ? `${total} 颗` : null, ok: hasUsage ? total === h.total : null });
   return out;
 }
 
@@ -106,16 +108,16 @@ export function comparableMismatchCount(result: AnalyzeResult): number {
 }
 
 /** 网格容量硬校验：数出的豆子数是否超过网格格子总数。 */
-export function gridCapacity(result: AnalyzeResult): { cols: number; rows: number; capacity: number; total: number } | null {
+export function gridCapacity(result: AnalyzeResult, counts: Counts = result.counts): { cols: number; rows: number; capacity: number; total: number } | null {
   const g = result.grid?.grid;
   if (!g) return null;
-  const total = totalOf(result.counts);
+  const total = totalOf(counts);
   return { cols: g.cols, rows: g.rows, capacity: g.cols * g.rows, total };
 }
 
 /** 把一次识别结果里“需要检查”的原因提取出来；保存时也写入 reviewReasons。 */
-export function reviewReasonsFor(result: AnalyzeResult): string[] {
-  if (result.isChart === false || result.method === "none" || !Object.keys(result.counts).length) return [];
+export function reviewReasonsFor(result: AnalyzeResult, counts: Counts = result.counts): string[] {
+  if (result.isChart === false || result.method === "none" || !Object.keys(counts).length) return [];
   const reasons: string[] = [];
   const mm = mismatchCount(result);
   if (mm) {
@@ -130,14 +132,14 @@ export function reviewReasonsFor(result: AnalyzeResult): string[] {
   if (result.steps.some((s) => s.id === "legend-relabel")) reasons.push("部分图例色号根据格内色号重新对应，请对照原图核对");
   const paperWhite = result.steps.find((s) => s.id === "paper-white");
   if (paperWhite?.detail) reasons.push(paperWhite.detail);
-  const cap = gridCapacity(result);
+  const cap = gridCapacity(result, counts);
   if (cap && result.method === "grid" && !result.cellCodesRead &&
       Math.max(result.source.width, result.source.height) <= 512 &&
       Math.min(result.source.width / cap.cols, result.source.height / cap.rows) <= 10) {
     reasons.push("图片较小且格子密集，用量仅按网格估算，建议用原图核对");
   }
   if (cap && cap.total > cap.capacity) reasons.push(`网格 ${cap.cols}×${cap.rows} 最多 ${cap.capacity} 格，却数出 ${cap.total} 颗`);
-  const bad = headerChecks(result).filter((c) => c.ok === false);
+  const bad = headerChecks(result, counts).filter((c) => c.ok === false);
   if (bad.length) reasons.push(`与图上标注不符：${bad.map((c) => c.label).join("、")}`);
   if (result.paletteWarning) reasons.push("色号体系可能不是 MARD");
   // 其他具体疑点已经说明问题时，不再重复加一句笼统的“可信度偏低”

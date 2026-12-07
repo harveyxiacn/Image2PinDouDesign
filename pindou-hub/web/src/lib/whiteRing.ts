@@ -344,6 +344,7 @@ export function setWhiteRing(res: AnalyzeResult, on: boolean): AnalyzeResult {
   const gridCounts = bump(g.counts, wr.removed, s);
   const colors = g.colors.map((c) => ({ ...c, count: Math.max(0, c.count + s * (wr.removed[c.code] ?? 0)) }));
   const counts = bump(res.counts, wr.countsDelta, s);
+  const adoptedBaseline = res.adoptedBaseline ? bump(res.adoptedBaseline, wr.countsDelta, s) : undefined;
   const legend = res.legend ? {
     ...res.legend,
     counts: bump(res.legend.counts, wr.legendDelta, s),
@@ -363,7 +364,7 @@ export function setWhiteRing(res: AnalyzeResult, on: boolean): AnalyzeResult {
     ? [...res.steps.filter((x) => x.id !== "white-ring"), { id: "white-ring", label: "去掉白色外圈", status: "warn" as const, detail: whiteRingStepDetail(wr) }]
     : res.steps.filter((x) => x.id !== "white-ring");
   return {
-    ...res, steps, counts, legend, header, diff, checks,
+    ...res, steps, counts, ...(adoptedBaseline ? { adoptedBaseline } : {}), legend, header, diff, checks,
     grid: { ...g, matrix, counts: gridCounts, colors, emptyCells: g.emptyCells - s * wr.total },
     whiteRing: { ...wr, applied: on }
   };

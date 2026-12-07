@@ -64,3 +64,36 @@ it("prioritizes a verified-print/grid conflict over an uncertain grid reading", 
   expect(rows.find((row) => row.code === "A6")).toMatchObject({ count: 0, adoptedFrom: "未采用", needsReview: true });
   expect(rows.find((row) => row.code === "H2")).toMatchObject({ adoptedFrom: "待确认", needsReview: true });
 });
+
+it("keeps the original adopted baseline after a batch review edit is reopened", async () => {
+  const { buildEditedPayload } = await import("../components/pattern/editedPayload");
+  const { setWhiteRing } = await import("../lib/whiteRing");
+  const base = {
+    steps: [], legend: null, grid: { matrix: [["A1", "B2"]], counts: { A1: 1, B2: 1 }, colors: [], emptyCells: 0 }, counts: { A1: 10, B2: 5 }, method: "grid", confidence: 1, diff: [], source: { width: 1, height: 1 },
+    checks: [{ code: "A1", legend: 10, read: 10, status: "ok" }, { code: "B2", legend: 5, read: 5, status: "ok" }]
+  } as unknown as AnalyzeResult;
+  const first = buildEditedPayload(base, { A1: 12 }, null, false, 0)!.result; // A1 改值，B2 删除
+  expect(first.adoptedBaseline).toEqual({ A1: 10, B2: 5 });
+  expect(first.grid!.counts).toEqual({ A1: 1, B2: 1 });
+  // 重复核对：基线不被已编辑 counts 覆盖
+  const second = buildEditedPayload(first, { A1: 12, B2: 5 }, null, false, 0)!.result;
+  expect(second.adoptedBaseline).toEqual({ A1: 10, B2: 5 });
+  const rows = selectResultReviewRows(first.counts, first);
+  expect(rows.find((r) => r.code === "A1")).toMatchObject({ manualChanged: true, adoptedFrom: "手工" });
+  expect(rows.find((r) => r.code === "B2")).toMatchObject({ manualChanged: true, adoptedFrom: "未采用" });
+  // 恢复到基线值后不再算手工
+  const restored = selectResultReviewRows({ A1: 10, B2: 5 }, first);
+  expect(restored.every((r) => !r.manualChanged)).toBe(true);
+  // 切白圈时基线同步
+  const ring = { ...first, whiteRing: { applied: false, removed: { A1: 2 }, total: 2, cells: [], countsDelta: { A1: 2 }, legendDelta: {}, headerDelta: 0, statedDelta: 0, darkShareBefore: 0, darkShareAfter: 0 } } as unknown as AnalyzeResult;
+  const on = setWhiteRing(ring, true);
+  expect(on.adoptedBaseline).toEqual({ A1: 8, B2: 5 });
+  expect(on.counts).toEqual({ A1: 10 });
+  expect(setWhiteRing(on, false).adoptedBaseline).toEqual({ A1: 10, B2: 5 });
+});
+it("keeps a removed adopted colour visible when there was no legend or grid for it", () => {
+  const result = { counts: {}, adoptedBaseline: { A3: 13 }, grid: null, legend: null } as unknown as AnalyzeResult;
+  expect(selectResultReviewRows({}, result)).toMatchObject([
+    { code: "A3", count: 0, manualChanged: true, adoptedFrom: "未采用", grid: null, legend: null }
+  ]);
+});

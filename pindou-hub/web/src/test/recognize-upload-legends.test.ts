@@ -29,6 +29,25 @@ for (const chart of cases) {
 
 const captioned = new URL("../../../拼豆图/小红书12月/线条小狗对联.jpg", import.meta.url);
 const rounded = new URL("../../../拼豆图/小红书12月/吉伊招财猫.jpg", import.meta.url);
+const appleTree = new URL("../../../../testimage/apple-chiikawa-paired-footer.jpg", import.meta.url);
+it.skipIf(!existsSync(appleTree))("reads both rows of the apple-tree chart without merging nearby colours", async () => {
+  const decoded = jpeg.decode(readFileSync(appleTree), { useTArray: true, formatAsRGBA: true });
+  const result = await analyzePattern({ ...decoded, data: new Uint8ClampedArray(decoded.data) },
+    { ocr: true, kitId: "mard-221", dropWhiteRing: true });
+  expect(result.grid?.grid).toMatchObject({ cols: 80, rows: 104 });
+  // The labelled ruler itself is one cell wide. First bead starts inside the ruler at (97, 213).
+  expect(result.grid!.grid.x0).toBeCloseTo(97, 0);
+  expect(result.grid!.grid.y0).toBeCloseTo(213, 0);
+  expect(result.counts).toEqual({
+    A1: 383, A2: 110, A3: 13, A17: 74, A19: 127, A20: 39, A21: 221, A25: 367, A26: 40,
+    B11: 52, B16: 22, B17: 86, B29: 4, C6: 17, C13: 23, C24: 54, E2: 13, E12: 11,
+    F2: 6, F3: 1079, F5: 137, F10: 291, F13: 13, F14: 35, F15: 42, F18: 15, F22: 44,
+    F25: 179, G1: 47, G3: 162, G6: 4, G7: 50, G18: 113, G20: 454, H1: 499, H2: 477, H18: 126
+  });
+  expect(result.legend?.counts).toEqual(result.counts);
+  expect(result.legend?.verifiedPrint).toBe(true);
+}, 60_000);
+
 it.skipIf(!existsSync(rounded))("does not certify an incorrect code when complete footer entries change order", async () => {
   const decoded = jpeg.decode(readFileSync(rounded), { useTArray: true, formatAsRGBA: true });
   const data = new Uint8ClampedArray(decoded.data);

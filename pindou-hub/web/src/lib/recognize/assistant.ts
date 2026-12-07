@@ -21,6 +21,7 @@ import { refineSeparatedLegendPanels } from "./compactlegend";
 import { readCompactFieldHeader } from "./compactFieldHeader";
 import { hasDenseSideLegend, readDenseSideLegend } from "./historicalLegend";
 import { hasIncompleteRoundedLegend, preserveRoundedLegendCounts } from "./rulerSwatchLegend";
+import { readFramedLegend } from "./framedLegend";
 import { readTitleQuantities, readTitleCheckedLegend } from "./titleCheckedLegend";
 import { locateMard221Footer, readMard221Footer } from "./mard221Footer";
 import { footerCellEvidence } from "./footerCellEvidence";
@@ -279,6 +280,7 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
   // 2) 图例 OCR（总时限 OCR_BUDGET_MS，超时则放弃图例、继续用网格结果）
   throwIfAborted(signal);
   let legend: LegendReading | null = null;
+  let framedPrint = false;
   let legendSwatches: LegendSwatches | undefined;
   if (!ocrOn || options.legendOcr === false) {
     step("legend", "读取图例", "skip", "已跳过图例识别");
@@ -299,6 +301,14 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
               }
               step("footer-check", "核对页脚色块", "warn",
                 "检测到圆角色块，色号顺序或逐色用量未能与网格核实。已改用通用识别，请对照原图核对用量。");
+            }
+          }
+          if (detectedGrid && !options.region && !headerNonMard && header?.colors && header.total) {
+            const bottom = detectedGrid.y0 + detectedGrid.rows * detectedGrid.pitchY;
+            const framed = await readFramedLegend(src, bottom, {colors: header.colors, total: header.total}, sig);
+            if (framed) {
+              framedPrint = true;
+              return framed;
             }
           }
           if (titleFields && detectedGrid) {
@@ -360,6 +370,13 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
 
   // 图例色块的色号多半是按颜色猜的（文字没读出）：猜出来的色号不能当“封闭色板”，格子里印的色号才是依据；读完格内色号再回头给图例改名
   const explicitOtherPalette = headerNonMard || (!header?.kit && hasNonMardBrand(legend?.rawText ?? ""));
+  if (framedPrint && grid && !options.forceCols && !options.forceRows && !hasMatchingGridRulers(src, grid)) {
+    const insideRulers = { ...grid, x0: grid.x0 + grid.pitchX, y0: grid.y0 + grid.pitchY };
+    if (hasMatchingGridRulers(src, insideRulers)) {
+      grid = insideRulers;
+      step("grid-origin", "核对标尺", "ok", "已用上下、左右标尺的相同刻度定位第一格");
+    }
+  }
   const guessedLegend = !legend?.verifiedPrint && !explicitOtherPalette && legendCodesGuessed(legend);
   const legendComplete = !!legend?.palette?.length && legend.palette.filter((p) => (p.count ?? 0) > 0).length >= 0.9 * legend.palette.length &&
     (!header?.colors || legend.items.length >= 0.9 * header.colors);
@@ -476,7 +493,9 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
           });
           const overrides = (next.clusters ?? []).filter((c) => c.overridden).length;
           // 整体数量差异大得离谱（如投票把背景簇当成豆子）时不采用
-          if (sum(next.counts) > 0) {
+          const worsensPrintedMatch = framedPrint && legend &&
+            countDistance(next.counts, legend.counts) > countDistance(before.counts, legend.counts);
+          if (sum(next.counts) > 0 && !worsensPrintedMatch) {
             reading = next;
             cellCodesRead = true;
             confirmedWhiteVotes = r.confirmedVotes;
@@ -517,7 +536,8 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
               `读出 ${nRead}/${r.total} 个颜色的格内色号${r.recovered ? `（另 ${r.recovered} 个按校正后的颜色补全）` : ""}${ovTxt}，用时 ${((performance.now() - t1) / 1000).toFixed(1)} 秒`);
           } else {
             reading = before;
-            step("cellcode", "读取格内色号", "warn", "格内色号读取结果不可用，按颜色匹配");
+            step("cellcode", "读取格内色号", "warn", worsensPrintedMatch
+              ? "按格内文字改色会增加与印刷用量的差异，预览保留色块匹配结果" : "格内色号读取结果不可用，按颜色匹配");
           }
         } else {
           step("cellcode", "读取格内色号", "warn", "没有读出可信的格内色号，按颜色匹配");
@@ -1086,6 +1106,14 @@ function applyForce(grid: GridDetection | null, src: PixelSource, o: AnalyzeOpti
 }
 
 // ── 图例读取 ──
+
+function countDistance(read: Counts, printed: Counts): number {
+  let difference = 0;
+  for (const code of new Set([...Object.keys(read), ...Object.keys(printed)])) {
+    difference += Math.abs((read[code] ?? 0) - (printed[code] ?? 0));
+  }
+  return difference;
+}
 
 const OCR_BUDGET_MS = 12_000;
 const CELL_BUDGET_MS = 8_000;

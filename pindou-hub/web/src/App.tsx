@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, PageSkeleton, Sheet, ToastHost, useRoute } from "./components/ui";
 import { useData } from "./lib/db";
 import { useSyncState } from "./lib/sync";
@@ -58,6 +58,30 @@ function SyncLine() {
       <span>{label}{sync.hubName ? ` · ${sync.hubName}` : ""}{sync.message && sync.phase !== "idle" && sync.phase !== "unpaired" ? ` · ${sync.message}` : ""}</span>
     </div>
   );
+}
+
+/** 页面模块加载/渲染失败时只替换主区域：侧栏与导航保留；换路由（resetKey 变化）即复位。不自动刷新，避免丢未保存的编辑。 */
+const isChunkError = (e: unknown) => /dynamically imported module|importing a module script|loading chunk|loading css chunk|preload css/i.test(String((e as { message?: string } | null)?.message ?? e));
+class RouteErrorBoundary extends Component<{ resetKey: string; children: ReactNode }, { error: unknown }> {
+  state: { error: unknown } = { error: null };
+  static getDerivedStateFromError(error: unknown) { return { error: error ?? new Error("unknown") }; }
+  componentDidUpdate(prev: { resetKey: string }) {
+    if (prev.resetKey !== this.props.resetKey && this.state.error) this.setState({ error: null });
+  }
+  render() {
+    if (!this.state.error) return this.props.children;
+    const stale = isChunkError(this.state.error);
+    return (
+      <div className="page-enter" role="alert" style={{ maxWidth: 520, margin: "12vh auto", padding: "0 20px", textAlign: "center" }}>
+        <h1 tabIndex={-1} style={{ fontSize: 20, margin: "0 0 10px" }}>{stale ? "这个页面没能加载" : "这个页面出错了"}</h1>
+        <p className="meta" style={{ margin: "0 0 18px", lineHeight: 1.7 }}>
+          {stale ? "页面文件未能载入，应用可能刚刚更新。" : "页面遇到了问题。"}
+          可以切换到其他页面，或刷新后重试。
+        </p>
+        <button type="button" className="btn btn-iron" onClick={() => location.reload()}>刷新页面</button>
+      </div>
+    );
+  }
 }
 
 function Page() {
@@ -220,9 +244,11 @@ export default function App() {
 
       <main className="main" id="main" tabIndex={-1} style={{ outline: "none" }}>
         {data.ready ? (
-          <Suspense fallback={<PageSkeleton />}>
-            <div className="page-enter" key={route.parts[0] ?? "home"}><Page /></div>
-          </Suspense>
+          <RouteErrorBoundary resetKey={path}>
+            <Suspense fallback={<PageSkeleton />}>
+              <div className="page-enter" key={route.parts[0] ?? "home"}><Page /></div>
+            </Suspense>
+          </RouteErrorBoundary>
         ) : <PageSkeleton />}
       </main>
 

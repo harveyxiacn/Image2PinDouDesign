@@ -6,6 +6,7 @@ import { compareCodes as compareAlphanumericCodes } from "../../lib/build";
 import { colorOf, normalizeCode } from "../../lib/palette";
 import { BeadCode, DiffNumber, Icon, fmt } from "../ui";
 import type { ReviewEvidenceRow } from "../../lib/recognize/reviewEvidence";
+import { applyCountEdit, describeEdit, parseCountDraft } from "./countEdit";
 import "./pattern.css";
 
 /** 与下方图例用量的逐色核对结果（assistant 的 checks） */
@@ -13,8 +14,12 @@ export type CheckMap = Record<string, { status: "ok" | "short" | "over" | "no-le
 export type DiffMap = Record<string, { legend: number; grid: number }>;
 
 /** 可编辑的色号用量表。diff 提供时标出图例与网格不一致的色号。 */
-export default function CountsEditor({ counts, onChange, diff, checks, evidenceRows, visibleCodes, readOnly, focusCode, onPick, stagger, sortBy = "quantity" }: {
+export default function CountsEditor({ counts, onChange, diff, checks, evidenceRows, visibleCodes, readOnly, focusCode, onPick, stagger, sortBy = "quantity", onTouch, touchedCodes }: {
   sortBy?: "code" | "quantity";
+  /** 本次核对中被操作过的色号：已与读数一致时用一行轻量说明解释它为什么还在表里。 */
+  touchedCodes?: ReadonlySet<string>;
+  /** 用户刚操作过某个色号（编辑、添加、删除）。识别面板据此在筛选下保留该行。 */
+  onTouch?: (code: string) => void;
   counts: Counts; onChange?: (next: Counts) => void; diff?: DiffMap | null; checks?: CheckMap | null;
   /** 图例、网格与最终用量的逐色证据。图例或网格读不到时保持 null。 */
   evidenceRows?: ReviewEvidenceRow[];
@@ -27,6 +32,7 @@ export default function CountsEditor({ counts, onChange, diff, checks, evidenceR
   const [code, setCode] = useState("");
   const [count, setCount] = useState("");
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const hasChecks = !!checks && Object.keys(checks).length > 0;
   const evidenceByCode = new Map(evidenceRows?.map((row) => [row.code, row]));
   const showEvidence = evidenceRows ? evidenceRows.some((row) => row.legend !== null || row.grid !== null) : !!diff;
@@ -37,19 +43,29 @@ export default function CountsEditor({ counts, onChange, diff, checks, evidenceR
   const codes = [...allCodes].filter((code) => !requested || requested.has(code)).sort(sortBy === "code"
     ? compareAlphanumericCodes
     : (a, b) => ((counts[b] ?? evidenceByCode.get(b)?.count ?? 0) - (counts[a] ?? evidenceByCode.get(a)?.count ?? 0)) || compareCodes(a, b));
-  const set = (c: string, n: number) => onChange?.({ ...counts, [c]: Math.max(0, Math.round(n) || 0) });
-  const remove = (c: string) => { const next = { ...counts }; delete next[c]; onChange?.(next); };
+  const set = (c: string, n: number) => { onTouch?.(c); onChange?.({ ...counts, [c]: Math.max(0, Math.round(n) || 0) }); };
+  const remove = (c: string) => {
+    const next = { ...counts }; delete next[c]; onTouch?.(c); setError("");
+    // 没有证据行的色号删除后整行消失：把色号带到表尾的添加框里，输入数量即可恢复。
+    if (evidenceByCode.has(c)) setNotice(`已删除 ${c}，可在该行重新输入数量恢复`);
+    else { setCode(c); setNotice(`已删除 ${c}，可在下方输入数量恢复`); }
+    onChange?.(next);
+  };
 
   const add = () => {
     const normalized = normalizeCode(code);
     if (!normalized) { setError(`“${code.trim() || "空"}”不是有效的 MARD 色号`); return; }
-    const n = Math.round(Number(count));
-    if (!Number.isFinite(n) || n <= 0) { setError("数量要大于 0"); return; }
+    const parsed = parseCountDraft(count);
+    if (!parsed.ok || parsed.value <= 0) { setError("数量要填大于 0 的整数"); return; }
     setError("");
-    onChange?.({ ...counts, [normalized]: (counts[normalized] ?? 0) + n });
+    const edit = applyCountEdit(counts, normalized, parsed.value);
+    onTouch?.(normalized);
+    setNotice(describeEdit(normalized, edit.previous, edit.next));
+    onChange?.(edit.counts);
     setCode(""); setCount("");
   };
 
+  const existing = Object.hasOwn(counts, normalizeCode(code) ?? "");
   return (
     <div className="pt-counts" data-review-table={evidenceRows ? "true" : undefined}>
       <div className="table-wrap">
@@ -72,7 +88,6 @@ export default function CountsEditor({ counts, onChange, diff, checks, evidenceR
               const grid = evidence ? evidence.grid : d?.grid ?? null;
               const differs = legend !== null && grid !== null && legend !== grid;
               const adopted = Object.hasOwn(counts, c);
-              const value = adopted ? counts[c] : "";
               const gridDelta = evidence ? evidence.delta : legend !== null && grid !== null ? grid - legend : null;
               return (
                 <tr key={c} data-diff={differs} data-focus={focusCode === c} data-click={!!onPick} data-in={stagger ? "" : undefined}
@@ -88,6 +103,7 @@ export default function CountsEditor({ counts, onChange, diff, checks, evidenceR
                     {!adopted ? <span className="chip pt-check-chip">未采用</span> : null}
                     {evidence?.manualChanged ? <span className="chip pt-check-chip">已手工修改</span> : null}
                     {evidence?.needsReview ? <span className="pt-evidence-reason">{evidence.reason}</span> : null}
+                    {evidence && !evidence.needsReview && touchedCodes?.has(c) ? <span className="pt-evidence-reason" data-kept-note>本次已编辑 · 与读数一致</span> : null}
                     {!evidenceRows && checks?.[c] ? <CheckChip check={checks[c]} /> : null}
                     {differs && gridDelta !== null ? <span className="chip chip-amber pt-diff-chip" title="网格数量减去图例数量">网格 {signed(gridDelta)}</span> : null}
                   </td>
@@ -96,8 +112,7 @@ export default function CountsEditor({ counts, onChange, diff, checks, evidenceR
                   {showAdoption ? <td className="pt-evidence-source">{evidence ? <AdoptedChip adoptedFrom={evidence.adoptedFrom} /> : <SourceChip source={checks?.[c]?.source} check={checks?.[c]} adoptedCount={adopted ? counts[c] : null} />}</td> : null}
                   <td className="r pt-evidence-count">
                     {readOnly ? <span className="num">{adopted ? fmt(counts[c]) : "未采用"}</span> : (
-                      <input className="input pt-num num" type="number" inputMode="numeric" min={0} placeholder="未采用" value={value} aria-label={`${c} 数量`}
-                        onChange={(e) => set(c, Number(e.target.value))} onClick={(e) => e.stopPropagation()} />
+                      <CountInput code={c} value={adopted ? counts[c] : null} onCommit={(n) => { setError(""); setNotice(""); set(c, n); }} onInvalid={(msg) => { setNotice(""); setError(msg); }} />
                     )}
                   </td>
                   {!readOnly ? (
@@ -117,10 +132,11 @@ export default function CountsEditor({ counts, onChange, diff, checks, evidenceR
         <>
           <form className="pt-add" onSubmit={(e) => { e.preventDefault(); add(); }}>
             <input className="input code" placeholder="色号，如 A12" value={code} onChange={(e) => setCode(e.target.value)} aria-label="新增色号" />
-            <input className="input num" type="number" inputMode="numeric" min={1} placeholder="数量" value={count} onChange={(e) => setCount(e.target.value)} aria-label="新增数量" style={{ flex: "0 1 96px" }} />
-            <button className="btn btn-sm" type="submit"><Icon name="plus" />添加</button>
+            <input className="input num" type="text" inputMode="numeric" pattern="[0-9]*" placeholder="数量" value={count} onChange={(e) => setCount(e.target.value)} aria-label="新增数量" style={{ flex: "0 1 96px" }} />
+            <button className="btn btn-sm" type="submit"><Icon name="plus" />{existing ? "设置数量" : "添加"}</button>
           </form>
           {error ? <div className="pt-err" style={{ padding: "0 12px 10px" }} role="alert">{error}</div> : null}
+          {!error && notice ? <div className="meta" style={{ padding: "0 12px 10px" }} role="status">{notice}</div> : null}
         </>
       ) : null}
     </div>
@@ -164,4 +180,23 @@ function CheckChip({ check }: { check: CheckMap[string] }) {
   if (check.status === "short") return <span className="chip chip-amber pt-check-chip" title={`比下方图例少 ${n} 颗`}>少 {n}</span>;
   if (check.status === "over") return <span className="chip chip-amber pt-check-chip" title={`比下方图例多 ${n} 颗`}>多 {n}</span>;
   return <span className="chip pt-check-chip" title="下方图例里没有这个色号">无图例</span>;
+}
+
+/** 行内数量输入：输入过程保留原始字符串，空串（退格中）不写 0；合法数字即时生效，失焦后回到当前采用值。 */
+function CountInput({ code, value, onCommit, onInvalid }: { code: string; value: number | null; onCommit: (n: number) => void; onInvalid: (msg: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const shown = draft ?? (value === null ? "" : String(value));
+  return (
+    <input className="input pt-num num" type="text" inputMode="numeric" pattern="[0-9]*" placeholder="未采用" value={shown} aria-label={`${code} 数量`}
+      onClick={(e) => e.stopPropagation()}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        const parsed = parseCountDraft(raw);
+        if (parsed.ok) onCommit(parsed.value);
+        else if (!parsed.empty) onInvalid(`${code} 数量要填非负整数`);
+      }}
+      onBlur={() => setDraft(null)}
+      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); (e.target as HTMLInputElement).blur(); } }} />
+  );
 }

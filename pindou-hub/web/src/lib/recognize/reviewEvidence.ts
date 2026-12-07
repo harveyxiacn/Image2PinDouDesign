@@ -125,7 +125,8 @@ export function selectResultReviewRows(counts: Counts, result: AnalyzeResult): R
   const gridCounts = result.grid?.counts ?? {};
   const gridAvailable = !!result.grid;
   const original = new Map((result.checks ?? []).map((check) => [check.code, check]));
-  const codes = new Set([...Object.keys(counts), ...Object.keys(result.counts), ...Object.keys(legendCounts), ...Object.keys(gridCounts), ...original.keys()]);
+  const baselineCounts = result.adoptedBaseline ?? result.counts;
+  const codes = new Set([...Object.keys(counts), ...Object.keys(baselineCounts), ...Object.keys(result.counts), ...Object.keys(legendCounts), ...Object.keys(gridCounts), ...original.keys()]);
   const gridEvidence = new Set([...Object.keys(gridCounts), ...Object.keys(legendCounts), ...original.keys()]);
   const checks: Check[] = [...codes].map((code) => {
     const prior = original.get(code);
@@ -141,6 +142,6 @@ export function selectResultReviewRows(counts: Counts, result: AnalyzeResult): R
     alternativeCodes: alternatives,
     gridEvidenceCodes: gridEvidence,
     verifiedPrint: result.legend?.verifiedPrint,
-    baselineCounts: result.counts
+    baselineCounts
   });
 }

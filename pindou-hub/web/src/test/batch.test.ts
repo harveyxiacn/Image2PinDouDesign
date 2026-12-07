@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classify, folderOf, gridCapacity, headerChecks, isHashName, isImageFile, itemProgress, mismatchCount, nextWaiting, reduceBatch, summarize, announceFor, savedName, matchesFilter, readBatchStatus, type BatchItem } from "../lib/batch";
 import type { AnalyzeResult } from "../lib/recognize/types";
+import { buildEditedPayload } from "../components/pattern/editedPayload";
 
 const file = (name: string, rel = "", size = 10) => ({ name, type: "image/jpeg", size, webkitRelativePath: rel }) as unknown as File;
 const step = (id: string) => ({ id, label: id, status: "ok" as const, detail: "" });
@@ -192,5 +193,53 @@ describe("batch filter and status default", () => {
   });
   it("status defaults to planned when storage is unavailable", () => {
     expect(readBatchStatus()).toBe("planned");
+  });
+});
+
+describe("采用中的 counts 与表头核对 / 网格容量", () => {
+  const header = { cols: 55, rows: 61, colors: 2, total: 5429 };
+  const base = () => result({ counts: { A1: 3000, B2: 2429 }, header, grid: { ...result().grid!, counts: { A1: 3000, B2: 2429 } } });
+  it("不传 counts 时沿用识别结果；传入采用 counts 时总数按它判断", () => {
+    const r = base();
+    expect(headerChecks(r).find((c) => c.key === "total")).toMatchObject({ ok: true, read: "5429 颗" });
+    const adopted = { A1: 3000, B2: 4032 };
+    expect(headerChecks(r, adopted).find((c) => c.key === "total")).toMatchObject({ ok: false, read: "7032 颗" });
+    expect(headerChecks(r, {}).find((c) => c.key === "total")).toMatchObject({ ok: false, read: "0 颗" });
+    expect(headerChecks(r, adopted).find((c) => c.key === "size")?.ok).toBe(true);
+  });
+  it("容量按采用 counts 计算，网格尺寸来自原始结果", () => {
+    expect(gridCapacity(base(), { A1: 3000, B2: 4032 })).toMatchObject({ cols: 55, rows: 61, capacity: 3355, total: 7032 });
+    expect(gridCapacity(base())?.total).toBe(5429);
+  });
+});
+
+describe("buildEditedPayload", () => {
+  const orig = () => result({ counts: { A1: 100, B2: 50 }, grid: { ...result().grid!, matrix: [["A1", "B2"]], counts: { A1: 1, B2: 1 } } });
+  it("无变化不回传", () => {
+    expect(buildEditedPayload(orig(), { A1: 100, B2: 50 }, [["A1", "B2"]], false, 0)).toBeUndefined();
+  });
+  it("仅改数量：result.counts 用采用值，grid.counts 仍是网格原读数", () => {
+    const r = orig();
+    const p = buildEditedPayload(r, { A1: 130, B2: 50 }, [["A1", "B2"]], false, 0)!;
+    expect(p.result.counts).toEqual({ A1: 130, B2: 50 });
+    expect(p.result.grid?.counts).toEqual({ A1: 1, B2: 1 });
+    expect(p.reasons[0]).toContain("修改用量");
+  });
+  it("改了格子：grid.counts 按新矩阵重算，colorMatch 清空", () => {
+    const p = buildEditedPayload(orig(), { A1: 2, B2: 0 }, [["A1", "A1"]], true, 1)!;
+    expect(p.result.grid?.counts).toEqual({ A1: 2 });
+    expect(p.result.colorMatch).toBeUndefined();
+    expect(p.changedCells).toBe(1);
+  });
+  it("没有网格时也带回用量修改，且不凭空造 grid", () => {
+    const r = result({ grid: null, counts: { A1: 100 }, method: "legend" });
+    const p = buildEditedPayload(r, { A1: 120 }, null, false, 0)!;
+    expect(p.result.counts).toEqual({ A1: 120 });
+    expect(p.result.grid).toBeNull();
+    expect(p.counts).toEqual({ A1: 120 });
+  });
+  it("采用 counts 超出网格容量时 reasons 反映采用值", () => {
+    const p = buildEditedPayload(orig(), { A1: 4000, B2: 50 }, [["A1", "B2"]], false, 0)!;
+    expect(p.reasons.join()).toContain("最多 3355 格");
   });
 });
