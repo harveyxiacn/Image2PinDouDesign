@@ -12,7 +12,7 @@ import { setWhiteRing } from "../../lib/whiteRing";
 import { ALL_CODES, colorOf, managedCodes, normalizeCode, normalizeKitId } from "../../lib/palette";
 import { useData } from "../../lib/db";
 import { stockByCode } from "../../lib/inventory";
-import { countMatrixColors, countsEqual, matrixDiffCount, matrixEqual, normalizeMatrix, paintCells, replaceCode, type BrushSize, type MatrixCell } from "../../lib/matrixEdit";
+import { applyChanges, applyCountDelta, countMatrixColors, countsEqual, matrixDiffCount, matrixEqual, normalizeMatrix, paintCells, replaceCode, type BrushSize, type MatrixCell } from "../../lib/matrixEdit";
 import { ConfirmSheet, DiffNumber, Icon, fmt, navigate, prefersReducedMotion, toast } from "../ui";
 import ImageDrop from "./ImageDrop";
 import { useLeaveGuard } from "./useLeaveGuard";
@@ -74,9 +74,14 @@ function codesByFrequency(matrix: Matrix): string[] {
   return Object.keys(tally).sort((a, b) => (tally[b] ?? 0) - (tally[a] ?? 0) || a.localeCompare(b));
 }
 
-const RING_PREF_KEY = "pindou.dropWhiteRing";
-function loadRingPref(): boolean {
-  try { return localStorage.getItem(RING_PREF_KEY) !== "0"; } catch { return true; }
+// 旧键的 true 是历史版本的自动默认，不能把它误当成用户选择。
+// 只有新键由用户点过开关后才会覆盖每张新图纸的安全默认。
+const RING_PREF_KEY = "pindou.dropWhiteRing.explicit";
+function loadRingPref(): boolean | null {
+  try {
+    const saved = localStorage.getItem(RING_PREF_KEY);
+    return saved === "1" ? true : saved === "0" ? false : null;
+  } catch { return null; }
 }
 function saveRingPref(on: boolean) {
   try { localStorage.setItem(RING_PREF_KEY, on ? "1" : "0"); } catch { /* 无痕模式 / 存储被禁用：只在本次有效 */ }
@@ -110,9 +115,9 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
   const [rows, setRows] = useState("");
   const [steps, setSteps] = useState<AssistantStep[]>([]);
   const [running, setRunning] = useState(false);
-  // 白色外圈：analyzePattern 已按“去掉”算好，这里只切换视图（不重新 OCR）；选择按设备记住
+  // 白色外圈：rawResult 永远保留原图网格；这里只切换可拼用量（不重新 OCR）。
   const [rawResult, setResult] = useState<AnalyzeResult | null>(null);
-  const [ringOn, setRingOn] = useState<boolean>(loadRingPref);
+  const [ringOn, setRingOn] = useState(false);
   const result = useMemo(() => (rawResult ? setWhiteRing(rawResult, ringOn) : null), [rawResult, ringOn]);
   const [counts, setCounts] = useState<Counts>({});
   const [sortBy, setSortBy] = useState<"code" | "quantity">("code");
@@ -206,13 +211,18 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
       const forceRows = Number(opts.rows) > 0 ? Math.round(Number(opts.rows)) : null;
       setRanForced(forceCols != null || forceRows != null);
       const res = await analyzePattern(px, {
-        region: opts.region, ocr: opts.ocr || opts.cellCodes, legendOcr: opts.ocr, cellCodes: opts.cellCodes, treatBackgroundAsEmpty: opts.bgEmpty, forceCols, forceRows, signal: ctl.signal, dropWhiteRing: loadRingPref(), kitId,
+        region: opts.region, ocr: opts.ocr || opts.cellCodes, legendOcr: opts.ocr, cellCodes: opts.cellCodes, treatBackgroundAsEmpty: opts.bgEmpty, forceCols, forceRows, signal: ctl.signal, kitId,
         enhance: modeRef.current === "off" ? "off" : "auto", enhanced: modeRef.current === "off" ? null : enhRef.current,
         ocrSource: fullRef.current && fullRef.current.width > px.width ? fullRef.current : undefined,
         onProgress: (step) => setSteps((prev) => { const i = prev.findIndex((s) => s.id === step.id); return i < 0 ? [...prev, step] : prev.map((s, k) => (k === i ? step : s)); })
       });
       if (ctl.signal.aborted) return;
-      setSteps(res.steps); setResult(res); setCounts({ ...res.counts });
+      const original = setWhiteRing(res, false);
+      const hasPrintedUsage = Object.values(res.legend?.counts ?? {}).some((count) => count > 0);
+      // 有印刷图例的新上传一律从原图开始；去圈偏好只给没有图例的图片。
+      const selectedRing = hasPrintedUsage ? false : loadRingPref() ?? res.whiteRing?.applied ?? false;
+      const shown = setWhiteRing(original, selectedRing);
+      setSteps(shown.steps); setResult(original); setRingOn(selectedRing); setCounts({ ...shown.counts });
     } catch (e) {
       if (!ctl.signal.aborted) setError(e instanceof Error ? e.message : "识别失败");
     } finally {
@@ -286,7 +296,13 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
       fullRef.current = full;
       pixelsRef.current = px; setPixels(px);
       const sd = seedRef.current;
-      if (sd) { setSteps(sd.result.steps); setResult(sd.result); setCounts({ ...setWhiteRing(sd.result, loadRingPref()).counts }); setForceChart(true); }
+      if (sd) {
+        const original = setWhiteRing(sd.result, false);
+        // 已保存 / 批量 seed 反映这一张图当时的实际选择，不能被另一张图的偏好覆盖。
+        const selectedRing = sd.result.whiteRing?.applied ?? false;
+        const shown = setWhiteRing(original, selectedRing);
+        setSteps(shown.steps); setResult(original); setRingOn(selectedRing); setCounts({ ...shown.counts }); setForceChart(true);
+      }
       else {
         const ok = await prepare(px, tok);
         if (ok && alive) void run({ region: null, ocr, cellCodes, bgEmpty, cols: "", rows: "" });
@@ -412,14 +428,17 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
         ? [`已手动修改 ${changedCells} 格，自动检查基于修改前结果`, ...(heavy || !result ? [] : reviewReasonsFor(result, counts))]
         : heavy || !result ? [] : reviewReasonsFor(result, counts);
       const reasons = [...legendCorrectionReasons(corrections), ...baseReasons];
+      // 保存当前可拼矩阵 / 采用量；识别证据快照始终保存原图带圈版本，
+      // 所以图库重新打开时不会把“去圈后的数量”伪装成印刷图例或原始网格。
+      const originalEvidence = result ? setWhiteRing(result, false) : null;
       const p = await createPattern(values, {
         kind: "recognized", method, counts, imageId: meta.id,
         legendCorrections: hasCorrections ? corrections : undefined,
-        statedTotal: result?.legend?.statedTotal ?? undefined,
-        recognitionLegend: result?.legend?.counts,
-        recognitionGrid: result?.grid?.counts,
-        recognitionCounts: result?.adoptedBaseline ?? result?.counts,
-        recognitionLegendVerified: result?.legend?.verifiedPrint,
+        statedTotal: originalEvidence?.legend?.statedTotal ?? undefined,
+        recognitionLegend: originalEvidence?.legend?.counts,
+        recognitionGrid: originalEvidence?.grid?.counts,
+        recognitionCounts: originalEvidence?.adoptedBaseline ?? originalEvidence?.counts,
+        recognitionLegendVerified: originalEvidence?.legend?.verifiedPrint,
         width: keepMatrix ? result?.grid?.grid.cols : undefined,
         height: keepMatrix ? result?.grid?.grid.rows : undefined,
         matrix: savedMatrix,
@@ -473,6 +492,10 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
   const pick = (code: string) => setFocus((f) => (f === code ? null : code));
   const gridCols = result?.grid?.grid.cols ?? 0;
   const gridRows = result?.grid?.grid.rows ?? 0;
+  // 与“未读到印刷图例”的既有提示保持同一判定：有图例对象但没读到有效数量仍可核对复原。
+  const noPrintedLegend = !Object.keys(result?.legend?.counts ?? {}).length;
+  const detachedWhite = noPrintedLegend ? result?.detachedWhiteIslands ?? [] : [];
+  const restorableDetachedWhite = detachedWhite.filter(([r, c]) => matrix?.[r]?.[c] === null);
 
   const remember = (snapshot: EditSnapshot) => {
     setEditHistory((h) => ({ past: [...h.past.slice(-(MAX_EDIT_HISTORY - 1)), snapshot], future: [] }));
@@ -501,6 +524,16 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
     toast(`已${to ? `把 ${sourceCode} 换成 ${to}` : `删除 ${sourceCode}`}（${fmt(out.changes.length)} 格），可撤销`);
     setSourceCode(to);
     if (to) setBrushCode(to);
+  };
+  /** 无图例时，给用户复原被“孤立浅白格”清理掉的原格；只改仍为空的候选，保留其他手工编辑。 */
+  const restoreDetachedWhiteIslands = () => {
+    if (!matrix || !result?.grid || !noPrintedLegend || !detachedWhite.length) return;
+    const changes = detachedWhite.flatMap(([r, c, code]) =>
+      r >= 0 && c >= 0 && r < gridRows && c < gridCols && matrix[r]?.[c] === null ? [{ r, c, from: null, to: code }] : []
+    );
+    if (!changes.length) { toast("这些候选格已被手动处理"); return; }
+    applyMatrixEdit({ matrix: applyChanges(matrix, changes), counts: applyCountDelta(counts, changes) });
+    toast(`已恢复 ${fmt(changes.length)} 个孤立浅色格，可一次撤销`);
   };
   const recalcCounts = () => {
     if (!matrix) return;
@@ -578,7 +611,11 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
     setSourceCode(code);
     if (!brushCode || !colorOf(brushCode)) setBrushCode(code);
   };
-  const editedPayload = (): RecognizeEditPayload | undefined => (result ? buildEditedPayload(result, counts, matrix, matrixDirty, changedCells, corrections) : undefined);
+  const editedPayload = (): RecognizeEditPayload | undefined => {
+    if (!result) return;
+    const outlineChanged = !!seed && !!result.whiteRing?.applied !== !!seed.result.whiteRing?.applied;
+    return buildEditedPayload(result, counts, matrix, matrixDirty, changedCells, corrections, outlineChanged);
+  };
   const requestClear = () => {
     if (hasUnsavedEdits) {
       setConfirmAsk({ title: "放弃未保存修改", message: "修改还没保存，确定离开当前图纸？", confirmLabel: "确定离开", danger: true, run: onClear });
@@ -782,8 +819,23 @@ export default function RecognizePanel({ file, onFile, onClear, onGenerate, seed
                 </label>
                 <p className="meta" style={{ margin: 0 }}>
                   {Object.entries(result.whiteRing.removed).map(([c, n]) => `${c} ${fmt(n)} 格`).join("、")}：人物轮廓外面一圈白豆（原图把它算作豆子）。
-                  {result.whiteRing.applied ? `去掉后外圈是黑色轮廓${result.whiteRing.headerDelta || result.whiteRing.statedDelta ? "，图上标注的总数已同步扣掉这一圈" : ""}。` : "现在保留着这一圈。"}
+                  {result.whiteRing.applied ? "去掉后外圈是黑色轮廓；采用量和网格已更新，印刷图例与图上标注保持原值。" : "现在保留着这一圈；这是原图印刷用量对应的网格。"}
                 </p>
+              </div>
+            ) : null}
+            {detachedWhite.length ? (
+              <div className="notice" data-detached-white style={{ margin: "8px 12px 0" }}>
+                <b>核对孤立浅色格</b>
+                <details className="rc-more" style={{ margin: "4px 0 8px" }}>
+                  <summary>查看 {fmt(detachedWhite.length)} 个自动当作空格的候选坐标</summary>
+                  <p className="meta" style={{ margin: "4px 0 0" }}>{detachedWhite.map(([r, c, code]) => `列 ${c + 1}、行 ${r + 1}、${code}`).join("；")}。</p>
+                </details>
+                <button type="button" className="btn btn-sm" onClick={restoreDetachedWhiteIslands} disabled={!restorableDetachedWhite.length}>
+                  恢复仍为空的 {fmt(restorableDetachedWhite.length)} 格
+                </button>
+                <button type="button" className="btn btn-sm btn-ghost" data-detached-white-undo onClick={undo} disabled={!editHistory.past.length}>
+                  撤销上一步
+                </button>
               </div>
             ) : null}
             {noticeList.slice(0, noticeShown).map((n) => n.node)}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { dropWhiteRing, isWhiteFamily } from "../lib/whiteRing";
+import { dropWhiteRing, isWhiteFamily, setWhiteRing } from "../lib/whiteRing";
+import type { AnalyzeResult } from "../lib/recognize/types";
 
 // K = H7 黑，W = H2 白，Y = A5 金黄，. = 空
 const KEY: Record<string, string | null> = { ".": null, K: "H7", W: "H2", Y: "A5", w: "H1", G: "H9" };
@@ -319,5 +320,78 @@ describe("dropWhiteRing", () => {
       expect(r.total).toBe(0);
       expect(r.second).toBe(0);
     });
+  });
+});
+
+describe("setWhiteRing", () => {
+  it("只改变可拼网格和采用量，印刷图例、页脚标注在开关来回后保持原图数值", () => {
+    const base = {
+      steps: [],
+      method: "legend+grid",
+      confidence: 1,
+      source: { width: 2, height: 1 },
+      counts: { H2: 12 },
+      adoptedBaseline: { H2: 12 },
+      grid: { matrix: [["H2", "H2"]], counts: { H2: 12 }, colors: [{ code: "H2", count: 12 }], emptyCells: 0 },
+      legend: {
+        verifiedPrint: true,
+        counts: { H2: 12 },
+        items: [{ code: "H2", count: 12, source: "印刷" }],
+        palette: [{ code: "H2", count: 12, rgb: { r: 255, g: 255, b: 255 } }],
+        statedTotal: 12,
+        rawText: "H2 12"
+      },
+      header: { cols: 2, rows: 1, colors: 1, total: 12 },
+      diff: [{ code: "H2", legend: 12, grid: 12 }],
+      checks: [{ code: "H2", legend: 12, read: 12, status: "ok" }],
+      whiteRing: {
+        applied: false, removed: { H2: 2 }, total: 2, cells: [[0, 0, "H2"], [0, 1, "H2"]],
+        countsDelta: { H2: 2 },
+        darkShareBefore: 0, darkShareAfter: 1
+      }
+    } as unknown as AnalyzeResult;
+
+    const trimmed = setWhiteRing(base, true);
+    expect(trimmed.counts).toEqual({ H2: 10 });
+    expect(trimmed.grid?.counts).toEqual({ H2: 10 });
+    expect(trimmed.diff).toEqual([{ code: "H2", legend: 12, grid: 10 }]);
+    expect(trimmed.checks).toEqual([{ code: "H2", legend: 12, read: 10, status: "short" }]);
+    expect(trimmed.legend?.counts).toEqual({ H2: 12 });
+    expect(trimmed.legend?.items[0].count).toBe(12);
+    expect(trimmed.legend?.palette?.[0].count).toBe(12);
+    expect(trimmed.legend?.statedTotal).toBe(12);
+    expect(trimmed.header?.total).toBe(12);
+
+    const restored = setWhiteRing(trimmed, false);
+    expect(restored.counts).toEqual(base.counts);
+    expect(restored.grid?.counts).toEqual(base.grid?.counts);
+    expect(restored.legend).toEqual(base.legend);
+    expect(restored.header).toEqual(base.header);
+    expect(restored.diff).toEqual(base.diff);
+    expect(restored.checks).toEqual(base.checks);
+  });
+
+  it("去圈让原本一致的印刷色号产生差异时，把该色加入 diff", () => {
+    const base = {
+      steps: [], method: "legend+grid", confidence: 1, source: { width: 1, height: 1 }, counts: { H2: 6 },
+      grid: { matrix: [["H2"]], counts: { H2: 6 }, colors: [{ code: "H2", count: 6 }], emptyCells: 0 },
+      legend: { counts: { H2: 6 }, items: [], statedTotal: 6, rawText: "H2 6" },
+      diff: [], checks: [{ code: "H2", legend: 6, read: 6, status: "ok" }],
+      whiteRing: { applied: false, removed: { H2: 1 }, total: 1, cells: [[0, 0, "H2"]], countsDelta: { H2: 1 }, darkShareBefore: 0, darkShareAfter: 1 }
+    } as unknown as AnalyzeResult;
+    const trimmed = setWhiteRing(base, true);
+    expect(trimmed.diff).toEqual([{ code: "H2", legend: 6, grid: 5 }]);
+    expect(trimmed.checks).toEqual([{ code: "H2", legend: 6, read: 5, status: "short" }]);
+  });
+});
+
+describe("white-ring default", () => {
+  it("任何正数印刷图例都保留原图白圈；无图例才沿用自动去圈", async () => {
+    const { shouldApplyWhiteRing } = await import("../lib/recognize/assistant");
+    expect(shouldApplyWhiteRing(undefined, { counts: { H2: 438 } } as never)).toBe(false);
+    expect(shouldApplyWhiteRing(undefined, { counts: { H2: 0 } } as never)).toBe(true);
+    expect(shouldApplyWhiteRing(undefined, null)).toBe(true);
+    expect(shouldApplyWhiteRing(true, { counts: { H2: 438 } } as never)).toBe(true);
+    expect(shouldApplyWhiteRing(false, null)).toBe(false);
   });
 });

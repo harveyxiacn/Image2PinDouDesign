@@ -129,7 +129,7 @@ export type AnalyzeOptions = {
   enhance?: "auto" | "off" | "force";
   /** 界面已经算好的高清化结果（坐标按 image.width / src.width 缩放），传了就不再重复计算 */
   enhanced?: EnhanceResult | null;
-  /** 去掉人物外面那一圈白豆（作者加的“贴纸描边”，后面紧贴黑色轮廓时才去）。默认 true；false 时只检测、不去（结果里 whiteRing.applied = false）。 */
+  /** 去掉人物外面那一圈白豆（作者加的“贴纸描边”，后面紧贴黑色轮廓时才去）。传 true 才强制去掉；false 时只检测不去。未传时，有正数印刷图例则保留原图、无图例维持自动去圈。 */
   dropWhiteRing?: boolean;
   onProgress?: (step: AssistantStep) => void;
   signal?: AbortSignal;
@@ -144,12 +144,8 @@ export type WhiteRingInfo = {
   total: number;
   /** [行, 列, 色号] */
   cells: Array<[number, number, string]>;
-  /** 从最终用量 / 图例用量里扣掉的数（图例写的数把这一圈算进去了，所以也要扣，否则会出现“图例与网格不符”） */
+  /** 从采用量里扣掉的数；印刷图例和图上标注永远保留原图数值。 */
   countsDelta: Counts;
-  legendDelta: Counts;
-  /** 从图上标注的总数里扣掉的数（只在标注总数与扣前合计一致时才扣；否则 0） */
-  headerDelta: number;
-  statedDelta: number;
   /** 人物最外层里深色格的占比：去之前 / 去之后 */
   darkShareBefore: number;
   darkShareAfter: number;
@@ -206,6 +202,8 @@ export type AnalyzeResult = {
   enhance?: EnhanceSummary;
   /** 检测到白色外圈时才有 */
   whiteRing?: WhiteRingInfo;
+  /** 无图例时自动清理的、与图案断开的浅白格。坐标是零基 [行, 列, 原色号]；保留给用户逐格复原。 */
+  detachedWhiteIslands?: Array<[number, number, string]>;
   /** 自洽度（证据互相对得上的程度，0–1）与没通过的检查；没有可用检查时 score 为 null */
   consistency?: { score: number | null; failed: string[] };
 };

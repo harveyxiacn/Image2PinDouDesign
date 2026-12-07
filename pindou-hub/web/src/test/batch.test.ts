@@ -122,6 +122,7 @@ describe("queue reducer", () => {
     items = reduceBatch(items, { type: "edited", id: "id-a.jpg", result: edited, reasons: ["已手动修改 1 格"] });
     expect(items[0].result?.counts).toEqual({ A1: 99 });
     expect(items[0].result?.grid?.matrix).toEqual([["A1"]]);
+    expect(items[0].originalUsage).toEqual({ adopted: base.counts, grid: base.grid!.counts });
     expect(items[0].reasons).toContain("已手动修改 1 格");
     expect(items[0].review).toBe(true);
     items = reduceBatch(items, { type: "verify", id: "id-a.jpg" });
@@ -217,6 +218,12 @@ describe("buildEditedPayload", () => {
   const orig = () => result({ counts: { A1: 100, B2: 50 }, grid: { ...result().grid!, matrix: [["A1", "B2"]], counts: { A1: 1, B2: 1 } } });
   it("无变化不回传", () => {
     expect(buildEditedPayload(orig(), { A1: 100, B2: 50 }, [["A1", "B2"]], false, 0)).toBeUndefined();
+  });
+  it("只更改白圈也保留这一张图的选择", () => {
+    const r = orig();
+    const edit = buildEditedPayload(r, r.counts, r.grid!.matrix, false, 0, {}, true);
+    expect(edit?.reasons).toContain("已调整白色描边");
+    expect(edit?.result.counts).toEqual(r.counts);
   });
   it("仅改数量：result.counts 用采用值，grid.counts 仍是网格原读数", () => {
     const r = orig();

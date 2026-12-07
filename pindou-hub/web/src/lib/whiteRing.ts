@@ -3,7 +3,6 @@
 // 纯函数、确定性：同样的输入永远得到同样的输出；不改传入的矩阵。
 import { MARD_PALETTE } from "@engine/palette";
 import type { AnalyzeResult, Counts, WhiteRingInfo } from "./recognize/types";
-import { countsNear } from "./recognize/trust";
 
 export type RingMatrix = ReadonlyArray<ReadonlyArray<string | null>>;
 type LabLike = { l: number; a: number; b: number };
@@ -292,15 +291,13 @@ export function dropWhiteRing(matrix: RingMatrix, opts: WhiteRingOptions = {}): 
 
 // ───────────── 识别结果层：检测 + 无损开关（界面不用重新 OCR） ─────────────
 
-const sumC = (c: Counts) => Object.values(c).reduce((a, b) => a + b, 0);
-const near = (a: number, b: number, tol = 0.01) => Math.abs(a - b) / Math.max(1, b) <= tol;
 const fmtN = (n: number) => n.toLocaleString("en-US");
 
 /** 步骤里那句人话。 */
 export function whiteRingStepDetail(info: WhiteRingInfo): string {
   const by = Object.entries(info.removed).sort((a, b) => b[1] - a[1]).map(([c, n]) => `${c} ${fmtN(n)} 格`).join("、");
   const two = info.second ? `（第一遍 ${fmtN(info.total - info.second)} 格，扫尾 ${fmtN(info.second)} 格）` : "";
-  return `去掉人物外面一圈白色描边：${by}${two}；外圈现在是黑色轮廓（深色占 ${Math.round(info.darkShareAfter * 100)}%）。原图把它算作豆子，如需保留可以关掉“去掉白色外圈”`;
+  return `去掉人物外面一圈白色描边：${by}${two}；外圈现在是黑色轮廓（深色占 ${Math.round(info.darkShareAfter * 100)}%）。原图的印刷图例和标注总数仍保留，如需保留白圈可以关掉“去掉白色外圈”`;
 }
 
 /** 在一份还没去圈的结果上检测白色外圈；没有就返回 null。结果自带“扣多少”的差额，之后用 setWhiteRing 来回切换。 */
@@ -310,19 +307,12 @@ export function detectWhiteRing(res: AnalyzeResult): WhiteRingInfo | null {
   const r = dropWhiteRing(g.matrix);
   if (!r.total) return null;
   const countsDelta: Counts = {};
-  const legendDelta: Counts = {};
   for (const [c, n] of Object.entries(r.removed)) {
     const a = Math.min(n, res.counts[c] ?? 0);
     if (a > 0) countsDelta[c] = a;
-    const l = Math.min(n, res.legend?.counts[c] ?? 0);
-    if (l > 0) legendDelta[c] = l;
   }
-  const before = sumC(res.counts);
-  const sumDelta = sumC(countsDelta);
   return {
-    applied: false, removed: r.removed, total: r.total, cells: r.cells, countsDelta, legendDelta,
-    headerDelta: res.header?.total && near(before, res.header.total) ? sumDelta : 0,
-    statedDelta: res.legend?.statedTotal && near(before, res.legend.statedTotal) ? sumDelta : 0,
+    applied: false, removed: r.removed, total: r.total, cells: r.cells, countsDelta,
     darkShareBefore: r.before.cells ? r.before.dark / r.before.cells : 0, darkShareAfter: r.darkShareAfter, second: r.second
   };
 }
@@ -345,20 +335,24 @@ export function setWhiteRing(res: AnalyzeResult, on: boolean): AnalyzeResult {
   const colors = g.colors.map((c) => ({ ...c, count: Math.max(0, c.count + s * (wr.removed[c.code] ?? 0)) }));
   const counts = bump(res.counts, wr.countsDelta, s);
   const adoptedBaseline = res.adoptedBaseline ? bump(res.adoptedBaseline, wr.countsDelta, s) : undefined;
-  const legend = res.legend ? {
-    ...res.legend,
-    counts: bump(res.legend.counts, wr.legendDelta, s),
-    items: res.legend.items.map((i) => (wr.legendDelta[i.code] ? { ...i, count: Math.max(0, i.count + s * wr.legendDelta[i.code]) } : i)),
-    palette: res.legend.palette?.map((p) => (wr.legendDelta[p.code] && p.count != null ? { ...p, count: Math.max(0, p.count + s * wr.legendDelta[p.code]) } : p)),
-    statedTotal: res.legend.statedTotal != null ? res.legend.statedTotal + s * wr.statedDelta : null
-  } : res.legend;
-  const header = res.header && res.header.total != null ? { ...res.header, total: res.header.total + s * wr.headerDelta } : res.header;
-  const diff = res.diff.map((d) => ((wr.removed[d.code] || wr.legendDelta[d.code]) ? { ...d, legend: Math.max(0, d.legend + s * (wr.legendDelta[d.code] ?? 0)), grid: Math.max(0, d.grid + s * (wr.removed[d.code] ?? 0)) } : d));
+  // 图例、页脚和标题是原图的印刷证据，不能随着“做成品时是否去描边”的
+  // 选择而变化。去圈只会影响可拼网格与采用量；这样两种结果都能和原图核对。
+  const legend = res.legend;
+  const header = res.header;
+  const diff = res.diff.map((d) => (wr.removed[d.code] ? { ...d, grid: Math.max(0, d.grid + s * (wr.removed[d.code] ?? 0)) } : d));
+  // 原本完全一致的色号通常不会出现在 diff；去圈后它们也需要出现，
+  // 否则复核表会把“印刷数未改、网格已扣”的真实差异藏起来。
+  const inDiff = new Set(diff.map((d) => d.code));
+  for (const code of Object.keys(wr.removed)) {
+    if (inDiff.has(code)) continue;
+    const printed = res.legend?.counts[code] ?? res.checks?.find((check) => check.code === code)?.legend ?? null;
+    if (printed !== null) diff.push({ code, legend: printed, grid: gridCounts[code] ?? 0 });
+  }
   const checks = res.checks?.map((c) => {
-    if (!wr.removed[c.code] && !wr.legendDelta[c.code]) return c;
+    if (!wr.removed[c.code]) return c;
     const read = Math.max(0, c.read + s * (wr.removed[c.code] ?? 0));
-    const l = c.legend === null ? null : Math.max(0, c.legend + s * (wr.legendDelta[c.code] ?? 0));
-    return { ...c, read, legend: l, status: (l === null ? "no-legend" : countsNear(l, read) ? "ok" : read < l ? "short" : "over") as "ok" | "short" | "over" | "no-legend" };
+    const l = c.legend;
+    return { ...c, read, legend: l, status: (l === null ? "no-legend" : l === read ? "ok" : read < l ? "short" : "over") as "ok" | "short" | "over" | "no-legend" };
   });
   const steps = on
     ? [...res.steps.filter((x) => x.id !== "white-ring"), { id: "white-ring", label: "去掉白色外圈", status: "warn" as const, detail: whiteRingStepDetail(wr) }]

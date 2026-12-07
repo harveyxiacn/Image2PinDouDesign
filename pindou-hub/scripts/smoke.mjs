@@ -1348,8 +1348,8 @@ try {
     await sleep(300);
     return JSON.stringify(out);
   });
-  // ---- 去掉白色外圈：真实图纸（人物外面一圈 H2 描边）识别后默认去掉，可关掉；编辑器里有同名按钮 ----
-  await step("white ring: removed by default on a ringed chart, toggle restores it, editor button present", async () => {
+  // 已印在图例里的描边默认保留。手动去掉只调整拼装用量，仍可查原图例。
+  await step("white ring: retain the printed outline and its legend, remove and restore it on request", async () => {
     const out = {};
     await go("#/add?mode=recognize");
     await clickText("换一张").catch(() => {});
@@ -1360,7 +1360,7 @@ try {
     await waitFor(`document.querySelector('[data-white-ring-toggle]')`, 5000, "white ring toggle");
     const h2 = async () => Number(await evaluate(`document.querySelector('input[aria-label="H2 数量"]')?.value ?? -1`));
     out.label = await evaluate(`document.querySelector('[data-white-ring]').innerText.replace(/\\s+/g, ' ').slice(0, 80)`);
-    out.on = await evaluate(`document.querySelector('[data-white-ring-toggle]').checked`);
+    out.initiallyRemoved = await evaluate(`document.querySelector('[data-white-ring-toggle]').checked`);
     // 用量表：网格数出 735 格的黑色不能被图例的错读（75）顶掉
     const pageText = await evaluate(`document.querySelector('main').innerText`);
     out.recon = (pageText.match(/按总数核对读数\s*\n?[^\n]*/)?.[0] ?? "").replace(/\s+/g, " ").slice(0, 160);
@@ -1371,19 +1371,23 @@ try {
     out.codes = await evaluate(`[...document.querySelectorAll('.pt-counts tbody input[aria-label$=" 数量"]')].map((i) => i.getAttribute('aria-label').replace(/ 数量$/, '') + '=' + i.value).join(',')`);
     out.h7 = await evaluate(`document.querySelector('input[aria-label="H7 数量"]')?.value ?? null`);
     if (/735→75\b|155→1165/.test(pageText) || out.h7 !== "735") throw new Error("counts table wrong: " + JSON.stringify(out));
-    out.h2On = await h2();
+    const printedH2 = () => evaluate(`document.querySelector('input[aria-label="H2 数量"]').closest('tr').querySelector('.pt-evidence-legend').textContent.trim()`);
+    out.printedH2 = await printedH2();
+    if (!/\d/.test(out.printedH2)) throw new Error("H2 printed evidence missing");
+    out.h2Original = await h2();
     await evaluate(`document.querySelector('[data-white-ring]').scrollIntoView({ block: 'center' })`);
-    await shot("61-white-ring-on");
+    await shot("61-white-ring-original");
     await evaluate(`document.querySelector('[data-white-ring-toggle]').click()`);
     await sleep(700);
-    out.off = await evaluate(`document.querySelector('[data-white-ring-toggle]').checked`);
-    out.h2Off = await h2();
-    await shot("62-white-ring-off");
+    out.removed = await evaluate(`document.querySelector('[data-white-ring-toggle]').checked`);
+    out.h2Removed = await h2();
+    if (await printedH2() !== out.printedH2) throw new Error("removing the outline changed the printed legend");
+    await shot("62-white-ring-removed");
     await evaluate(`document.querySelector('[data-white-ring-toggle]').click()`);
     await sleep(500);
     out.h2Back = await h2();
-    if (out.on !== true || out.off !== false) throw new Error("toggle state wrong: " + JSON.stringify(out));
-    if (!(out.h2Off > out.h2On + 200) || out.h2Back !== out.h2On) throw new Error("H2 count did not follow the toggle: " + JSON.stringify(out));
+    if (out.initiallyRemoved || !out.removed) throw new Error("toggle state wrong: " + JSON.stringify(out));
+    if (!(out.h2Original > out.h2Removed + 200) || out.h2Back !== out.h2Original || await printedH2() !== out.printedH2) throw new Error("H2 count did not follow the toggle: " + JSON.stringify(out));
     await clickText("换一张").catch(() => {});
     await sleep(300);
     await go(recognizedHash || "#/gallery");

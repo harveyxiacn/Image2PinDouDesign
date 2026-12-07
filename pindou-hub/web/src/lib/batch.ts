@@ -1,6 +1,7 @@
 // 批量导入的纯逻辑：队列状态机、文件夹→标签、结果分类、图上标注核对。无 DOM / React 依赖，便于单测。
 import type { AnalyzeResult, AssistantStep } from "./recognize/types";
 import { totalOf, type Counts } from "./model";
+import { setWhiteRing } from "./whiteRing";
 
 export type BatchState = "waiting" | "running" | "done" | "notchart" | "duplicate" | "failed" | "cancelled";
 
@@ -15,6 +16,8 @@ export type BatchItem = {
   state: BatchState;
   steps: AssistantStep[];
   result?: AnalyzeResult;
+  /** 首次读取的原图用量与逐格计数，后续批量校对只更改 result。 */
+  originalUsage?: { adopted: Counts; grid?: Counts };
   error?: string;
   savedId?: string;
   /** 图库里已经有同一张图（内容完全相同） */
@@ -199,7 +202,9 @@ export function reduceBatch(items: BatchItem[], a: BatchAction): BatchItem[] {
     case "finish": return patch(a.id, (it) => {
       if (it.state !== "running") return it; // 已取消的不再被覆盖
       const c = classify(a.result);
-      return { ...it, state: c.state, result: a.result, steps: a.result.steps, review: c.review, reasons: c.reasons, error: c.error };
+      const original = setWhiteRing(a.result, false);
+      const originalUsage = { adopted: original.adoptedBaseline ?? original.counts, grid: original.grid?.counts };
+      return { ...it, state: c.state, result: a.result, originalUsage, steps: a.result.steps, review: c.review, reasons: c.reasons, error: c.error };
     });
     case "duplicate": return patch(a.id, (it) => (it.state === "waiting" || it.state === "running" ? { ...it, state: "duplicate", duplicateImageId: a.imageId } : it));
     case "fail": return patch(a.id, (it) => (it.state === "running" ? { ...it, state: "failed", error: a.error } : it));

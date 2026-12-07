@@ -110,7 +110,6 @@ export default function ChartRecognition({ onGenerate }: {
         cellCodes: true,
         legendOcr: true,
         headerOcr: true,
-        dropWhiteRing: true,
         onProgress: step => {
           if (!controller.signal.aborted && step.status !== "skip") setProgress(`${step.label} · ${step.detail}`);
         },

@@ -59,6 +59,12 @@ function throwIfAborted(signal?: AbortSignal) {
 /** 自洽度低于这个数就在步骤里提醒对照原图核对（数据：absErr=0 的读法多数是 1.0；错得离谱的多在 0.6 以下） */
 export const LOW_CONSISTENCY = 0.6;
 
+/** 印刷用量是原图证据：默认不把它随着成品去描边的选择改掉。 */
+export function shouldApplyWhiteRing(dropWhiteRing: boolean | undefined, legend: LegendReading | null | undefined): boolean {
+  if (dropWhiteRing !== undefined) return dropWhiteRing;
+  return !Object.values(legend?.counts ?? {}).some((count) => count > 0);
+}
+
 /** 读一遍，并算出自洽度（抬头尺寸 / 标注总数 / 图例 / 格内色号是否互相对得上）；偏低时提醒核对。 */
 export async function analyzePattern(src: PixelSource, options: AnalyzeOptions = {}): Promise<AnalyzeResult> {
   const res = await analyzeOnce(src, options);
@@ -690,7 +696,7 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
   if (stray.length) {
     const by: Record<string, number> = {};
     for (const [, , c] of stray) by[c] = (by[c] ?? 0) + 1;
-    step("blank-white", "清掉空白处的白格", "warn", `${stray.length} 个浅白色格子（${Object.entries(by).map(([c, n]) => `${c}×${n}`).join("、")}）孤零零地落在空白区域里、没有和图案相连，多半是水印 / Logo 压出来的，已当作空格`);
+    step("blank-white", "清掉空白处的白格", "warn", `${stray.length} 格（${Object.entries(by).map(([c, n]) => `${c}×${n}`).join("、")}）与图案断开，已当作空格；当前网格还有 ${Object.keys(reading?.counts ?? {}).length} 色。`);
   }
   // A single strip of tiny swatches with text to their right may lose whole entries.
   // Re-read the side labels after grid OCR so the independently measured grid remains intact.
@@ -1013,13 +1019,15 @@ async function analyzeOnce(src: PixelSource, options: AnalyzeOptions = {}): Prom
   if (method === "cell") for (const c of checks) if (c.source === "grid") c.source = "cell";
   const built: AnalyzeResult = {
     steps, legend, grid: reading, counts, method, confidence, colorMatch, cellCoverage, diff, source, cellCodesRead, cellCodeStats, enhance: enhanceSummary(),
-    isChart: true, checks, header: header ?? undefined, paletteWarning: paletteWarning ?? undefined, ...(kit ? { kit } : {})
+    isChart: true, checks, header: header ?? undefined, paletteWarning: paletteWarning ?? undefined,
+    ...(stray.length ? { detachedWhiteIslands: stray } : {}), ...(kit ? { kit } : {})
   };
-  // 5) 去掉人物外面那一圈白豆（放在所有核对之后：图例 / 总数的核对按“带圈”的数字做完，再把圈从各处一并扣掉，不会冒出“图例与网格不符”）
+  // 5) 去掉人物外面那一圈白豆。印刷图例是原图证据，不能被去圈改写；
+  // 只要读到正数印刷图例就默认保留白圈，只有用户明确要求才做成品用量。
   const ring = reading && !reading.backgroundAssigned ? detectWhiteRing(built) : null;
   if (!ring) return built;
   built.whiteRing = ring;
-  if (options.dropWhiteRing === false) return built;
+  if (!shouldApplyWhiteRing(options.dropWhiteRing, built.legend)) return built;
   const applied = setWhiteRing(built, true);
   options.onProgress?.(applied.steps[applied.steps.length - 1]);
   return applied;

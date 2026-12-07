@@ -35,13 +35,14 @@ function copyCorrections(corrections: LegendCorrections): LegendCorrections | un
  *   仅改数量时保持原网格读数，不拿采用用量冒充。
  * - 没有网格（只有图例/手工用量）时也带回用量修改，不造 grid。
  */
-export function buildEditedPayload(result: AnalyzeResult, counts: Counts, matrix: Matrix | null, matrixDirty: boolean, changedCells: number, legendCorrections: LegendCorrections = result.legendCorrections ?? {}): RecognizeEditPayload | undefined {
+export function buildEditedPayload(result: AnalyzeResult, counts: Counts, matrix: Matrix | null, matrixDirty: boolean, changedCells: number, legendCorrections: LegendCorrections = result.legendCorrections ?? {}, outlineChanged = false): RecognizeEditPayload | undefined {
   const countsChanged = !countsEqual(counts, result.counts);
   const correctionsChanged = !sameCorrections(result.legendCorrections, legendCorrections);
-  if (!matrixDirty && !countsChanged && !correctionsChanged) return undefined;
+  if (!matrixDirty && !countsChanged && !correctionsChanged && !outlineChanged) return undefined;
   const reasons = [
     ...legendCorrectionReasons(legendCorrections),
-    matrixDirty ? `已手动修改 ${changedCells} 格，自动检查基于修改前结果` : "已手动修改用量，自动检查基于修改前结果",
+    ...(outlineChanged ? ["已调整白色描边"] : []),
+    ...(matrixDirty ? [`已手动修改 ${changedCells} 格，自动检查基于修改前结果`] : countsChanged || correctionsChanged ? ["已手动修改用量，自动检查基于修改前结果"] : []),
     ...reviewReasonsFor(result, counts)
   ];
   const grid = result.grid && matrix
