@@ -273,7 +273,7 @@ export default function Shopping() {
   };
 
   return (
-    <div>
+    <div className="shop">
       <div className="page-head">
         <div><h1>采购清单</h1><p>按计划拼 / 制作中的图纸算出缺口，再按真实报价估算成本。</p></div>
       </div>

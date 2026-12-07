@@ -77,7 +77,7 @@ export default function MatrixView({
       if (sizing.current === "manual") return;
       const fitWidth = Math.max(3, Math.min(maxCell, Math.floor((w - 2) / Math.max(1, width))));
       const fitHeight = Math.floor((parseFloat(getComputedStyle(el).maxHeight) - 2) / Math.max(1, height));
-      const initial = autoZoomCodes ? Math.min(fitWidth, fitHeight || fitWidth) : Math.min(28, fitWidth);
+      const initial = Math.min(fitWidth, fitHeight || fitWidth);
       const next = sizing.current === "width" ? fitWidth : Math.max(4, initial, minReadable.current);
       if (next > fitWidth && el.scrollLeft === 0 && el.scrollTop === 0) {
         anchor.current = { cx: width / 2, cy: height / 2, px: w / 2, py: Math.min(height * next, h * 0.7) / 2 };
@@ -85,7 +85,6 @@ export default function MatrixView({
       setCell(next);
     };
     resize();
-    if (!autoZoomCodes) return;
     const observer = new ResizeObserver(resize);
     observer.observe(el);
     window.addEventListener("resize", resize);

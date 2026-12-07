@@ -38,7 +38,7 @@ export default function Settings() {
   }, [hubUrl]);
 
   return (
-    <div>
+    <div className="set">
       <div className="page-head"><div><h1>同步与设置</h1><p>数据默认只存在每台设备自己里；在同一个 Wi-Fi 下连上电脑 Hub，设备之间就会自动合并。</p></div></div>
       <SyncSection local={local} info={info} qr={qr} paired={paired} />
       <PrefsSection />

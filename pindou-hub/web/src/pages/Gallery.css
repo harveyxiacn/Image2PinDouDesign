@@ -18,7 +18,7 @@
   .ga-vh, .ga-vh-m { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .ga-add { padding-left: 12px; padding-right: 12px; min-width: 44px; justify-content: center; }
 }
-.ga-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 16px; }
+.ga-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(220px, 11vw, 320px)), 1fr)); gap: 16px; }
 .ga-tile { overflow: hidden; display: flex; flex-direction: column; }
 .ga-tile .row { padding: 10px 12px; }
 .ga-empty { padding: 56px 16px; border: 1px dashed var(--rule-strong); border-radius: var(--r-panel); }

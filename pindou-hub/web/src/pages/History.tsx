@@ -67,7 +67,7 @@ export default function History() {
   const exportCsv = () => downloadText("拼豆库存流水.csv", countsToCsv(txnsToCsvRows(data.txns), [["time", "时间"], ["code", "色号"], ["delta", "数量"], ["kind", "类型"], ["unitPrice", "单价"], ["note", "备注"], ["batch", "批次"]]), "text/csv;charset=utf-8");
 
   return (
-    <div>
+    <div className="hist">
       <div className="page-head">
         <div><h1>记录</h1><p>每一次入库、消耗和盘点都在这里，库存就是这些记录的总和。</p></div>
         <button className="btn" disabled={!data.txns.length} onClick={exportCsv}><Icon name="download" />导出流水 CSV</button>

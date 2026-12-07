@@ -74,3 +74,8 @@
   .purchase-section > .panel-head, .purchase-section .panel-head { flex-direction: column; align-items: flex-start; gap: 4px; }
   .purchase-controls .btn { min-height: 44px; }
 }
+@media (min-width: 1500px) {
+  .purchase { max-width: 2400px; margin-inline: auto; }
+  .purchase-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .purchase-top { align-items: stretch; }
+}

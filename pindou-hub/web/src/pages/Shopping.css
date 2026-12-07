@@ -87,3 +87,7 @@
 .shop-packtext { display: block; margin-top: 2px; font-size: var(--t-small); text-align: right; }
 .shop-packctl .select { width: 100%; min-width: 0; text-overflow: ellipsis; }
 @media (max-width: 560px) { .shop-packtext { text-align: left; } .shop-packctl { grid-template-columns: minmax(0, 1fr); } }
+@media (min-width: 1500px) {
+  .shop { max-width: 2200px; margin-inline: auto; }
+  .shop-opts { grid-template-columns: minmax(480px, 1.15fr) minmax(420px, 0.85fr); }
+}

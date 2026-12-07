@@ -20,3 +20,10 @@
 .set-addr-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .set-copy { min-height: 36px; }
 @media (pointer: coarse) { .set-copy, .set-status .btn { min-height: 44px; } }
+
+/* 设置和配对属于长表单，使用更宽的面板但保持可扫读的行长。 */
+@media (min-width: 1500px) {
+  .set { max-width: 1680px; margin-inline: auto; }
+  .set-form { max-width: 1180px; }
+  .set-prefs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

@@ -10,6 +10,11 @@
 .ins-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .ins-wide { grid-column: 1 / -1; min-width: 0; }
 @media (max-width: 820px) { .ins-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (min-width: 1500px) {
+  .ins { max-width: 2400px; margin-inline: auto; }
+  .ins-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .ins-wide { grid-column: 1 / -1; }
+}
 
 .ins-panel { padding-bottom: 14px; }
 .ins-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px 0; }

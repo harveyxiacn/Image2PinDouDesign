@@ -37,3 +37,9 @@
 .hist-price .field { flex: 1 1 160px; min-width: 0; }
 .hist-price-note { flex-basis: 100%; margin: 0; }
 .hist-price-btn { margin-top: 4px; min-height: 44px; }
+
+/* 流水阅读优先：超宽屏居中限制行长，价格编辑仍可容纳三列。 */
+@media (min-width: 1500px) {
+  .hist { max-width: 1680px; margin-inline: auto; }
+  .hist-price { max-width: 960px; }
+}

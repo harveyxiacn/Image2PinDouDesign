@@ -75,3 +75,8 @@
   .qu-miss .btn { min-height: 40px; }
 }
 .qu-buy-cell b, .qu-budget-item b, .qu-budget-summary b { font-variant-numeric: tabular-nums; }
+
+@media (min-width: 1500px) {
+  .qu { max-width: 1900px; margin-inline: auto; }
+  .qu-row { grid-template-columns: 32px minmax(420px, 1fr) auto auto; }
+}

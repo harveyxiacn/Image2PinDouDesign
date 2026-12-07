@@ -78,7 +78,9 @@
 .bd-keys { font-weight: 700; }
 @media (hover: none), (pointer: coarse) { .bd-keys { display: none; } }
 @media (min-width: 900px) and (hover: hover) {
-  .bd { max-width: min(1180px, 100%); }
+  /* 棋盘是工作区，直接吃满可用屏幕；顶部/底部控制则保留人手可及的行长。 */
+  .bd { max-width: none; }
+  .bd-top, .bd-tools, .bd-row, .bd-bottom { width: min(1680px, 100%); margin-inline: auto; }
   .bd-bottom { grid-template-columns: minmax(0, 1fr) minmax(0, 3fr); }
   .bd-prev, .bd-done { min-height: 52px; }
   .bc-wrap { cursor: crosshair; }

@@ -66,7 +66,7 @@ export default function Dashboard() {
 
   if (!data.patterns.length && !data.txns.length) {
     return (
-      <div>
+      <div className="dash">
         <div className="page-head"><div><h1>总览</h1></div></div>
         <section className="panel pegboard dash-welcome">
           <h2>欢迎来到拼豆仓</h2>
@@ -87,7 +87,7 @@ export default function Dashboard() {
   }
 
   return (
-    <div>
+    <div className="dash">
       <div className="page-head">
         <div><h1>总览</h1><p>这周能拼什么，还要买多少。</p></div>
         <div className="dash-quick">

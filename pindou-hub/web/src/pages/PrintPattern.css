@@ -44,6 +44,11 @@
   .pp-stage { padding: 6px; }
 }
 
+/* 屏幕预览可像桌面铺纸一样并排检查多块板；打印介质仍由下面的分页规则接管。 */
+@media screen and (min-width: 1280px) {
+  .pp-pages { flex-flow: row wrap; justify-content: center; align-items: flex-start; }
+}
+
 @media print {
   html.pp-mode, html.pp-mode body { background: #fff !important; }
   html.pp-mode .rail, html.pp-mode .tabbar, html.pp-mode .skip-link, html.pp-mode .toast-host, html.pp-mode [role="status"].toast { display: none !important; }

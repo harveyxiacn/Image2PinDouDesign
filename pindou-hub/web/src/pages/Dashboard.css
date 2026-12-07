@@ -54,3 +54,12 @@
   .dash-strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; }
   .dash-strip div { justify-content: space-between; }
 }
+
+/* 总览是工作台：宽屏同时呈现计划、库存和动作，但不让单行文字横跨整块 4K 画布。 */
+@media (min-width: 1500px) {
+  .dash { max-width: 2400px; margin-inline: auto; }
+  .dash-hero { grid-template-columns: minmax(0, 1fr) minmax(320px, 0.32fr); }
+  .dash-two { grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.3fr); }
+  .dash-steps { max-width: 1120px; margin-inline: 0; }
+  .dash-strip { justify-content: space-between; gap: 8px 40px; }
+}
