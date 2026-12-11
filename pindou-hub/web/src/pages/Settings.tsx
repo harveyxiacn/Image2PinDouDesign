@@ -4,7 +4,7 @@ import QRCode from "qrcode";
 import { ConfirmSheet, Icon, fmt, fmtTime, toast } from "../components/ui";
 import { exportRecords, getSnapshot, putRecords, saveDevice, useData } from "../lib/db";
 import { hubInfo, localPairInfo, pairWithHub, syncNow, unpair, useSyncState } from "../lib/sync";
-import { PALETTE_KITS, normalizeKitId } from "../lib/palette";
+import { normalizeKitId, selectablePaletteKits } from "../lib/palette";
 import type { CollectionName } from "../lib/model";
 import { checkBackup } from "../lib/backupCheck";
 import { copyText, downloadText } from "../components/stock/download";
@@ -178,7 +178,7 @@ function PrefsSection() {
           <label className="field"><span>包装规格</span><select className="select" aria-label="包装规格方式" data-set-pack-mode value={packMode} onChange={(e) => setPackMode(e.target.value === "fixed" ? "fixed" : "auto")}><option value="auto">按在卖的补充包自动搭配（4000 / 1200 颗）</option><option value="fixed">固定规格</option></select></label>
           {packMode === "fixed" ? <label className="field"><span>默认包装规格（颗/包）</span><input className="input num" type="number" inputMode="numeric" min={1} value={pack} onChange={(e) => setPack(e.target.value)} /></label> : null}
           <label className="field"><span>损耗率（%）</span><input className="input num" type="number" inputMode="decimal" min={0} value={loss} onChange={(e) => setLoss(e.target.value)} /></label>
-          <label className="field"><span>默认色卡套装</span><select className="select" value={kit} onChange={(e) => setKit(e.target.value)}>{PALETTE_KITS.map((k) => <option key={k.id} value={k.id}>{k.name}（{k.codes.length} 色）</option>)}</select></label>
+          <label className="field"><span>默认色卡套装</span><select className="select" value={kit} onChange={(e) => setKit(e.target.value)}>{selectablePaletteKits(kit).map((k) => <option key={k.id} value={k.id}>{k.name}（{k.codes.length} 色）</option>)}</select></label>
         </div>
         <div className="row"><button className="btn btn-primary" onClick={save}>保存偏好</button><span className="meta">偏好会随同步在所有设备间共享。</span></div>
         <p className="meta"><a href="#/purchase?sellers=1" data-settings-sellers>卖家资料</a>：各家的报价、运费和包邮门槛，在采购方案里选用。</p>

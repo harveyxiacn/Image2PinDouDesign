@@ -23,7 +23,15 @@ export function ForecastRowItem({ row }: { row: ForecastRow }) {
       <span className="fc-code"><Bead code={row.code} size={20} /><b className="code">{row.code}</b></span>
       <span className={`chip fc-chip ${tone}`}>{row.label}</span>
       <span className="fc-facts meta">{facts}</span>
-      <span className="fc-buy num">{row.buyBeads > 0 ? <><b>买 {formatPackText(row.packs)}</b><span className="meta num">共 {fmt(row.buyBeads)} 颗 · {formatMoney(row.cost)}</span></> : <span className="meta">暂不用买</span>}</span>
+      <span className="fc-buy num">
+        {row.unfulfilled ? (
+          <span className="chip chip-amber" data-forecast-unfulfilled={row.code}>当前卖家买不了</span>
+        ) : row.buyBeads > 0 ? (
+          <><b>买 {formatPackText(row.packs, row.lines)}</b><span className="meta num">共 {fmt(row.buyBeads)} 颗 · {formatMoney(row.cost)}</span></>
+        ) : (
+          <span className="meta">暂不用买</span>
+        )}
+      </span>
     </li>
   );
 }
@@ -61,7 +69,20 @@ export function ForecastPanel() {
             )}
             <div className="fc-foot">
               <div className="fc-total num">
-                {buyRows.length ? <><b>合计 {buyRows.length} 个色号 · {fmt(totals.beads)} 颗</b><span className="meta num">约 {formatMoney(totals.cost)}（按 1200 颗装 {formatMoney(result.price1200)} 算，可在采购页修改）</span></> : <span className="meta">没有需要买的</span>}
+                {buyRows.length ? (
+                  <>
+                    <b>合计 {buyRows.length} 个色号 · {fmt(totals.beads)} 颗</b>
+                    <span className="meta num">
+                      约 {formatMoney(totals.cost)}（
+                      {result.sellerBuiltin !== false
+                        ? `按最新阶梯价与 1200 颗装 ${formatMoney(result.price1200)} 算`
+                        : `按「${result.sellerName ?? "当前卖家"}」报价算`}
+                      ，可在采购页修改）
+                    </span>
+                  </>
+                ) : (
+                  <span className="meta">{result.unfulfilledCodes?.length ? "当前卖家无法配齐以上色号，请到采购页换卖家" : "没有需要买的"}</span>
+                )}
               </div>
               <button type="button" className="btn btn-primary" data-forecast-copy disabled={!buyRows.length} onClick={copy}>复制补货清单</button>
             </div>

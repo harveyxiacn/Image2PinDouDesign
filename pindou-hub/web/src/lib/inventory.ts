@@ -70,16 +70,47 @@ export function withLoss(n: number, rate: number): number {
   return Math.max(0, Math.ceil(base * (1 + r) - 1e-9));
 }
 
-/** 含损耗需求 − 现有库存（负库存按 0），扣完为 0 的色号不返回。供采购方案使用。 */
-export function needAfterStock(demand: Counts, stock: Counts, lossRate: number): Counts {
+export type NeedOptions = {
+  /** 是否同时保护安全底线（默认 false 保持老调用兼容；采购清单/方案传 true） */
+  includeLowStock?: boolean;
+  /** 默认最低库存安全底线（颗），通常为 prefs.lowStock（默认 200） */
+  floor?: number;
+  /** 逐色自定义最低库存，覆盖 floor */
+  minStock?: Counts;
+};
+
+/**
+ * 含损耗需求 − 现有库存（负库存按 0），扣完为 0 的色号不返回。
+ * 当 includeLowStock=true 且 floor>0 时，与采购清单保持同一套安全底线口径：
+ *   - 有计划需求或有历史库存（>=0）的色号，只要拼完计划后剩余不足 floor（默认 200 颗），都需要补到至少剩 floor 颗。
+ * 供采购清单、采购方案和补货预告三处共用。
+ */
+export function needAfterStock(demand: Counts, stock: Counts, lossRate: number, opts?: NeedOptions): Counts {
   const out: Counts = {};
   const loss = Math.max(0, lossRate || 0);
-  for (const [code, n] of Object.entries(demand)) {
-    const left = withLoss(n, loss) - Math.max(0, stock[code] ?? 0);
-    if (left > 0) out[code] = left;
+  const includeLow = !!opts?.includeLowStock;
+  const defaultFloor = Math.max(0, opts?.floor ?? 0);
+  const minStock = opts?.minStock;
+  const codes = includeLow ? new Set([...Object.keys(demand), ...Object.keys(stock)]) : new Set(Object.keys(demand));
+
+  for (const code of codes) {
+    const rawDemand = demand[code] ?? 0;
+    const needWithLoss = rawDemand > 0 ? withLoss(rawDemand, loss) : 0;
+    const have = stock[code] ?? 0;
+    const clampedHave = Math.max(0, have);
+    const shortfall = Math.max(0, needWithLoss - clampedHave);
+    const floor = includeLow ? Math.max(0, minStock?.[code] ?? defaultFloor) : 0;
+
+    if (shortfall > 0) {
+      out[code] = shortfall + floor;
+    } else if (includeLow && floor > 0 && have >= 0 && have - needWithLoss < floor) {
+      out[code] = floor - (have - needWithLoss);
+    }
   }
   return out;
 }
+
+export type ShoppingReason = "shortfall" | "shortfall+floor" | "low";
 
 export type ShoppingRow = {
   code: string;
@@ -87,8 +118,14 @@ export type ShoppingRow = {
   needWithLoss: number;
   stock: number;
   shortfall: number;
+  /** 拼完计划后的预计库存（stock − needWithLoss，可为负） */
+  afterPlan: number;
+  /** 为守住安全底线（默认 200 颗）额外需要补足的颗数（不含已计入 shortfall 的部分） */
+  floorGap: number;
+  /** 综合缺口与安全底线后的最小需补颗数 */
+  effectiveNeed: number;
   buy: number;
-  reason: "shortfall" | "low";
+  reason: ShoppingReason;
   /** 自动搭配整包时，buy 对应的真实包数（如 4000×1 + 1200×1）；固定规格 / 逐色覆盖的行没有 */
   packLines?: PackLine[];
 };
@@ -105,6 +142,9 @@ export function stockWithTransit(stock: Counts, transit: Counts, subtract: boole
 
 /**
  * 按色号包装取整，同时列出低于最低库存的补货提醒。
+ * 当 includeLowStock=true 且安全底线 > 0 时：
+ *   - 拼完计划后有剩余但不足安全底线（默认 200 颗）的色号也会加入采购（reason="low"，按 1200 颗等整包补货）；
+ *   - 原本就有缺口的色号若按净缺口买完后拼完余量仍不足安全底线，自动抬高到满足底线（reason="shortfall+floor"）。
  * packMode 缺省 / "auto" 且该色号没有逐色覆盖：按 seller（缺省为内置卖家）实际在卖的 4000 / 1200 颗包搭配；
  * packMode "fixed" 或有逐色覆盖：按固定的每包颗数向上取整。
  */
@@ -114,20 +154,51 @@ export function shoppingList(stock: Counts, demand: Counts, prefs: SharedPrefs, 
   for (const code of codes) {
     const need = demand[code] ?? 0;
     const have = stock[code] ?? 0;
+    const clampedHave = Math.max(0, have);
     const needWithLoss = need > 0 ? withLoss(need, prefs.lossRate) : 0;
-    const shortfall = Math.max(0, needWithLoss - Math.max(0, have));
-    const floor = prefs.minStock[code] ?? prefs.lowStock;
+    const afterPlan = clampedHave - needWithLoss;
+    const shortfall = Math.max(0, needWithLoss - clampedHave);
+    const floor = Math.max(0, prefs.minStock[code] ?? prefs.lowStock);
     if (shortfall > 0) {
-      const r = roundToPacks(shortfall, code, prefs, seller);
-      rows.push({ code, need, needWithLoss, stock: have, shortfall, buy: r.buy, reason: "shortfall", ...(r.lines ? { packLines: r.lines } : {}) });
+      const effectiveNeed = includeLowStock && floor > 0 ? shortfall + floor : shortfall;
+      const baseRound = roundToPacks(shortfall, code, prefs, seller);
+      const needsFloorBump = includeLowStock && floor > 0 && clampedHave + baseRound.buy - needWithLoss < floor;
+      const r = needsFloorBump ? roundToPacks(effectiveNeed, code, prefs, seller) : baseRound;
+      const reason: ShoppingReason = needsFloorBump ? "shortfall+floor" : "shortfall";
+      rows.push({
+        code,
+        need,
+        needWithLoss,
+        stock: have,
+        shortfall,
+        afterPlan,
+        floorGap: includeLowStock && floor > 0 ? floor : 0,
+        effectiveNeed,
+        buy: r.buy,
+        reason,
+        ...(r.lines ? { packLines: r.lines } : {})
+      });
     } else if (includeLowStock && have - needWithLoss < floor && have >= 0 && floor > 0) {
-      // 已经在库存里的色号（有过流水，说明常用；用到 0 也要提醒），扣除计划用量后低于最低库存 → 补一包。
+      // 已经在库存里的色号（有过流水，说明常用；用到 0 也要提醒），扣除计划用量后低于最低库存 → 补一包（如 1200 颗）。
       const gap = floor - (have - needWithLoss);
       const r = roundToPacks(gap, code, prefs, seller);
-      rows.push({ code, need, needWithLoss, stock: have, shortfall: 0, buy: r.buy, reason: "low", ...(r.lines ? { packLines: r.lines } : {}) });
+      rows.push({
+        code,
+        need,
+        needWithLoss,
+        stock: have,
+        shortfall: 0,
+        afterPlan: have - needWithLoss,
+        floorGap: gap,
+        effectiveNeed: gap,
+        buy: r.buy,
+        reason: "low",
+        ...(r.lines ? { packLines: r.lines } : {})
+      });
     }
   }
-  return rows.sort((a, b) => (a.reason === b.reason ? b.shortfall - a.shortfall || compareCodes(a.code, b.code) : a.reason === "shortfall" ? -1 : 1));
+  const rank = (r: ShoppingReason) => (r === "shortfall" ? 0 : r === "shortfall+floor" ? 1 : 2);
+  return rows.sort((a, b) => rank(a.reason) - rank(b.reason) || b.shortfall - a.shortfall || a.afterPlan - b.afterPlan || compareCodes(a.code, b.code));
 }
 
 export type Readiness = {

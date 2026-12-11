@@ -2,7 +2,8 @@
 import { useCallback, useMemo, useState } from "react";
 import { useData } from "../../lib/db";
 import { liveBatchesFor, readOrders } from "../../lib/orders";
-import { forecastNeeds, type ForecastResult, type Horizon } from "../../lib/forecast";
+import { forecastNeeds, price1200Of, type ForecastResult, type Horizon } from "../../lib/forecast";
+import { currentSeller, withPrice1200 } from "../../lib/sellers";
 
 const KEY = "ph.forecast.horizon";
 
@@ -22,7 +23,8 @@ export function useForecast(): { result: ForecastResult; horizon: Horizon; setHo
   }, []);
   const result = useMemo(() => {
     const orders = readOrders(prefs);
-    return forecastNeeds({ patterns, txns, prefs, horizon, orders, liveBatches: liveBatchesFor(orders, txns) });
+    const seller = withPrice1200(currentSeller(prefs), price1200Of(prefs));
+    return forecastNeeds({ patterns, txns, prefs, horizon, orders, liveBatches: liveBatchesFor(orders, txns), seller });
   }, [patterns, txns, prefs, horizon]);
   return { result, horizon, setHorizon };
 }

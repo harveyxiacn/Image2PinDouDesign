@@ -23,12 +23,13 @@ describe("auto pack rounding (restock packs 4000 / 1200)", () => {
   });
 
   it("uses a 4000 pack for A–M colours when it is cheaper, never for other series", () => {
+    // 单色独立计算时 4000 颗参考价 ¥3.96（3 色档均价）< 4×1200=¥5.04；4100 颗用 4×1200=¥5.04 比 4000+1200=¥5.22 更省
     const am = lines("A1", 3900);
     expect(am.buy).toBe(4000);
     expect(am.packLines?.map((l) => [l.beads, l.n])).toEqual([[4000, 1]]);
-    const mixed = lines("M5", 4100);
-    expect(packLinesText(mixed.packLines)).toBe("4000 颗 ×1 + 1200 颗 ×1");
-    expect(mixed.buy).toBe(5200);
+    const big = lines("M5", 7900);
+    expect(packLinesText(big.packLines)).toBe("4000 颗 ×2");
+    expect(big.buy).toBe(8000);
     const other = lines("P5", 3900);
     expect(other.packLines?.some((l) => l.beads === 4000)).toBe(false);
     expect(other.buy).toBe(4800);
@@ -88,10 +89,11 @@ describe("auto pack rounding (restock packs 4000 / 1200)", () => {
     expect(roundToPacks(30, "A1", { ...base, packSize: 500 }, none)).toEqual({ buy: 500 });
   });
 
-  it("pack counts and cost come from the same packs as the cost estimate", () => {
-    const rows = shoppingList({}, { A1: 4100, B2: 30, P5: 3900, H7: 9000 }, base, false, seller);
+  it("pack counts and cost come from the same packs as the cost estimate for flat-price sellers", () => {
+    const flatSeller = { ...seller, packs: seller.packs.map(({ tiers: _t, stackable: _s, ...p }) => p) };
+    const rows = shoppingList({}, { A1: 4100, B2: 30, P5: 3900, H7: 9000 }, base, false, flatSeller);
     const packLines = rows.flatMap((r) => r.packLines ?? []);
-    const est = estimateCostForRows(rows.map((r) => ({ code: r.code, qty: r.buy })), 1.26, seller);
+    const est = estimateCostForRows(rows.map((r) => ({ code: r.code, qty: r.buy })), 1.26, flatSeller);
     expect(est.beads).toBe(rows.reduce((a, r) => a + r.buy, 0));
     expect(est.beads).toBe(linesBeads(packLines));
     expect(est.cost).toBeCloseTo(linesCost(packLines), 6);

@@ -14,7 +14,8 @@ describe("merchant palette kits", () => {
     expect(new Set(codes)).toEqual(new Set([...MARD_RETAIL_ORDER, ...MARD_265_EXTRAS]));
   });
 
-  it("keeps the 265 purchase offer aligned with the kit size", () => {
-    expect(PURCHASE_OFFERS.find((offer) => offer.id === "set-265-257")?.colors).toBe(kitCodes("mard-265").length);
+  it("keeps the default 221 purchase offer aligned with the kit size and mutes >221 kits in default offers", () => {
+    expect(PURCHASE_OFFERS.find((offer) => offer.id === "set-221-185")?.colors).toBe(kitCodes("mard-221").length);
+    expect(PURCHASE_OFFERS.filter((offer) => offer.kind === "set").every((o) => (o.colors ?? 0) <= 221)).toBe(true);
   });
 });

@@ -1,0 +1,189 @@
+// 采购清单与采购方案页共享的纯函数：
+// 1) 两页统一的阶梯凑档构建器（避免跳转后因口径差异重建失败或分配漂移）；
+// 2) 入库（全量/部分）后对已应用方案与手动囤货行的扣减收敛（彻底防止囤货色重复入库）；
+// 3) 复制采购文本统一出口（保证与页面清单、CSV、在途订单、直接入库 100% 同一色号集合并保留套餐档位）。
+import type { Counts } from "./model";
+import { needAfterStock, withLoss } from "./inventory";
+import type { FastMoversResult } from "./fastMovers";
+import { formatBundleSellerText, optimizeTierBundle, type BundleColorInput, type BundleOptimizeResult, type BundleTierOption } from "./bundleOptimizer";
+import { formatPurchaseText, type PurchasePlan } from "./purchase";
+import { shareText } from "./stockview";
+import type { Seller } from "./sellers";
+
+export type ScopeBundleInput = {
+  demand: Counts;
+  stock: Counts;
+  lossRate: number;
+  includeLowStock: boolean;
+  floor: number;
+  minStock: Counts;
+  fastMovers: FastMoversResult;
+  seller: Seller;
+  horizonMonths: 1 | 2 | 3;
+  /** 可选排除的色号（如已用相近色替代或设置了逐色包装覆盖的色号） */
+  excludeCodes?: ReadonlySet<string>;
+};
+
+/** 采购清单与采购方案页共用的跨色阶梯凑档构建器，保证相同参数下两页得到完全一致的档位与逐色分配。 */
+export function buildScopeTierBundle(input: ScopeBundleInput): {
+  planNeed: Counts;
+  bundle: BundleOptimizeResult;
+} {
+  const { demand, stock, lossRate, includeLowStock, floor, minStock, fastMovers, seller, horizonMonths, excludeCodes } = input;
+  const planNeed = needAfterStock(demand, stock, lossRate, {
+    includeLowStock,
+    floor,
+    minStock
+  });
+  const reqCodes = Object.keys(planNeed).filter((c) => !excludeCodes?.has(c));
+  if (!reqCodes.length) {
+    return { planNeed, bundle: optimizeTierBundle([], seller, { horizonMonths, thinRates: fastMovers.thin }) };
+  }
+  const reqSet = new Set(Object.keys(planNeed));
+  const reqInputs: BundleColorInput[] = reqCodes.map((code) => {
+    const fm = fastMovers.byCode[code];
+    const have = Math.max(0, stock[code] ?? 0);
+    const needLoss = (demand[code] ?? 0) > 0 ? withLoss(demand[code], lossRate) : 0;
+    return {
+      code,
+      requiredNeed: planNeed[code],
+      afterPlan: have - needLoss,
+      monthlyUse: fm?.perMonth ?? 0,
+      consumedTotal: fm?.consumed ?? 0,
+      isFast: !!fm?.isFast
+    };
+  });
+  const stockupInputs: BundleColorInput[] = fastMovers.fast
+    .filter((fm) => !reqSet.has(fm.code) && !excludeCodes?.has(fm.code))
+    .map((fm) => {
+      const have = Math.max(0, stock[fm.code] ?? 0);
+      const needLoss = (demand[fm.code] ?? 0) > 0 ? withLoss(demand[fm.code], lossRate) : 0;
+      return {
+        code: fm.code,
+        requiredNeed: 0,
+        afterPlan: have - needLoss,
+        monthlyUse: fm.perMonth ?? 0,
+        consumedTotal: fm.consumed,
+        isFast: true,
+        isOptionalStockup: true
+      };
+    });
+  const bundle = optimizeTierBundle([...reqInputs, ...stockupInputs], seller, {
+    horizonMonths,
+    thinRates: fastMovers.thin
+  });
+  return { planNeed, bundle };
+}
+
+/**
+ * 入库或登记在途后收敛已应用的采购方案和手动编辑数量：
+ * - 已收齐的色号（含囤货色）从 applied 和 edits 中移除，绝不再重新冒出造成重复入库；
+ * - 方案内色号发生部分收货时，清除已失效的整单套餐/套装锁定，仅将未收完色号的精确剩余数量保留在 edits 中；
+ * - 自动凑档模式下（applied === null 且 edits 为空）若仅部分收货，同样以提交时的 displayedItems 扣减收货量并写入 edits，
+ *   防止已收齐的囤货色因重新触发自动凑档而再次冒出；
+ * - 所有行都收齐后，applied 归 null、edits 清空。
+ */
+export function reconcileAppliedAfterReceipt(
+  applied: PurchasePlan | null,
+  edits: Record<string, number>,
+  received: Array<{ code: string; qty: number }>,
+  displayedItems?: Array<{ code: string; qty: number }>
+): { applied: PurchasePlan | null; edits: Record<string, number>; clearedPlan: boolean } {
+  const got = new Map<string, number>();
+  for (const r of received) {
+    const q = Math.max(0, Math.round(r.qty));
+    if (q > 0) got.set(r.code, (got.get(r.code) ?? 0) + q);
+  }
+  if (!got.size) {
+    return { applied, edits, clearedPlan: false };
+  }
+
+  // 合并收货前的目标数量：方案内色号 + edits（若两者皆空则回退到提交时的 displayedItems，覆盖自动凑档模式部分收货）
+  const before = new Map<string, number>();
+  const hasExplicit = !!applied || Object.keys(edits).length > 0;
+  if (hasExplicit) {
+    if (applied) {
+      for (const item of applied.items) {
+        if (item.totalBeads > 0) before.set(item.code, item.totalBeads);
+      }
+    }
+    for (const [code, qty] of Object.entries(edits)) {
+      const q = Math.max(0, Math.round(qty));
+      if (q > 0) before.set(code, q);
+      else before.delete(code);
+    }
+  } else if (displayedItems?.length) {
+    for (const item of displayedItems) {
+      const q = Math.max(0, Math.round(item.qty));
+      if (q > 0) before.set(item.code, (before.get(item.code) ?? 0) + q);
+    }
+  }
+
+  const nextEdits: Record<string, number> = {};
+  for (const [code, qty] of before.entries()) {
+    const left = Math.max(0, qty - (got.get(code) ?? 0));
+    if (left > 0) nextEdits[code] = left;
+  }
+
+  if (!applied) {
+    return { applied: null, edits: nextEdits, clearedPlan: false };
+  }
+
+  const touchedPlan = applied.items.some((item) => item.totalBeads > 0 && (got.get(item.code) ?? 0) > 0);
+  if (!touchedPlan) {
+    return { applied, edits: nextEdits, clearedPlan: false };
+  }
+
+  // 方案内色号已发生全量或部分入库/下单：解除整单方案锁定，剩余未收数量已精确保存在 nextEdits
+  return { applied: null, edits: nextEdits, clearedPlan: true };
+}
+
+/**
+ * 采购清单复制文本统一出口：保证与页面清单、CSV、在途订单、直接入库包含完全一致的色号集合，
+ * 同时保留已选套餐档位、自定义包装覆盖行和方案外额外行。
+ */
+export function buildCompleteCopyText(params: {
+  items: Array<{ code: string; qty: number }>;
+  applied: PurchasePlan | null;
+  planUnchanged: boolean;
+  activeBundle: BundleTierOption | null;
+  overrideItems: Array<{ code: string; qty: number }>;
+  seller: Pick<Seller, "name" | "builtin">;
+  price1200: number;
+  grand: number;
+  shipping: number;
+}): string {
+  const { items, applied, planUnchanged, activeBundle, overrideItems, seller, price1200, grand, shipping } = params;
+  if (!items.length) return shareText([]);
+  const sellerHeader = seller.builtin ? undefined : seller.name;
+  const totalBeads = items.reduce((s, it) => s + it.qty, 0);
+
+  if (planUnchanged && applied) {
+    const planCodes = new Set(applied.items.filter((it) => it.totalBeads > 0).map((it) => it.code));
+    const extras = items.filter((it) => !planCodes.has(it.code));
+    const body = formatPurchaseText(applied, price1200, sellerHeader, { includeTierLabel: true });
+    const parts = [body];
+    if (extras.length) {
+      parts.push(`补充色号：${extras.map((it) => `${it.code}×${it.qty}`).join("、")}`);
+    }
+    parts.push(`合计约 ${totalBeads.toLocaleString("zh-CN")} 颗，¥${grand.toFixed(2)}${shipping > 0 ? `（含运费 ¥${shipping.toFixed(2)}）` : ""}`);
+    return parts.join("\n");
+  }
+
+  if (activeBundle) {
+    const hasBigOrCustomSmall = activeBundle.packs4000 > 0 || activeBundle.items.some((it) => it.smallLines?.length);
+    if (hasBigOrCustomSmall || overrideItems.length > 0) {
+      const base = formatBundleSellerText(activeBundle, sellerHeader);
+      if (!overrideItems.length) return base;
+      // 去掉末尾原合计行，补上自定义包装行再统一输出完整合计
+      const lines = base.split("\n");
+      if (lines.length && lines[lines.length - 1].startsWith("合计约 ")) lines.pop();
+      lines.push(`自定义包装：${overrideItems.map((it) => `${it.code}×${it.qty}`).join("、")}`);
+      lines.push(`合计约 ${totalBeads.toLocaleString("zh-CN")} 颗，¥${grand.toFixed(2)}${shipping > 0 ? `（含运费 ¥${shipping.toFixed(2)}）` : ""}`);
+      return lines.join("\n");
+    }
+  }
+
+  const plain = shareText(items);
+  return sellerHeader ? `卖家：${sellerHeader}\n${plain}` : plain;
+}

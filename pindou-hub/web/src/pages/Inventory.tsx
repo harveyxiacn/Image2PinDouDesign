@@ -3,9 +3,11 @@ import { useMemo, useRef, useState } from "react";
 import { Icon, fmt, toast, DiffNumber } from "../components/ui";
 import { useData } from "../lib/db";
 import { demandByCode, isActive, stockByCode, compareCodes, inventoryExportCsv, needAfterStock } from "../lib/inventory";
-import { ALL_CODES, PALETTE, PALETTE_KITS, colorOf, getPaletteKit, normalizeKitId } from "../lib/palette";
+import { analyzeFastMovers } from "../lib/fastMovers";
+import { PALETTE, colorOf, getPaletteKit, normalizeKitId, selectablePaletteKits } from "../lib/palette";
 import { levelOf, matchesQuery, seriesOf } from "../lib/stockview";
 import { BeadBox, type CellInfo } from "../components/stock/BeadBox";
+import { FastMoversBar } from "../components/stock/FastMoversBar";
 import { CodeSheet } from "../components/stock/CodeSheet";
 import { BatchEntry } from "../components/stock/BatchEntry";
 import { BatchStocktake } from "../components/stock/BatchStocktake";
@@ -14,8 +16,8 @@ import { KitInit } from "../components/stock/KitInit";
 import { useStockFlash } from "../components/stock/useStockFlash";
 import "./Inventory.css";
 
-type Filter = "recorded" | "instock" | "low" | "need" | "short" | "kit";
-const FILTERS: Array<[Filter, string]> = [["recorded", "全部有记录"], ["instock", "有库存"], ["low", "偏少"], ["need", "计划需要"], ["short", "计划缺口"], ["kit", "全部色卡"]];
+type Filter = "recorded" | "instock" | "fast" | "low" | "need" | "short" | "kit";
+const FILTERS: Array<[Filter, string]> = [["recorded", "全部有记录"], ["instock", "有库存"], ["fast", "消耗快"], ["low", "偏少"], ["need", "计划需要"], ["short", "计划缺口"], ["kit", "全部色卡"]];
 
 export default function Inventory() {
   const data = useData();
@@ -32,20 +34,35 @@ export default function Inventory() {
   const stock = useMemo(() => stockByCode(data.txns), [data.txns]);
   const demand = useMemo(() => demandByCode(data.patterns, isActive), [data.patterns]);
   const shortages = useMemo(() => needAfterStock(demand, stock, 0), [demand, stock]);
+  const fastMovers = useMemo(() => analyzeFastMovers(data.patterns, data.txns, stock), [data.patterns, data.txns, stock]);
   const flashes = useStockFlash(stock);
   const { minStock, lowStock } = data.prefs;
+  const visibleKits = useMemo(() => selectablePaletteKits(kitId), [kitId]);
 
   const cells: CellInfo[] = useMemo(() => {
     let codes: string[];
     if (filter === "kit") codes = [...new Set([...getPaletteKit(kitId).codes, ...Object.keys(stock).filter((c) => stock[c] > 0)])];
+    else if (filter === "fast") codes = (fastMovers.fast.length ? fastMovers.fast : fastMovers.all.slice(0, 12)).map((r) => r.code);
     else if (filter === "need") codes = Object.keys(demand);
     else if (filter === "short") codes = Object.keys(shortages);
     else codes = Object.keys(stock);
     const known = codes.filter((c) => colorOf(c));
-    known.sort((a, b) => (filter === "short" ? shortages[b] - shortages[a] : 0) || compareCodes(a, b));
-    return known.map((code) => ({ code, have: stock[code] ?? 0, floor: minStock[code] ?? lowStock, need: demand[code] ?? 0 }))
+    if (filter !== "fast") {
+      known.sort((a, b) => (filter === "short" ? shortages[b] - shortages[a] : 0) || compareCodes(a, b));
+    }
+    return known.map((code) => {
+      const fm = fastMovers.byCode[code];
+      return {
+        code,
+        have: stock[code] ?? 0,
+        floor: minStock[code] ?? lowStock,
+        need: demand[code] ?? 0,
+        fast: fm?.isFast,
+        fastLabel: fm?.reason
+      };
+    })
       .filter((c) => filter === "instock" ? c.have > 0 : filter === "low" ? levelOf(c.have, c.floor) !== "ok" : true);
-  }, [filter, kitId, stock, demand, shortages, minStock, lowStock]);
+  }, [filter, kitId, stock, demand, shortages, minStock, lowStock, fastMovers]);
 
   const seriesList = useMemo(() => [...new Set(cells.map((c) => seriesOf(c.code)))].sort((a, b) => compareCodes(a + "1", b + "1")), [cells]);
   const shown = cells.filter((c) => (!series || seriesOf(c.code) === series) && matchesQuery(c.code, colorOf(c.code)?.nameZh, query));
@@ -72,15 +89,17 @@ export default function Inventory() {
         </div>
       </div>
 
+      <FastMoversBar result={fastMovers} onOpenCode={setOpen} />
+
       <div className="inv-bar">
-        <div className="inv-summary"><span><b><DiffNumber value={totalBeads} /></b> 颗</span><span><b className="num">{inStock}</b> 色有货</span><span><b className="num">{lowCount}</b> 色偏少</span></div>
+        <div className="inv-summary"><span><b><DiffNumber value={totalBeads} /></b> 颗</span><span><b className="num">{inStock}</b> 色有货</span><span><b className="num">{lowCount}</b> 色偏少</span>{fastMovers.fast.length ? <span><b className="num">{fastMovers.fast.length}</b> 色消耗快</span> : null}</div>
         <div className="row">
           <div className="inv-scroll"><div className="seg" role="group" aria-label="筛选">
             {FILTERS.map(([id, label]) => <button key={id} aria-pressed={filter === id} onClick={() => { setFilter(id); setSeries(""); }}>{label}</button>)}
           </div></div>
           {filter === "kit" ? (
             <select className="select" aria-label="色卡套装" value={kitId} onChange={(e) => { setKitId(e.target.value); setSeries(""); }}>
-              {PALETTE_KITS.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
+              {visibleKits.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
             </select>
           ) : null}
         </div>
@@ -109,7 +128,7 @@ export default function Inventory() {
               </div>
             </>
           ) : (
-            <><h3>没有符合条件的色号</h3><p>{filter === "low" ? "没有偏少的色号，库存状态不错。" : filter === "need" ? "计划里的图纸暂时不需要豆子。" : "换个筛选或搜索词试试。"}</p></>
+            <><h3>没有符合条件的色号</h3><p>{filter === "fast" ? "还没有足够的已完成拼豆或消耗记录。" : filter === "low" ? "没有偏少的色号，库存状态不错。" : filter === "need" ? "计划里的图纸暂时不需要豆子。" : "换个筛选或搜索词试试。"}</p></>
           )}
         </div>
       )}

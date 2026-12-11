@@ -27,7 +27,10 @@ export async function saveSellerPatch(make: (prefs: SharedPrefs) => SellerPatch)
 }
 
 export function sellerSummary(s: Seller): string {
-  const packs = [...s.packs].sort((a, b) => b.beads - a.beads).map((p) => `${p.beads}颗¥${p.price}`).join(" / ");
+  const packs = [...s.packs]
+    .sort((a, b) => b.beads - a.beads)
+    .map((p) => (p.tiers?.length ? `${p.beads}颗(${p.tiers.map((t) => t.packs).join("/")}色阶梯)` : `${p.beads}颗¥${p.price}`))
+    .join(" / ");
   const kits = s.kits.length ? `套装 ${s.kits.map((k) => k.colors).join("/")} 色` : "无套装";
   const ship = s.shipping > 0 ? `运费¥${s.shipping}${s.freeShipping ? `，满¥${s.freeShipping}包邮` : ""}` : "包邮";
   return `${packs} · ${kits} · ${ship}`;

@@ -53,15 +53,22 @@ export async function updateOrders(fn: (orders: Order[], live: Set<string>) => O
 const find = (orders: Order[], id: string) => orders.find((o) => o.id === id);
 const mapOne = (id: string, f: (o: Order) => Order) => (orders: Order[]) => orders.map((o) => (o.id === id ? f(o) : o));
 
-/** 复制采购文本后登记订单；撤销 = 取消这张订单。返回订单 id（没有可登记的色号则 undefined）。 */
-export async function recordPlacedOrder(input: NewOrderInput): Promise<string | undefined> {
+/** 复制采购文本后登记订单，区分新建与去重刷新，避免对去重刷新提供误删旧订单的撤销按钮。 */
+export async function recordPlacedOrderDetail(input: NewOrderInput): Promise<{ id?: string; refreshed: boolean }> {
   let id: string | undefined;
+  let refreshed = false;
   await updateOrders((orders, live) => {
     const r = recordOrder(orders, input, live);
     id = r.order?.id;
+    refreshed = r.refreshed;
     return r.orders;
   });
-  return id;
+  return { id, refreshed };
+}
+
+/** 复制采购文本后登记订单；撤销 = 取消这张订单。返回订单 id（没有可登记的色号则 undefined）。 */
+export async function recordPlacedOrder(input: NewOrderInput): Promise<string | undefined> {
+  return (await recordPlacedOrderDetail(input)).id;
 }
 
 export async function addManualOrder(input: NewOrderInput): Promise<string | undefined> {

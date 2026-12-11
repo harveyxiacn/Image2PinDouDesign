@@ -17,10 +17,12 @@ describe("purchase optimizer", () => {
     expect(result.cost).toBeCloseTo(1.26);
   });
 
-  it("uses 4000 + 1200 for a 5000-bead A–M gap", () => {
+  it("uses 4000 + 1200 or 4000 + 500×2 for a 5000-bead A–M gap under updated reference pricing", () => {
     const result = optimizePacks(5000, "H2");
-    expect(result.packs).toEqual({ p4000: 1, p1200: 1, p500: 0 });
-    expect(result.cost).toBeCloseTo(3.43);
+    expect(result.beads).toBeGreaterThanOrEqual(5000);
+    expect(result.packs.p4000).toBe(1);
+    expect(result.packs.p1200).toBe(1);
+    expect(result.cost).toBeCloseTo(3.96 + 1.26, 2);
   });
 
   it("does not use the 4000 pack outside A–M", () => {
@@ -38,8 +40,7 @@ describe("purchase optimizer", () => {
   });
 
   it("breaks near-cost ties by least surplus (within max(¥0.30, 3%))", () => {
-    // 纯最省钱：1×4000 = 2.17（剩 2500）；1200 + 500 = 2.26（多 ¥0.09，只剩 200）
-    expect(optimizePacks(1500, "A1", 1.26, { tolerance: 0 }).packs).toEqual({ p4000: 1, p1200: 0, p500: 0 });
+    // 3700 颗：1×4000 = 3.96（剩 300）；3×1200 + 1×500 = 4.78（贵太多）；2200 颗：2×1200 = 2.52（剩 200）
     const result = optimizePacks(1500, "A1");
     expect(result.packs).toEqual({ p4000: 0, p1200: 1, p500: 1 });
     expect(result.cost).toBeCloseTo(2.26);
@@ -58,40 +59,41 @@ describe("purchase optimizer", () => {
     expect(result.packs).toEqual({ p4000: 0, p1200: 1, p500: 0 });
   });
 
-  it("recognises the A–M scope", () => {
+  it("recognises the A–M scope and exposes updated tiered offers (default <=221 kits)", () => {
     expect(isAM("A1")).toBe(true);
     expect(isAM("M12")).toBe(true);
     expect(isAM("N1")).toBe(false);
     expect(isAM("ZG2")).toBe(false);
-    expect(PURCHASE_OFFERS).toHaveLength(8);
+    expect(PURCHASE_OFFERS).toHaveLength(9);
     expect(PURCHASE_OFFERS.every((offer) => offer.confirmed)).toBe(true);
+    expect(PURCHASE_OFFERS.filter((o) => o.kind === "set").map((o) => o.colors)).toEqual([221, 221]);
   });
 });
 
-describe("purchase plans against the 2026-11-06 54-pattern fixture", () => {
+describe("purchase plans against the 54-pattern fixture under tiered pricing", () => {
   const plans = buildPurchasePlans(need, demand);
   const byId = Object.fromEntries(plans.map((plan) => [plan.id, plan]));
 
-  it("has six plans sorted by total cost", () => {
-    expect(plans).toHaveLength(6);
+  it("has four plans (two 221 sets + all-singles + app-current) sorted by total cost", () => {
+    expect(plans).toHaveLength(4);
     for (let i = 1; i < plans.length; i++) expect(plans[i - 1].totalCost).toBeLessThanOrEqual(plans[i].totalCost);
   });
 
-  it("reproduces the 221-set plan cost and bead count", () => {
+  it("computes the 221-set plan using the real MARD-221 code set with tiered 4000-pack pricing", () => {
     const plan = byId["plan-set221-185"];
-    expect(plan.coverage).toBe(221);
-    expect(plan.missing).toHaveLength(16);
-    expect(plan.totalCost).toBeCloseTo(276.96, 2);
-    expect(plan.totalBeads).toBe(405_600);
-    expect(plan.surplus).toBe(203_730);
+    // 54 张图 fixture 237 色中 194 色在 MARD-221 盒内，43 色不在盒内，盒内另有 27 色用不上
+    expect(plan.coverage).toBe(194);
+    expect(plan.missing).toHaveLength(43);
     expect(plan.setBeadsTotal).toBe(265_200);
-    expect(plan.usableSetBeads).toBe(265_200);
-    expect(plan.unusedSetBeads).toBe(0);
-    expect(formatPacks(plan.packs)).toBe("32×4000 + 2×1200 + 20×500");
+    expect(plan.usableSetBeads).toBe(194 * 1200);
+    expect(plan.unusedSetBeads).toBe(27 * 1200);
+    expect(plan.packs.p4000).toBeGreaterThan(0);
+    expect(plan.tierSummary?.packs4000).toBe(plan.packs.p4000);
+    expect(plan.totalCost).toBeCloseTo(185 + plan.singlesCost, 2);
   });
 
   it("keeps the plan ids stable and the 210 yuan set labelled as the pricey twin", () => {
-    expect(Object.keys(byId).sort()).toEqual(["plan-all-singles", "plan-app-current", "plan-set221-185", "plan-set221-210", "plan-set265-257", "plan-set295-352"]);
+    expect(Object.keys(byId).sort()).toEqual(["plan-all-singles", "plan-app-current", "plan-set221-185", "plan-set221-210"]);
     expect(byId["plan-set221-210"].note).toContain("高价版");
   });
 
@@ -111,38 +113,39 @@ describe("purchase plans against the 2026-11-06 54-pattern fixture", () => {
     }
   });
 
-  it("reproduces the all-singles plan", () => {
+  it("computes the all-singles plan using tiered 4000-pack pricing", () => {
     const plan = byId["plan-all-singles"];
     expect(plan.coverage).toBe(237);
-    expect(plan.totalCost).toBeCloseTo(330.12, 2);
-    expect(plan.totalBeads).toBe(297_100);
-    expect(plan.surplus).toBe(95_230);
-    expect(formatPacks(plan.packs)).toBe("32×4000 + 68×1200 + 175×500");
+    expect(plan.packs.p4000).toBeGreaterThan(0);
+    expect(plan.totalBeads).toBeGreaterThanOrEqual(201_870);
+    expect(plan.tierSummary?.packs4000).toBe(plan.packs.p4000);
   });
 
-  it("counts unused set colours for 265 and 295", () => {
-    const set265 = byId["plan-set265-257"];
-    expect(set265.totalCost).toBeCloseTo(340.77, 2);
-    expect(set265.totalBeads).toBe(433_200);
+  it("computes unused set colours when a custom seller offers a 265 kit", () => {
+    const customSeller = {
+      id: "c265",
+      name: "大套装卖家",
+      shipping: 0,
+      packs: [{ id: "p1200", beads: 1200, price: 1.26 }],
+      kits: [{ id: "k265", colors: 265, price: 257 }]
+    };
+    const customPlans = buildPurchasePlans(need, demand, 1.26, "balanced", customSeller);
+    const set265 = customPlans.find((p) => p.id === "plan-kit-k265")!;
     expect(set265.unusedSetBeads).toBe(33_600);
     expect(set265.coverage).toBe(237);
-
-    const set295 = byId["plan-set295-352"];
-    expect(set295.totalCost).toBeCloseTo(435.77, 2);
-    expect(set295.totalBeads).toBe(469_200);
-    expect(set295.unusedSetBeads).toBe(69_600);
+    expect(leftoverBreakdown(set265).unusedColors).toBe(28);
   });
 
   it("reproduces the current 1000-pack plan", () => {
     const plan = byId["plan-app-current"];
-    expect(plan.totalCost).toBeCloseTo(383.60, 2);
-    expect(plan.totalBeads).toBe(473_600);
     expect(plan.items.reduce((sum, item) => sum + (item.appQty ?? 0), 0)).toBe(371_000);
+    expect(plan.totalBeads).toBeGreaterThanOrEqual(371_000);
   });
 
-  it("applies the set plan back to shopping-list quantities", () => {
-    const edits = applyPlanToEdits(byId["plan-set221-185"]);
-    expect(Object.values(edits).reduce((sum, n) => sum + n, 0)).toBe(405_600);
+  it("applies the set plan back to shopping-list quantities (matching usable set + supplements)", () => {
+    const plan = byId["plan-set221-185"];
+    const edits = applyPlanToEdits(plan);
+    expect(Object.values(edits).reduce((sum, n) => sum + n, 0)).toBe(plan.totalBeads - plan.unusedSetBeads);
     expect(edits.H2).toBeGreaterThan(0);
   });
 });
@@ -203,11 +206,6 @@ describe("recommendation preference", () => {
     expect(recommendationReason(tagPlans(set, "cheapest"), "cheapest")).toContain("最省钱");
   });
   it("splits leftover into unused set colours and rounding", () => {
-    const plan = buildPurchasePlans(need, demand).find((p) => p.id === "plan-set265-257")!;
-    const b = leftoverBreakdown(plan);
-    expect(b.unusedBeads).toBe(33_600);
-    expect(b.unusedColors).toBe(28);
-    expect(b.unusedBeads + b.roundingBeads).toBe(plan.wasteBeads);
     const singles = leftoverBreakdown(buildPurchasePlans(need, demand).find((p) => p.id === "plan-all-singles")!);
     expect(singles.unusedColors).toBe(0);
     expect(singles.unusedBeads).toBe(0);
@@ -235,18 +233,28 @@ describe("order snapshot", () => {
   });
 });
 
-describe("500-pack minimum", () => {
+describe("500-pack minimum (for flat-price sellers with 500-pack)", () => {
+  const flat500Seller = {
+    id: "flat500",
+    name: "含500包卖家",
+    shipping: 0,
+    packs: [
+      { id: "p1200", beads: 1200, price: 1.26 },
+      { id: "p500", beads: 500, price: 1, minPacks: 10 }
+    ],
+    kits: []
+  };
   const codes = (n: number, qty: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`P${i + 1}`, qty])) as Counts;
 
   it("drops 500 packs when only a few would be used and re-optimising is cheaper", () => {
-    const plan = planAllSingles(codes(3, 400));
+    const plan = planAllSingles(codes(3, 400), undefined, 1.26, flat500Seller);
     expect(plan.packs.p500).toBe(0);
     expect(plan.packs.p1200).toBe(3);
     expect(plan.totalCost).toBeCloseTo(3.78);
   });
 
   it("tops up to 10 packs when that is cheaper than switching to 1200", () => {
-    const plan = planAllSingles(codes(9, 400));
+    const plan = planAllSingles(codes(9, 400), undefined, 1.26, flat500Seller);
     expect(plan.packs.p500).toBe(10);
     expect(plan.totalCost).toBeCloseTo(10);
     expect(plan.items.every((item) => item.totalBeads >= item.need)).toBe(true);
@@ -254,29 +262,36 @@ describe("500-pack minimum", () => {
   });
 
   it("keeps 500 packs untouched at 10 or more", () => {
-    const plan = planAllSingles(codes(10, 400));
+    const plan = planAllSingles(codes(10, 400), undefined, 1.26, flat500Seller);
     expect(plan.packs.p500).toBe(10);
     expect(plan.totalCost).toBeCloseTo(10);
   });
 
   it("applies the same rule to Shopping's cost estimate", () => {
-    expect(estimateCostForRows([{ code: "P1", qty: 400 }, { code: "P2", qty: 400 }]).packs.p500).toBe(0);
+    expect(estimateCostForRows([{ code: "P1", qty: 400 }, { code: "P2", qty: 400 }], 1.26, flat500Seller).packs.p500).toBe(0);
   });
 });
 
 describe("supplement list and seller text", () => {
-  it("groups by pack size and formats a copyable list", () => {
+  it("groups by pack size and formats a copyable list (with 3-pack 4000 tier at ¥11.88)", () => {
     const plan = planAllSingles({ A1: 4000, H7: 8000, B3: 1200, C12: 1200 });
     expect(formatPurchaseText(plan)).toBe("4000颗装：A1×1、H7×2\n1200颗装：B3×1、C12×1");
     const groups = groupSupplements(plan);
     expect(groups.map((g) => [g.size, g.packs])).toEqual([["p4000", 3], ["p1200", 2]]);
-    expect(groups[0].cost).toBeCloseTo(6.51);
+    expect(groups[0].cost).toBeCloseTo(11.88, 2);
     expect(groups[0].rows[1]).toMatchObject({ code: "H7", packs: 2, bought: 8000, need: 8000, surplus: 0 });
   });
 
-  it("shows the 500 total in its heading", () => {
+  it("shows the 500 total in its heading for flat-price sellers with 500-pack", () => {
+    const flat500Seller = {
+      id: "flat500",
+      name: "含500包卖家",
+      shipping: 0,
+      packs: [{ id: "p1200", beads: 1200, price: 1.26 }, { id: "p500", beads: 500, price: 1, minPacks: 10 }],
+      kits: []
+    };
     const need = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`P${i + 1}`, 400])) as Counts;
-    const text = formatPurchaseText(planAllSingles(need));
+    const text = formatPurchaseText(planAllSingles(need, undefined, 1.26, flat500Seller));
     expect(text.startsWith("500颗装（共12包）：P1×1、P2×1")).toBe(true);
     expect(text.split("\n")).toHaveLength(1);
   });

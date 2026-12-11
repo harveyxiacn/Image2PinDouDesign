@@ -6,15 +6,19 @@ import { copyText } from "../components/stock/download";
 import { putRecords, useData } from "../lib/db";
 import { PRICE_1200_CHOICES, normalizePrice1200, price1200Of } from "../lib/forecast";
 import { demandByCode, isActive, needAfterStock, stockByCode, withLoss as applyLoss } from "../lib/inventory";
+import { analyzeFastMovers } from "../lib/fastMovers";
+import { formatBundleSellerText } from "../lib/bundleOptimizer";
+import { buildScopeTierBundle } from "../lib/shoppingExport";
 import { subtractTransit } from "../lib/orders";
 import { totalOf } from "../lib/model";
 import { SellerSheet, sellerSummary, saveSellerPatch } from "../components/sellers/SellerSheet";
+import { BundleTierPanel } from "../components/shopping/BundleTierPanel";
 import { currentSeller, listSellers, selectSeller } from "../lib/sellers";
-import { cancelOne, recordPlacedOrder, useTransit } from "../components/orders/store";
+import { cancelOne, recordPlacedOrderDetail, useTransit } from "../components/orders/store";
 import { TransitNote } from "../components/orders/TransitNote";
 import {
   PURCHASE_OFFERS, PURCHASE_PREFER_LABEL, applyPlanToEdits, buildPurchasePlans, compareSellers, formatMoney, formatPlanPacks, formatPurchaseText, groupSupplements,
-  kitOffer, leftoverBreakdown, narrowedCodes, parsePrefer, recommendationReason, type PurchaseOffer, type PurchasePlan, type PurchasePrefer
+  kitOffer, leftoverBreakdown, narrowedCodes, parsePrefer, planFromBundleOption, recommendationReason, tagPlans, type PurchaseOffer, type PurchasePlan, type PurchasePrefer
 } from "../lib/purchase";
 import "./Purchase.css";
 
@@ -56,6 +60,11 @@ function SupplementDetail({ plan, price1200, href, onCopy, onPlaceOrder }: { pla
       </summary>
       <div className="purchase-detail-body">
         {plan.setOffer ? <p className="meta">套装：{plan.setOffer.name}，{formatMoney(plan.setPrice)}；套装里用不上的颜色 {fmt(plan.unusedSetBeads)} 颗。</p> : null}
+        {plan.tierSummary ? (
+          <p className="meta">
+            4000 颗按 <b>{plan.tierSummary.tierLabel}</b> 计价（共 {plan.tierSummary.packs4000} 包，{formatMoney(plan.tierSummary.cost4000)}；下表按均价 ¥{plan.tierSummary.avgPack4000Price.toFixed(2)}/包分摊，同色多包算多色）。
+          </p>
+        ) : null}
         {groups.length ? groups.map((group) => (
           <div className="purchase-group" key={group.size}>
             <div className="purchase-group-head"><b>{group.beadsPerPack} 颗装</b><span className="meta num">共 {group.packs} 包 · 小计 {formatMoney(group.cost)}</span></div>
@@ -104,6 +113,9 @@ export default function Purchase() {
   const data = useData();
   const route = useRoute();
   const [onlyVerified, setOnlyVerified] = useState(route.query.get("verified") === "1");
+  const [includeLow, setIncludeLow] = useState(true);
+  const [bundleHorizon, setBundleHorizon] = useState<1 | 2 | 3>(3);
+  const [pickedTier, setPickedTier] = useState<number | null | "auto">("auto");
   // 1200 颗装单价是一个全家同步的偏好（prefs.price1200）：采购、采购清单、补货预告都读它
   const price1200 = price1200Of(data.prefs);
   const [sellerOpen, setSellerOpen] = useState(() => route.query.get("sellers") === "1");
@@ -135,6 +147,7 @@ export default function Purchase() {
   // 方案按“含损耗、已扣库存”的缺口计算（库存还没录入时不扣，与采购清单一致）
   const inventoryReady = !!data.prefs.inventoryStartedAt || data.txns.some((t) => !t.deleted);
   const stock = useMemo(() => stockByCode(data.txns), [data.txns]);
+  const fastMovers = useMemo(() => analyzeFastMovers(data.patterns, data.txns, stock), [data.patterns, data.txns, stock]);
   // 在途订单当作“已经到手”的库存来扣，和采购清单一致；开关与采购清单共用
   const { transit, transitTotal, subtract, pickSubtract } = useTransit();
   const stockPlus = useMemo(() => {
@@ -143,10 +156,44 @@ export default function Purchase() {
     for (const [code, n] of Object.entries(transit)) out[code] = Math.max(0, out[code] ?? 0) + n;
     return out;
   }, [stock, transit, transitTotal, subtract]);
-  const planNeed = useMemo(() => needAfterStock(demand, inventoryReady || (subtract && transitTotal > 0) ? stockPlus : {}, lossRate), [demand, stockPlus, inventoryReady, subtract, transitTotal, lossRate]);
+  const effectiveStock = useMemo(() => (inventoryReady || (subtract && transitTotal > 0) ? stockPlus : {}), [inventoryReady, subtract, transitTotal, stockPlus]);
+  const { planNeed, bundle: tierBundle } = useMemo(
+    () =>
+      buildScopeTierBundle({
+        demand,
+        stock: effectiveStock,
+        lossRate,
+        includeLowStock: includeLow && inventoryReady,
+        floor: data.prefs.lowStock,
+        minStock: data.prefs.minStock,
+        fastMovers,
+        seller,
+        horizonMonths: bundleHorizon
+      }),
+    [demand, effectiveStock, lossRate, includeLow, inventoryReady, data.prefs.lowStock, data.prefs.minStock, fastMovers, seller, bundleHorizon]
+  );
   // 在途订单实际抵掉了多少缺口（不管开关开不开，数字一样）
   const transitCovered = useMemo(() => (transitTotal ? subtractTransit(needAfterStock(demand, inventoryReady ? stock : {}, lossRate), transit).coveredTotal : 0), [transitTotal, transit, demand, inventoryReady, stock, lossRate]);
-  const plans = useMemo(() => buildPurchasePlans(planNeed, demand, price1200, prefer, seller), [planNeed, demand, price1200, prefer, seller]);
+
+  const activeTier = useMemo(() => {
+    if (!tierBundle.enabled) return null;
+    if (pickedTier === "auto") return tierBundle.recommended;
+    if (pickedTier === null) return tierBundle.cheapest;
+    return tierBundle.options.find((o) => o.packs4000 === pickedTier) ?? tierBundle.recommended;
+  }, [tierBundle, pickedTier]);
+
+  const plans = useMemo(() => {
+    const base = buildPurchasePlans(planNeed, demand, price1200, prefer, seller);
+    if (tierBundle.enabled && tierBundle.recommended && tierBundle.cheapest && tierBundle.recommended.packs4000 !== tierBundle.cheapest.packs4000) {
+      const recoPlan = planFromBundleOption(tierBundle.recommended, planNeed, demand, seller, {
+        id: `plan-tier-${tierBundle.recommended.packs4000}`,
+        name: `性价比凑档（${tierBundle.recommended.tierLabel}）`,
+        note: tierBundle.reason
+      });
+      return tagPlans([...base, recoPlan].sort((a, b) => a.totalCost - b.totalCost || a.id.localeCompare(b.id)), prefer);
+    }
+    return base;
+  }, [planNeed, demand, price1200, prefer, seller, tierBundle]);
   const quotes = useMemo(() => (sellers.length > 1 ? compareSellers(planNeed, demand, sellers, price1200, prefer) : []), [planNeed, demand, sellers, price1200, prefer]);
 
   const net = totalOf(demand);
@@ -163,18 +210,27 @@ export default function Purchase() {
   const placePlanOrder = async (plan: PurchasePlan) => {
     const items = Object.entries(applyPlanToEdits(plan)).map(([code, qty]) => ({ code, qty }));
     try {
-      const id = await recordPlacedOrder({ items, planId: plan.id, cost: plan.totalCost, seller: seller.builtin ? undefined : seller.name, sellerId: seller.id });
-      toast(id ? "已记为在途订单" : "没有可登记的色号", id ? { label: "撤销", run: () => { void cancelOne(id, true); } } : undefined);
+      const { id, refreshed } = await recordPlacedOrderDetail({ items, planId: plan.id, cost: plan.totalCost, seller: seller.builtin ? undefined : seller.name, sellerId: seller.id });
+      if (!id) toast("没有可登记的色号");
+      else if (refreshed) toast("已刷新现有在途订单");
+      else toast("已记为在途订单", { label: "撤销", run: () => { void cancelOne(id, true); } });
     } catch { toast("订单没登记成功，到货时请在采购清单里手动记一张"); }
   };
   const copyPlan = async (plan: PurchasePlan) => {
-    const ok = await copyText(formatPurchaseText(plan, price1200, seller.name));
+    const matchedTier =
+      plan.id.startsWith("plan-tier-") && tierBundle.enabled
+        ? tierBundle.options.find((o) => `plan-tier-${o.packs4000}` === plan.id)
+        : undefined;
+    const text = matchedTier
+      ? formatBundleSellerText(matchedTier, seller.name)
+      : formatPurchaseText(plan, price1200, seller.name, { includeTierLabel: true });
+    const ok = await copyText(text);
     if (!ok) { toast("复制失败，请手动选择文字"); return; }
     toast("已复制采购清单", { label: "记为在途订单", run: () => { void placePlanOrder(plan); } });
   };
   const featured = [recommended, best, leastWaste].filter((p, i, arr) => p && arr.findIndex((x) => x?.id === p.id) === i);
   const set221 = plans.find((p) => p.id === "plan-set221-185") ?? (seller.builtin ? best : plans.find((p) => p.setOffer));
-  const notRecommended = plans.filter((p) => p.id !== best?.id && (p.id === "plan-set265-257" || p.id === "plan-app-current" || p.id === "plan-set295-352"));
+  const notRecommended = plans.filter((p) => p.id !== best?.id && (p.id === "plan-app-current" || p.id === "plan-set221-210"));
   const offers = useMemo<PurchaseOffer[]>(() => {
     if (seller.builtin) return [...PURCHASE_OFFERS].sort((a, b) => a.perBead - b.perBead);
     const packs: PurchaseOffer[] = seller.packs.map((p) => ({
@@ -183,7 +239,8 @@ export default function Purchase() {
     }));
     return [...packs, ...seller.kits.map(kitOffer)].sort((a, b) => a.perBead - b.perBead);
   }, [seller]);
-  const shoppingHref = (id: string) => `#/shopping?plan=${encodeURIComponent(id)}${onlyVerified ? "&verified=1" : ""}${seller.builtin && price1200 !== 1.26 ? `&p1200=${price1200}` : ""}`;
+  const shoppingHref = (id: string) =>
+    `#/shopping?plan=${encodeURIComponent(id)}${onlyVerified ? "&verified=1" : ""}${!includeLow ? "&low=0" : ""}${bundleHorizon !== 3 ? `&h=${bundleHorizon}` : ""}${seller.builtin && price1200 !== 1.26 ? `&p1200=${price1200}` : ""}`;
 
   if (!active.length) {
     return (
@@ -232,6 +289,7 @@ export default function Purchase() {
               {PREFER_ORDER.map((v) => <button type="button" key={v} aria-pressed={prefer === v} onClick={() => pickPrefer(v)}>{PURCHASE_PREFER_LABEL[v]}</button>)}
             </div>
           </div>
+          <label className="row purchase-check"><input type="checkbox" checked={includeLow} onChange={(e) => setIncludeLow(e.target.checked)} />拼完剩不足 {fmt(data.prefs.lowStock || 200)} 颗也补货</label>
           <label className="row purchase-check"><input type="checkbox" checked={onlyVerified} disabled={!verified} onChange={(e) => setOnlyVerified(e.target.checked)} />只算已核对（{verified} 张）</label>
         </div>
       </section>
@@ -296,6 +354,31 @@ export default function Purchase() {
                 </article>
               ))}
             </div>
+          ) : null}
+
+          {tierBundle.enabled ? (
+            <BundleTierPanel
+              result={tierBundle}
+              selectedPacks={activeTier?.packs4000 ?? null}
+              onSelect={setPickedTier}
+              horizon={bundleHorizon}
+              onHorizonChange={setBundleHorizon}
+              extraActions={(opt) => (
+                <>
+                  <a className="btn btn-sm btn-iron" href={shoppingHref(`plan-tier-${opt.packs4000}`)}>应用此档到采购清单</a>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={async () => {
+                      const ok = await copyText(formatBundleSellerText(opt, seller.name));
+                      toast(ok ? "已复制该档采购清单" : "复制失败，请手动选择文字");
+                    }}
+                  >
+                    复制该档采购文本
+                  </button>
+                </>
+              )}
+            />
           ) : null}
 
           {quotes.length > 1 ? (
@@ -379,7 +462,7 @@ export default function Purchase() {
           ) : null}
 
           <section className="panel purchase-section">
-            <div className="panel-head"><h3>报价表</h3><span className="meta">{seller.builtin ? "2026-11-06 用户确认的报价，按每千颗单价排序。" : `「${seller.name}」的报价，按每千颗单价排序。`}</span></div>
+            <div className="panel-head"><h3>报价表</h3><span className="meta">{seller.builtin ? "最新确认的报价（4000 颗按 3/9/14/19 色阶梯，同色多包算多色；默认 221 色套装），按每千颗单价排序。" : `「${seller.name}」的报价，按每千颗单价排序。`}</span></div>
             {!seller.builtin && (seller.note || seller.shipping > 0) ? <p className="meta">{seller.note ? `${seller.note}　` : ""}{seller.shipping > 0 ? `运费 ${formatMoney(seller.shipping)}${seller.freeShipping ? `，满 ${formatMoney(seller.freeShipping)} 包邮` : ""}。` : "包邮。"}</p> : null}
             <div className="table-wrap">
               <table className="table">

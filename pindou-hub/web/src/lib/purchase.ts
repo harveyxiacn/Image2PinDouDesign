@@ -2,7 +2,22 @@
 // 这里只有纯函数，页面和测试共用；数据来源是用户确认的固定报价，不依赖服务端。
 import type { Counts, LastOrder } from "./model";
 import { compareCodes } from "./inventory";
-import { activeSeller, builtinSeller, freeShippingGap, shippingFor, withPrice1200, type Seller, type SellerKit, type SellerPack } from "./sellers";
+import { getPaletteKit } from "@engine/paletteKits";
+import {
+  DEFAULT_4000_TIERS,
+  activeSeller,
+  builtinSeller,
+  freeShippingGap,
+  isAM,
+  resolveTierPricing,
+  shippingFor,
+  withPrice1200,
+  type Seller,
+  type SellerKit,
+  type SellerPack,
+  type TierBreakdownItem
+} from "./sellers";
+import { findSmallPack, findTierPack, optimizeTierBundle, type BundleTierOption } from "./bundleOptimizer";
 
 export type PackId = "p4000" | "p1200" | "p500";
 export type PackCounts = Record<PackId, number>;
@@ -50,21 +65,20 @@ function singleOffer(id: string, name: string, price: number, beads: number, sco
   };
 }
 
-/** 用户 2026-11-06 确认的 8 条报价。 */
+/** 2026-12 最新确认报价：默认 221 色套装 + 4000 颗四档阶梯套餐（同色多包算多色）+ 1200 颗 + 500 颗。 */
 export const PURCHASE_OFFERS: PurchaseOffer[] = [
   setOffer("set-221-185", "221 色套装（185 元）", 185, 221),
   setOffer("set-221-210", "221 色套装（210 元）", 210, 221),
-  setOffer("set-265-257", "265 色套装（257 元）", 257, 265),
-  setOffer("set-295-352", "295 色套装（352 元）", 352, 295),
-  singleOffer("single-4000-217-AM", "单色补充包 4000 颗（A–M）", 2.17, 4000, "A-M", "2.17 元/4000 颗，仅 A–M 色系；可备注详细色号。"),
+  singleOffer("single-4000-19", "4000 颗 19 色套餐（54.15 元）", 54.15, 4000 * 19, "A-M", "¥2.85/包（同色多包算多色），仅 A–M 色系；凑满 19 包最划算。"),
+  singleOffer("single-4000-14", "4000 颗 14 色套餐（41.33 元）", 41.33, 4000 * 14, "A-M", "约 ¥2.95/包（同色多包算多色），仅 A–M 色系。"),
+  singleOffer("single-4000-9", "4000 颗 9 色套餐（28.98 元）", 28.98, 4000 * 9, "A-M", "¥3.22/包（同色多包算多色），仅 A–M 色系。"),
+  singleOffer("single-4000-3", "4000 颗 3 色套餐（11.88 元）", 11.88, 4000 * 3, "A-M", "¥3.96/包（同色多包算多色），仅 A–M 色系。"),
   singleOffer("single-1200-126", "单色补充包 1200 颗（1.26 元）", 1.26, 1200, "any", "1.26 元/包，任意色号。"),
   singleOffer("single-1200-150", "单色补充包 1200 颗（1.5 元）", 1.5, 1200, "any", "1.5 元/包，任意色号；作为 1.26 的敏感性。"),
   singleOffer("single-500-1", "单色补充包 500 颗（1 元）", 1, 500, "any", "1 元/包；满 10 包可备注色号。", 10)
 ];
 
-export function isAM(code: string): boolean {
-  return /^[A-M]/.test(code);
-}
+export { isAM };
 
 /** 一种规格买了几包（带价格，方便不同卖家各算各的）。 */
 export type PackLine = { id: string; beads: number; price: number; n: number; minPacks?: number };
@@ -90,13 +104,15 @@ export type OptimizeOptions = {
   seller?: Seller;
 };
 
-/** 单色补充包的固定单价（元/包）。1200 颗装价格可调（1.26 / 1.5）。 */
+/** 单色补充包的单包参考价（元/包）。4000 颗实际按整单阶梯计价，此处返回 3 色档均价 3.96 作单包参考。 */
 export function packPrice(id: PackId, price1200 = DEFAULT_PRICE_1200): number {
-  return id === "p4000" ? 2.17 : id === "p1200" ? price1200 : 1;
+  return id === "p4000" ? 3.96 : id === "p1200" ? price1200 : 1;
 }
 
+/** 计算整单各规格包数的商品金额：4000 颗走最新阶梯套餐价（3/9/14/19 色，可叠加单调化）。 */
 export function packCost(packs: PackCounts, price1200 = DEFAULT_PRICE_1200): number {
-  return packs.p4000 * packPrice("p4000") + packs.p1200 * packPrice("p1200", price1200) + packs.p500 * packPrice("p500");
+  const cost4000 = packs.p4000 > 0 ? (resolveTierPricing(packs.p4000, DEFAULT_4000_TIERS, true)?.cost ?? packs.p4000 * 3.96) : 0;
+  return Math.round((cost4000 + packs.p1200 * packPrice("p1200", price1200) + packs.p500 * packPrice("p500")) * 100) / 100;
 }
 
 export function packBeads(packs: PackCounts): number {
@@ -326,6 +342,15 @@ export type PurchasePlan = {
   sellerName?: string;
   /** 这个卖家买不了的色号（没有可用的包且没被套装覆盖） */
   unfulfilled?: string[];
+  /** 若该方案使用了阶梯套餐（如 4000 颗 3/9/14/19 色），记录整单套餐汇总与分摊均价 */
+  tierSummary?: {
+    packs4000: number;
+    tierLabel: string;
+    cost4000: number;
+    avgPack4000Price: number;
+    bigBeads?: number;
+    breakdown: TierBreakdownItem[];
+  };
 };
 
 function codesOf(need: Counts): string[] {
@@ -335,7 +360,7 @@ function codesOf(need: Counts): string[] {
 function finishPlan(base: {
   id: string; name: string; setOffer?: PurchaseOffer; setPrice: number; setBeadsTotal: number;
   usableSetBeads: number; setColors?: number; coverage: number; missing: string[]; items: PurchasePlanItem[];
-  note: string; seller?: Seller;
+  note: string; seller?: Seller; tierSummary?: PurchasePlan["tierSummary"]; exactSinglesCost?: number;
 }): PurchasePlan {
   let singlesCost = 0;
   let totalBeads = base.setBeadsTotal;
@@ -351,10 +376,12 @@ function finishPlan(base: {
     itemSurplus += Math.max(0, item.totalBeads - item.need);
     packs = addPacks(packs, item.packs);
   }
+  if (base.exactSinglesCost !== undefined) singlesCost = base.exactSinglesCost;
+  else singlesCost = Math.round(singlesCost * 100) / 100;
   const unusedSetBeads = Math.max(0, base.setBeadsTotal - base.usableSetBeads);
   const wasteBeads = itemSurplus + unusedSetBeads;
-  const { seller, ...rest } = base;
-  const goodsCost = base.setPrice + singlesCost;
+  const { seller, exactSinglesCost: _ex, ...rest } = base;
+  const goodsCost = Math.round((base.setPrice + singlesCost) * 100) / 100;
   const shipping = seller ? shippingFor(seller, goodsCost) : 0;
   const unfulfilled = base.items.filter((item) => !item.setCovered && item.remaining > 0 && !(item.lines?.length)).map((item) => item.code);
   return {
@@ -362,7 +389,7 @@ function finishPlan(base: {
     singlesCost,
     goodsCost,
     shipping,
-    totalCost: goodsCost + shipping,
+    totalCost: Math.round((goodsCost + shipping) * 100) / 100,
     ...(seller ? { sellerId: seller.id, sellerName: seller.name, freeShippingGap: freeShippingGap(seller, goodsCost) } : {}),
     ...(unfulfilled.length ? { unfulfilled } : {}),
     totalBeads,
@@ -401,14 +428,130 @@ function itemFromLines(code: string, need: number, demand: Counts, setBeads: num
 
 type ItemSpec = { code: string; need: number; setBeads: number; covered: boolean; appQty?: number };
 
-/** 逐色最优化后，再按计划层的“最少包数”规则（如 500 颗装满 10 包）整体修正。 */
-function buildItems(specs: ItemSpec[], demand: Counts, seller: Seller): PurchasePlanItem[] {
-  const slots = specs.map((spec) => {
+type BuiltItems = {
+  items: PurchasePlanItem[];
+  tierSummary?: PurchasePlan["tierSummary"];
+  exactSinglesCost?: number;
+};
+
+/**
+ * 逐色最优化后，再按计划层的“最少包数”规则（如 500 颗装满 10 包）或“阶梯套餐”规则整体优化。
+ * 当卖家存在带 tiers 的包（如内置默认卖家的 4000 颗 3/9/14/19 色阶梯套餐）时，
+ * 直接使用跨色精确 DP（已内置起购包数与包邮门槛联合寻优）求出最低整单到手成本，并把 4000 颗按该档位均价分摊到每行 PackLine。
+ */
+function buildItems(specs: ItemSpec[], demand: Counts, seller: Seller): BuiltItems {
+  // 备选路径 1：不含阶梯包的普通小包路径（如允许 500 颗满 10 包时可能比全买 1200 颗更便宜）
+  const nonTierPacks = seller.packs.filter((p) => !(p.tiers && p.tiers.length > 0));
+  const plainOfferList = nonTierPacks.length ? nonTierPacks : seller.packs;
+  const plainSlots = specs.map((spec) => {
     const remaining = spec.appQty ?? Math.max(0, spec.need - spec.setBeads);
-    return { code: spec.code, need: remaining, lines: optimizeWithOffers(remaining, spec.code, seller.packs).lines };
+    return { code: spec.code, need: remaining, lines: optimizeWithOffers(remaining, spec.code, plainOfferList).lines };
   });
-  const fixed = enforceMinPacks(slots, seller.packs);
-  return specs.map((spec, i) => itemFromLines(spec.code, spec.need, demand, spec.setBeads, spec.covered, fixed[i], spec.appQty));
+  const plainFixed = enforceMinPacks(plainSlots, plainOfferList);
+  const plainItems = specs.map((spec, i) => itemFromLines(spec.code, spec.need, demand, spec.setBeads, spec.covered, plainFixed[i], spec.appQty));
+  const plainGoods = Math.round(plainItems.reduce((s, it) => s + it.singlesCost, 0) * 100) / 100;
+  const plainDelivered = plainGoods + shippingFor(seller, plainGoods);
+  const plainUnfulfilled = plainItems.some((it) => !it.setCovered && it.remaining > 0 && !(it.lines?.length));
+
+  const tierPack = findTierPack(seller);
+  const smallPack = tierPack ? findSmallPack(seller, tierPack.id) : undefined;
+  if (tierPack?.tiers?.length && smallPack) {
+    const needInputs = specs
+      .map((spec) => {
+        const remaining = spec.appQty ?? Math.max(0, spec.need - spec.setBeads);
+        return { code: spec.code, requiredNeed: remaining, afterPlan: -remaining, monthlyUse: 0 };
+      })
+      .filter((r) => r.requiredNeed > 0);
+    if (needInputs.length) {
+      const opt = optimizeTierBundle(needInputs, seller, { thinRates: true, tierPack, smallPack });
+      const chosen = opt.cheapest;
+      if (chosen && !opt.unfulfilled?.length) {
+        const byCode = new Map(chosen.items.map((it) => [it.code, it]));
+        // 如果非阶梯路径全部可履约且到手价严格低于已联合寻优的 chosen，采用非阶梯路径
+        if (!plainUnfulfilled && plainDelivered < chosen.deliveredCost - 1e-9) {
+          return { items: plainItems };
+        }
+        const items = specs.map((spec) => {
+          const alloc = byCode.get(spec.code);
+          const lines: PackLine[] = [];
+          if (alloc?.packs4000) {
+            lines.push({ id: tierPack.id, beads: tierPack.beads, price: chosen.avgPack4000Price, n: alloc.packs4000 });
+          }
+          if (alloc?.smallLines?.length) {
+            for (const sl of alloc.smallLines) if (sl.n > 0) lines.push({ id: sl.id, beads: sl.beads, price: sl.price, n: sl.n });
+          } else if (alloc?.packsSmall) {
+            lines.push({ id: smallPack.id, beads: smallPack.beads, price: smallPack.price, n: alloc.packsSmall });
+          }
+          return itemFromLines(spec.code, spec.need, demand, spec.setBeads, spec.covered, lines, spec.appQty);
+        });
+        const tierSummary =
+          chosen.packs4000 > 0
+            ? {
+                packs4000: chosen.packs4000,
+                tierLabel: chosen.tierLabel,
+                cost4000: chosen.cost4000,
+                avgPack4000Price: chosen.avgPack4000Price,
+                bigBeads: tierPack.beads,
+                breakdown: chosen.tierBreakdown
+              }
+            : undefined;
+        return { items, tierSummary, exactSinglesCost: chosen.totalCost };
+      }
+    }
+  }
+
+  return { items: plainItems };
+}
+
+/** 把跨色凑档结果（例如最优性价比 14 色 / 19 色方案）转成标准 PurchasePlan，供采购方案页和采购清单复用。 */
+export function planFromBundleOption(
+  option: BundleTierOption,
+  need: Counts,
+  demand: Counts,
+  seller: Seller,
+  opts: { id: string; name: string; note: string }
+): PurchasePlan {
+  const tierPack = findTierPack(seller);
+  const smallPack = findSmallPack(seller, tierPack?.id);
+  const bigId = tierPack?.id ?? "p4000";
+  const smallId = smallPack?.id ?? "p1200";
+  const smallPrice = smallPack?.price ?? DEFAULT_PRICE_1200;
+  const items: PurchasePlanItem[] = option.items.map((it) => {
+    const lines: PackLine[] = [];
+    if (it.packs4000 > 0) lines.push({ id: bigId, beads: it.bigBeadsPerPack, price: option.avgPack4000Price, n: it.packs4000 });
+    if (it.smallLines?.length) {
+      for (const sl of it.smallLines) if (sl.n > 0) lines.push({ id: sl.id, beads: sl.beads, price: sl.price, n: sl.n });
+    } else if (it.packsSmall > 0) {
+      lines.push({ id: smallId, beads: it.smallBeadsPerPack, price: smallPrice, n: it.packsSmall });
+    }
+    const req = Math.round(need[it.code] ?? it.requiredNeed);
+    return itemFromLines(it.code, req, demand, 0, false, lines);
+  });
+  return finishPlan({
+    id: opts.id,
+    name: opts.name,
+    setPrice: 0,
+    setBeadsTotal: 0,
+    usableSetBeads: 0,
+    coverage: items.length,
+    missing: [],
+    items,
+    seller,
+    note: opts.note,
+    exactSinglesCost: option.totalCost,
+    ...(option.packs4000 > 0
+      ? {
+          tierSummary: {
+            packs4000: option.packs4000,
+            tierLabel: option.tierLabel,
+            cost4000: option.cost4000,
+            avgPack4000Price: option.avgPack4000Price,
+            bigBeads: tierPack?.beads ?? option.items.find((i) => i.packs4000 > 0)?.bigBeadsPerPack ?? 4000,
+            breakdown: option.tierBreakdown
+          }
+        }
+      : {})
+  });
 }
 
 /** 套装报价 -> 套装 offer（每色 1200 颗）。 */
@@ -426,24 +569,46 @@ function legacySeller(seller: Seller | undefined, price1200: number): Seller {
 /** 全部按单色补充包买；最稳，颜色完全可控。 */
 export function planAllSingles(need: Counts, demand: Counts = need, price1200 = DEFAULT_PRICE_1200, seller?: Seller): PurchasePlan {
   const sel = legacySeller(seller, price1200);
-  const items = buildItems(codesOf(need).map((code) => ({ code, need: Math.round(need[code]), setBeads: 0, covered: false })), demand, sel);
+  const built = buildItems(codesOf(need).map((code) => ({ code, need: Math.round(need[code]), setBeads: 0, covered: false })), demand, sel);
   return finishPlan({
     id: "plan-all-singles",
     name: "全部单色号补充",
     setPrice: 0,
     setBeadsTotal: 0,
     usableSetBeads: 0,
-    coverage: items.length,
+    coverage: built.items.length,
     missing: [],
-    items,
+    items: built.items,
+    tierSummary: built.tierSummary,
+    exactSinglesCost: built.exactSinglesCost,
     seller: sel,
-    note: "最稳、囤货最少；颜色完全按 MARD 色号买。"
+    note: built.tierSummary
+      ? `按最新阶梯价（${built.tierSummary.tierLabel}）最省现金；4000 颗行价按均价 ¥${built.tierSummary.avgPack4000Price.toFixed(2)}/包分摊。`
+      : "最稳、囤货最少；颜色完全按 MARD 色号买。"
   });
 }
 
-/** 套装按“覆盖该色能省多少钱”排序，覆盖价值最高的 N 色。 */
+/** 已知 MARD 套装的真实色号集合；已知集合的套装严格按真实色表判定覆盖，避免把盒内没有的色号算进到货。 */
+function exactKitCodeSet(offer: PurchaseOffer): Set<string> | null {
+  if (!offer.confirmed) return null;
+  if (offer.colors === 221) return new Set(getPaletteKit("mard-221").codes);
+  if (offer.colors === 265) return new Set(getPaletteKit("mard-265").codes);
+  return null;
+}
+
+/** 套装覆盖判定：已知 MARD 套装按真实色号表判定；自定义未知色表套装按“覆盖价值最高的 N 色”估算。 */
 function coverageForSet(need: Counts, offer: PurchaseOffer, seller: Seller): { covered: Set<string>; missing: string[] } {
   const codes = codesOf(need);
+  const knownSet = exactKitCodeSet(offer);
+  if (knownSet) {
+    const covered = new Set<string>();
+    const missing: string[] = [];
+    for (const code of codes) {
+      if (knownSet.has(code)) covered.add(code);
+      else missing.push(code);
+    }
+    return { covered, missing };
+  }
   const target = Math.min(offer.colors ?? codes.length, codes.length);
   if (target >= codes.length) return { covered: new Set(codes), missing: [] };
   const beadsPerColor = offer.beadsPerColor ?? 1200;
@@ -470,10 +635,11 @@ export function planWithSet(offer: PurchaseOffer, need: Counts, demand: Counts =
   const { covered, missing } = coverageForSet(need, offer, sel);
   const beadsPerColor = offer.beadsPerColor ?? 1200;
   const setBeadsTotal = offer.totalBeads ?? (offer.colors ?? 0) * beadsPerColor;
-  const items = buildItems(codesOf(need).map((code) => {
+  const built = buildItems(codesOf(need).map((code) => {
     const isCovered = covered.has(code);
     return { code, need: Math.round(need[code]), setBeads: isCovered ? beadsPerColor : 0, covered: isCovered };
   }), demand, sel);
+  const items = built.items;
   const usableSetBeads = items.reduce((sum, item) => sum + item.setBeads, 0);
   const missingCost = items.filter((item) => !item.setCovered).reduce((sum, item) => sum + item.singlesCost, 0);
   const unusedColors = Math.max(0, (offer.colors ?? 0) - covered.size);
@@ -490,6 +656,8 @@ export function planWithSet(offer: PurchaseOffer, need: Counts, demand: Counts =
     coverage: covered.size,
     missing,
     items,
+    tierSummary: built.tierSummary,
+    exactSinglesCost: built.exactSinglesCost,
     note: missing.length
       ? `${offer.id === "set-221-210" ? "同 221 色的高价版；" : ""}${offer.confirmed ? "套装已确认可对 MARD，每色 1200 颗。" : "套装按每色 1200 颗计。"}缺 ${missing.length} 色，单买约 ${formatMoney(missingCost)}。`
       : unusedColors
@@ -501,10 +669,11 @@ export function planWithSet(offer: PurchaseOffer, need: Counts, demand: Counts =
 /** 当前 app 按 1000 颗/包取整后的清单，再用真实报价履行。 */
 export function planAppCurrent(need: Counts, demand: Counts = need, price1200 = DEFAULT_PRICE_1200, seller?: Seller): PurchasePlan {
   const sel = legacySeller(seller, price1200);
-  const items = buildItems(codesOf(need).map((code) => {
+  const built = buildItems(codesOf(need).map((code) => {
     const amount = Math.max(0, Math.round(need[code]));
     return { code, need: amount, setBeads: 0, covered: false, appQty: Math.ceil(amount / 1000) * 1000 };
   }), demand, sel);
+  const items = built.items;
   const appQtyTotal = items.reduce((sum, item) => sum + (item.appQty ?? 0), 0);
   return finishPlan({
     id: "plan-app-current",
@@ -515,6 +684,8 @@ export function planAppCurrent(need: Counts, demand: Counts = need, price1200 = 
     coverage: items.length,
     missing: [],
     items,
+    tierSummary: built.tierSummary,
+    exactSinglesCost: built.exactSinglesCost,
     seller: sel,
     note: `当前清单按 1000 颗/包取整为 ${appQtyTotal.toLocaleString("zh-CN")} 颗；用真实报价履行通常比按缺口买更贵。`
   });
@@ -688,12 +859,23 @@ export function groupSupplements(plan: Pick<PurchasePlan, "items">, price1200 = 
   return groups;
 }
 
-/** 给卖家看的纯文本：按规格分组，例如 “4000颗装：A1×1、H7×2”。 */
-export function formatPurchaseText(plan: Pick<PurchasePlan, "items" | "setOffer">, price1200 = DEFAULT_PRICE_1200, sellerName?: string): string {
+/** 给卖家看的纯文本：按规格分组，例如 “4000颗装：A1×1、H7×2”。传 includeTierLabel=true 且方案含 tierSummary 时同时标出套餐档位。 */
+export function formatPurchaseText(
+  plan: Pick<PurchasePlan, "items" | "setOffer" | "tierSummary">,
+  price1200 = DEFAULT_PRICE_1200,
+  sellerName?: string,
+  opts?: { includeTierLabel?: boolean }
+): string {
   const lines: string[] = [];
   if (plan.setOffer) lines.push(`套装：${plan.setOffer.name.replace(/（.*?）/g, "")}×1`);
   for (const group of groupSupplements(plan, price1200)) {
-    const head = group.minPacks ? `${group.beadsPerPack}颗装（共${group.packs}包）` : `${group.beadsPerPack}颗装`;
+    const tierBigBeads = plan.tierSummary?.bigBeads ?? 4000;
+    const isTierBig = opts?.includeTierLabel && plan.tierSummary && group.beadsPerPack === tierBigBeads && group.packs === plan.tierSummary.packs4000;
+    const head = isTierBig
+      ? `${group.beadsPerPack}颗装（${plan.tierSummary!.tierLabel}，共${group.packs}包 ¥${plan.tierSummary!.cost4000.toFixed(2)}）`
+      : group.minPacks
+        ? `${group.beadsPerPack}颗装（共${group.packs}包）`
+        : `${group.beadsPerPack}颗装`;
     lines.push(`${head}：${group.rows.map((r) => `${r.code}×${r.packs}`).join("、")}`);
   }
   if (!lines.length) return "无需补充包";
@@ -712,15 +894,80 @@ export function applyPlanToEdits(plan: PurchasePlan): Record<string, number> {
  * 当前清单（每色数量）按真实报价履行的成本估算（同样遵守“最少包数”规则，如 500 颗装满 10 包）。
  * 不含运费（cost 是商品金额）；seller 不传就用当前选中的卖家，选中默认卖家时 price1200 是 1200 颗装单价。
  */
-export function estimateCostForRows(rows: Array<{ code: string; qty: number }>, price1200 = DEFAULT_PRICE_1200, seller?: Seller): { cost: number; beads: number; packs: PackCounts; lines: PackLine[] } {
+export type RowCostEstimate = { cost: number; beads: number; lines: PackLine[] };
+
+export function estimateCostForRows(
+  rows: Array<{ code: string; qty: number }>,
+  price1200 = DEFAULT_PRICE_1200,
+  seller?: Seller
+): {
+  cost: number;
+  beads: number;
+  packs: PackCounts;
+  lines: PackLine[];
+  byCode: Record<string, RowCostEstimate>;
+  tierLabel?: string;
+  avgPack4000Price?: number;
+} {
   const sel = withPrice1200(seller ?? activeSeller(), price1200);
   const valid = rows.filter((row) => row.qty > 0);
-  const slots = valid.map((row) => ({ code: row.code, need: row.qty, lines: optimizeWithOffers(row.qty, row.code, sel.packs).lines }));
-  const fixed = enforceMinPacks(slots, sel.packs);
-  const merged = new Map<string, PackLine>();
-  for (const ls of fixed) for (const l of ls) merged.set(l.id, { ...l, n: (merged.get(l.id)?.n ?? 0) + l.n });
-  const lines = [...merged.values()].filter((l) => l.n > 0).sort((a, b) => b.beads - a.beads);
-  return { cost: linesCost(lines), beads: linesBeads(lines), packs: countsOfLines(lines), lines };
+  if (!valid.length) return { cost: 0, beads: 0, packs: { p4000: 0, p1200: 0, p500: 0 }, lines: [], byCode: {} };
+
+  // 先算不含阶梯包的普通路径（含 500 颗满 10 包），作为比较基线与回退
+  const nonTierPacks = sel.packs.filter((p) => !(p.tiers && p.tiers.length > 0));
+  const plainOfferList = nonTierPacks.length ? nonTierPacks : sel.packs;
+  const plainSlots = valid.map((row) => ({ code: row.code, need: row.qty, lines: optimizeWithOffers(row.qty, row.code, plainOfferList).lines }));
+  const plainFixed = enforceMinPacks(plainSlots, plainOfferList);
+  const plainByCode: Record<string, RowCostEstimate> = {};
+  const plainMerged = new Map<string, PackLine>();
+  let plainUnfulfilled = false;
+  valid.forEach((row, i) => {
+    const ls = plainFixed[i];
+    if (!ls.length) plainUnfulfilled = true;
+    plainByCode[row.code] = { cost: Math.round(linesCost(ls) * 100) / 100, beads: linesBeads(ls), lines: ls };
+    for (const l of ls) plainMerged.set(l.id, { ...l, n: (plainMerged.get(l.id)?.n ?? 0) + l.n });
+  });
+  const plainLines = [...plainMerged.values()].filter((l) => l.n > 0).sort((a, b) => b.beads - a.beads);
+  const plainCost = Math.round(linesCost(plainLines) * 100) / 100;
+  const plainDelivered = plainCost + shippingFor(sel, plainCost);
+
+  const tierPack = findTierPack(sel);
+  const smallPack = tierPack ? findSmallPack(sel, tierPack.id) : undefined;
+  if (tierPack?.tiers?.length && smallPack) {
+    const opt = optimizeTierBundle(
+      valid.map((r) => ({ code: r.code, requiredNeed: r.qty, afterPlan: -r.qty, monthlyUse: 0 })),
+      sel,
+      { thinRates: true, tierPack, smallPack }
+    );
+    const best = opt.cheapest;
+    if (best && !opt.unfulfilled?.length) {
+      if (!plainUnfulfilled && plainDelivered < best.deliveredCost - 1e-9) {
+        return { cost: plainCost, beads: linesBeads(plainLines), packs: countsOfLines(plainLines), lines: plainLines, byCode: plainByCode };
+      }
+      const byCode: Record<string, RowCostEstimate> = {};
+      for (const it of best.items) {
+        const ls: PackLine[] = [];
+        if (it.packs4000 > 0) ls.push({ id: tierPack.id, beads: tierPack.beads, price: best.avgPack4000Price, n: it.packs4000 });
+        if (it.smallLines?.length) {
+          for (const sl of it.smallLines) if (sl.n > 0) ls.push({ id: sl.id, beads: sl.beads, price: sl.price, n: sl.n });
+        } else if (it.packsSmall > 0) {
+          ls.push({ id: smallPack.id, beads: smallPack.beads, price: smallPack.price, n: it.packsSmall });
+        }
+        byCode[it.code] = { cost: it.estCost, beads: it.beads, lines: ls };
+      }
+      const lines = mergePackLines(...Object.values(byCode).map((r) => r.lines));
+      return {
+        cost: best.totalCost,
+        beads: best.totalBeads,
+        packs: countsOfLines(lines),
+        lines,
+        byCode,
+        ...(best.packs4000 > 0 ? { tierLabel: best.tierLabel, avgPack4000Price: best.avgPack4000Price } : {})
+      };
+    }
+  }
+
+  return { cost: plainCost, beads: linesBeads(plainLines), packs: countsOfLines(plainLines), lines: plainLines, byCode: plainByCode };
 }
 
 // ---------- 任意规格的包数文字 / 运费说明 / 搜索收窄提示（采购清单、采购方案共用） ----------

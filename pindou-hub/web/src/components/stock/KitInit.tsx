@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Sheet, fmt } from "../ui";
 import { useData } from "../../lib/db";
-import { PALETTE_KITS, getPaletteKit, isKnownCode, normalizeKitId } from "../../lib/palette";
+import { getPaletteKit, isKnownCode, normalizeKitId, selectablePaletteKits } from "../../lib/palette";
 import { stockByCode } from "../../lib/inventory";
 import { PURCHASE_OFFERS } from "../../lib/purchase";
 import { parseFen, perThousandText, yuanText } from "../../lib/pricing";
@@ -41,7 +41,7 @@ export function KitInit({ onClose }: { onClose: () => void }) {
       <div className="stack">
         <label className="field"><span>你手里的色卡套装</span>
           <select className="select" value={kitId} onChange={(e) => { setKitId(e.target.value); setPriceEdit(null); }}>
-            {PALETTE_KITS.map((k) => <option key={k.id} value={k.id}>{k.name}（{k.codes.length} 色）</option>)}
+            {selectablePaletteKits(kitId).map((k) => <option key={k.id} value={k.id}>{k.name}（{k.codes.length} 色）</option>)}
           </select>
         </label>
         <p className="meta">{kit.description} 以实际购买的色卡为准。</p>

@@ -220,7 +220,8 @@ export function recordOrder(orders: Order[], input: NewOrderInput, live?: LiveBa
   const fresh = makeOrder(input);
   if (!fresh) return { orders, order: null, refreshed: false };
   const sig = signature(fresh.items);
-  const dup = orders.find((o) => statusOf(o, live) === "placed" && !(o.receipts?.length) && Math.abs(fresh.at - o.at) < DEDUPE_WINDOW_MS && signature(o.items) === sig);
+  const sameSeller = (o: Order) => (o.sellerId ?? "") === (fresh.sellerId ?? "") && (o.seller ?? "") === (fresh.seller ?? "");
+  const dup = orders.find((o) => statusOf(o, live) === "placed" && !(o.receipts?.length) && Math.abs(fresh.at - o.at) < DEDUPE_WINDOW_MS && signature(o.items) === sig && sameSeller(o));
   if (!dup) return { orders: [fresh, ...orders], order: fresh, refreshed: false };
   const merged: Order = { ...dup, at: fresh.at, updatedAt: stamp(dup.updatedAt, fresh.at) };
   if (fresh.cost !== undefined) merged.cost = fresh.cost;

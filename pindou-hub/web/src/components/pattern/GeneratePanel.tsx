@@ -2,13 +2,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { renderDesignToBlob, getHighResolutionCellSize } from "@engine/rendering";
 import { pixelSourceToCanvas } from "@engine/image";
 import { matteBackground, type MattingStrength } from "@engine/matting";
-import { PALETTE_KITS } from "@engine/paletteKits";
 import type { BeadDesign, MaxColors, PixelSource } from "@engine/types";
 import { useData } from "../../lib/db";
 import { stockByCode } from "../../lib/inventory";
 import { loadPixelSource, saveImage } from "../../lib/images";
 import { BOARD_CHOICES, buildConversionSettings, DEFAULT_GENERATE_OPTIONS, previewCellSize, startGeneration, type BoardChoice, type GenerateJob } from "../../lib/generate";
-import { PALETTE, normalizeKitId } from "../../lib/palette";
+import { PALETTE, normalizeKitId, selectablePaletteKits } from "../../lib/palette";
 import { effectiveColorCount, loadOnlyStock, saveOnlyStock } from "../../lib/managed";
 import { fmt, navigate, toast } from "../ui";
 import ImageDrop from "./ImageDrop";
@@ -150,7 +149,7 @@ export default function GeneratePanel({ file, onFile, onClear }: { file: File | 
             </div>
           ) : null}
           <label className="field"><span>色卡套装</span>
-            <select className="select" value={kitId} onChange={(e) => setKitId(e.target.value)}>{PALETTE_KITS.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</select>
+            <select className="select" value={kitId} onChange={(e) => setKitId(e.target.value)}>{selectablePaletteKits(kitId).map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</select>
             <span className="meta" role="status" data-generate-colors={usedColors}>这次会用到 {usedColors} 种颜色{onlyStock ? "（套装里有货的）" : "（整个套装，缺货的也算）"}</span>
           </label>
           <label className="pt-check"><input type="checkbox" data-generate-only-stock checked={onlyStock} onChange={(e) => pickOnlyStock(e.target.checked)} />只用库存里有的颜色{onlyStock ? <span className="meta">（{ownedAll.length} 色有货）</span> : null}</label>

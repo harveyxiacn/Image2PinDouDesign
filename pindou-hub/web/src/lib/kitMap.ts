@@ -3,7 +3,7 @@
 import { compareCodes } from "./inventory";
 import type { Matrix } from "./matrix";
 import type { Counts, Pattern, SharedPrefs } from "./model";
-import { PALETTE_KITS, colorOf, getPaletteKit, kitCodes, normalizeKitId } from "./palette";
+import { colorOf, getPaletteKit, kitCodes, normalizeKitId, selectablePaletteKits } from "./palette";
 import { allowedCodes, applyRecolor, distanceLabel, nearestAllowed, planRecolor, type RecolorPlan, type RecolorRow } from "./recolor";
 import { ciede2000 } from "@engine/color";
 
@@ -19,8 +19,8 @@ export function effectiveKitId(pattern: Pick<Pattern, "buildKitId"> | null | und
   return normalizeKitId(pattern?.buildKitId || prefs?.kitId || DEFAULT_KIT_ID);
 }
 
-export function kitOptions(): Array<{ id: string; name: string }> {
-  return PALETTE_KITS.map((k) => ({ id: k.id, name: k.name }));
+export function kitOptions(currentKitId?: string | null): Array<{ id: string; name: string }> {
+  return selectablePaletteKits(currentKitId).map((k) => ({ id: k.id, name: k.name }));
 }
 
 /** 套装之外的颜色（色卡里没有的色号不算），按色号排序。 */

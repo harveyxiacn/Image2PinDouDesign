@@ -91,3 +91,32 @@
   .shop { max-width: 2200px; margin-inline: auto; }
   .shop-opts { grid-template-columns: minmax(480px, 1.15fr) minmax(420px, 0.85fr); }
 }
+
+/* 4000 颗阶梯套餐最优性价比凑档面板 */
+.shop-bundle { margin: 16px 0; display: flex; flex-direction: column; gap: 12px; }
+.shop-bundle-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }
+.shop-bundle-head h3 { font-size: var(--t-h4); }
+.shop-bundle-hint { margin: 0; }
+.shop-tier-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.shop-tier-card {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 5px;
+  padding: 12px 14px; text-align: left; cursor: pointer;
+  background: var(--paper-sunk); border: 1px solid var(--rule); border-radius: var(--r-ctl);
+}
+.shop-tier-card:hover { background: var(--paper-lift); border-color: var(--rule-strong); }
+.shop-tier-card.is-rec { border-color: color-mix(in srgb, var(--leaf) 55%, var(--rule)); }
+.shop-tier-card.is-picked {
+  background: color-mix(in srgb, var(--leaf-wash) 55%, var(--paper-lift));
+  border-color: var(--leaf);
+  box-shadow: inset 0 0 0 1px var(--leaf);
+}
+.shop-tier-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; }
+.shop-tier-top b { font-size: var(--t-small); font-weight: 600; color: var(--ink); }
+.shop-tier-badges { display: inline-flex; gap: 4px; flex: none; }
+.shop-tier-price { display: flex; align-items: baseline; gap: 8px; }
+.shop-tier-price b { font-size: var(--t-h3); font-weight: 600; color: var(--ink); line-height: 1.15; }
+.shop-tier-delta { color: var(--ink-2); }
+.shop-bundle-detail { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--rule-soft); }
+.shop-bundle-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.shop-why-stack { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.shop-rem-note { display: block; font-size: var(--t-meta); color: var(--amber); margin-top: 2px; }

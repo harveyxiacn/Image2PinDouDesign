@@ -3,10 +3,10 @@ import { Bead, fmt, DiffNumber, prefersReducedMotion } from "../ui";
 import { levelOf, meterRatio } from "../../lib/stockview";
 import "./stock.css";
 
-export type CellInfo = { code: string; have: number; floor: number; need: number };
+export type CellInfo = { code: string; have: number; floor: number; need: number; fast?: boolean; fastLabel?: string };
 
 const Cell = memo(function Cell({ info, flash, onOpen }: { info: CellInfo; flash: number; onOpen: (code: string) => void }) {
-  const { code, have, floor, need } = info;
+  const { code, have, floor, need, fast, fastLabel } = info;
   const ref = useRef<HTMLButtonElement>(null);
   const seen = useRef({ flash, have });
   // 库存刚变过：格子描一圈色边 + 底色渐隐（增加=叶绿，减少=琥珀），600ms；减少动态时不播
@@ -22,9 +22,10 @@ const Cell = memo(function Cell({ info, flash, onOpen }: { info: CellInfo; flash
   const level = levelOf(have, floor);
   const short = need > Math.max(0, have);
   return (
-    <button ref={ref} type="button" className={`sk-cell pressable${have <= 0 ? " is-empty" : ""}${short ? " is-short" : ""}`} onClick={() => onOpen(code)}
-      aria-label={`${code}，库存 ${have} 颗${short ? `，计划还差 ${need - Math.max(0, have)}` : ""}`}>
-      <span className="sk-cell-top"><Bead code={code} size={24} /><span className="code">{code}</span></span>
+    <button ref={ref} type="button" className={`sk-cell pressable${have <= 0 ? " is-empty" : ""}${short ? " is-short" : ""}${fast ? " is-fast" : ""}`} onClick={() => onOpen(code)}
+      title={fastLabel}
+      aria-label={`${code}，库存 ${have} 颗${fast ? "，消耗特别快" : ""}${short ? `，计划还差 ${need - Math.max(0, have)}` : ""}`}>
+      <span className="sk-cell-top"><Bead code={code} size={24} /><span className="code">{code}</span>{fast ? <span className="sk-fast-dot" aria-hidden="true">快</span> : null}</span>
       <span className="sk-qty"><DiffNumber value={have} /></span>
       <span className={`meter ${level === "ok" ? "ok" : level === "low" ? "low" : "short"}`} aria-hidden="true"><i style={{ width: `${meterRatio(have, floor) * 100}%` }} /></span>
       {short ? <span className="sk-mark num">缺{fmt(need - Math.max(0, have))}</span> : null}

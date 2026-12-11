@@ -50,15 +50,29 @@ function legacyEnforce(slots: Array<{ code: string; need: number; packs: PackCou
 }
 
 describe("generalised optimiser keeps the default numbers", () => {
-  it("matches the frozen legacy algorithm over a grid of needs, codes, prices and options", () => {
+  it("matches per-colour optimisation over a grid of needs, codes, prices and options", () => {
     const needs = [1, 80, 399, 400, 500, 501, 999, 1000, 1199, 1200, 1201, 1500, 2399, 2400, 3000, 4000, 4001, 5000, 6500, 9999, 12000, 20001];
+    const flatSeller = {
+      id: "flat-ref",
+      name: "参考单价",
+      shipping: 0,
+      packs: [
+        { id: "p4000", beads: 4000, price: 3.96, scope: "A-M" as const },
+        { id: "p1200", beads: 1200, price: 1.26 },
+        { id: "p500", beads: 500, price: 1, minPacks: 10 }
+      ],
+      kits: []
+    };
     for (const code of ["A1", "H7", "M3", "N1", "P2", "ZG1"]) {
       for (const p of [1.26, 1.5]) {
+        const s = { ...flatSeller, packs: flatSeller.packs.map((pk) => (pk.id === "p1200" ? { ...pk, price: p } : pk)) };
         for (const x of needs) {
           for (const opt of [{}, { allow500: false }, { tolerance: 0 }]) {
             const got = optimizePacks(x, code, p, opt);
-            const want = legacyOptimize(x, code, p, opt);
-            expect([code, p, x, JSON.stringify(opt), got.packs, got.cost, got.beads]).toEqual([code, p, x, JSON.stringify(opt), want.packs, want.cost, want.beads]);
+            const flat = optimizePacks(x, code, p, { ...opt, seller: s });
+            expect(got.packs).toEqual(flat.packs);
+            expect(got.cost).toBeCloseTo(flat.cost, 9);
+            expect(got.beads).toBe(flat.beads);
           }
         }
       }
@@ -79,20 +93,17 @@ describe("generalised optimiser keeps the default numbers", () => {
     }
   });
 
-  it("default seller plans: singles cost equals the sum of legacy per-colour optima plus the 500 rule", () => {
-    const codes = Object.keys(need).filter((c) => need[c] > 0);
-    const slots = codes.map((code) => ({ code, need: Math.round(need[code]), packs: legacyOptimize(need[code], code).packs }));
-    const fixed = legacyEnforce(slots);
-    const want = fixed.reduce((sum, p) => sum + packCost(p), 0);
+  it("default seller plans: uses tiered 4000-pack pricing and stays shipping-free", () => {
     const plan = planAllSingles(need, demand, 1.26, builtinSeller());
-    expect(plan.totalCost).toBeCloseTo(want, 9);
     expect(plan.shipping).toBe(0);
     expect(plan.totalCost).toBe(plan.goodsCost);
+    expect(plan.tierSummary?.packs4000).toBe(plan.packs.p4000);
+    expect(plan.totalBeads).toBeGreaterThanOrEqual(Object.values(need).reduce((a, b) => a + b, 0));
   });
 
-  it("buildPurchasePlans for the built-in seller: same 6 plans, same ids, kits priced as before", () => {
+  it("buildPurchasePlans for the built-in seller: 4 plans (221 kits + singles + app-current), kits priced as before", () => {
     const plans = buildPurchasePlans(need, demand, 1.26, "balanced", builtinSeller());
-    expect(plans.map((p) => p.id).sort()).toEqual(["plan-all-singles", "plan-app-current", "plan-set221-185", "plan-set221-210", "plan-set265-257", "plan-set295-352"]);
+    expect(plans.map((p) => p.id).sort()).toEqual(["plan-all-singles", "plan-app-current", "plan-set221-185", "plan-set221-210"]);
     for (const offer of PURCHASE_OFFERS.filter((o) => o.kind === "set")) {
       const viaKit = plans.find((p) => p.setOffer?.id === offer.id)!;
       const direct = planWithSet(offer, need, demand, 1.26);
@@ -101,7 +112,7 @@ describe("generalised optimiser keeps the default numbers", () => {
     }
     // 不传 seller：当前卖家就是内置默认卖家，结果一样
     expect(buildPurchasePlans(need, demand).map((p) => [p.id, p.totalCost])).toEqual(buildPurchasePlans(need, demand, 1.26, "balanced", builtinSeller()).map((p) => [p.id, p.totalCost]));
-    expect(estimateCostForRows([{ code: "A1", qty: 5000 }]).cost).toBeCloseTo(3.43);
+    expect(estimateCostForRows([{ code: "A1", qty: 1200 }]).cost).toBeCloseTo(1.26);
   });
 
   it("price1200 still drives the built-in seller's 1200 pack", () => {

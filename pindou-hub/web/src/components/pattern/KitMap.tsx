@@ -19,7 +19,7 @@ export function KitSelect({ value, onChange, label = "用哪个套装拼", id }:
     <label className="km-kitrow" htmlFor={id}>
       <span>{label}</span>
       <select id={id} className="select" data-kit-select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}>
-        {kitOptions().map((k) => <option key={k.id} value={k.id}>{k.name}{k.id === DEFAULT_KIT_ID ? "（默认）" : ""}</option>)}
+        {kitOptions(value).map((k) => <option key={k.id} value={k.id}>{k.name}{k.id === DEFAULT_KIT_ID ? "（默认）" : ""}</option>)}
       </select>
     </label>
   );

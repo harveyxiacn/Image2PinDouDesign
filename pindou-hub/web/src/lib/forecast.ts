@@ -4,9 +4,10 @@
 import type { Counts, Pattern, SharedPrefs, Txn } from "./model";
 import { compareCodes, isActive, refundedIds, withLoss } from "./inventory";
 import {
-  DEFAULT_PRICE_1200, enforce500Min, formatMoney, formatPurchaseText, optimizePacks, packBeads, packCost,
-  type PackCounts
+  DEFAULT_PRICE_1200, countsOfLines, estimateCostForRows, formatMoney, formatPurchaseText, packBeads,
+  type PackCounts, type PackLine
 } from "./purchase";
+import { builtinSeller, withPrice1200, type Seller } from "./sellers";
 import { readOrders, transitByCode, type Order } from "./orders";
 
 /** 1200 颗装可选的单价（元/包）：采购页的下拉框、采购清单和补货预告共用同一个设置。 */
@@ -108,9 +109,13 @@ export type ForecastRow = {
   /** 为覆盖计划 + 所选周期的日常消耗，至少要买的颗数（取整成包之前） */
   wanted: number;
   packs: PackCounts;
+  /** 实际规格包明细（含自定义规格，如 700 颗包） */
+  lines?: PackLine[];
   /** 实际买到的颗数（整包） */
   buyBeads: number;
   cost: number;
+  /** 当前卖家没有可用包规格，无法履约该色号 */
+  unfulfilled?: boolean;
 };
 
 export type ForecastResult = {
@@ -118,6 +123,11 @@ export type ForecastResult = {
   horizon: Horizon;
   /** 本次估价用的 1200 颗装单价（元/包） */
   price1200: number;
+  /** 本次估价所用卖家名称 */
+  sellerName?: string;
+  sellerBuiltin?: boolean;
+  /** 当前卖家无法履约的色号列表 */
+  unfulfilledCodes?: string[];
   thin: boolean;
   /** 一句话说明数据够不够 */
   basis: string;
@@ -130,8 +140,12 @@ export type ForecastResult = {
 
 export const FORMULA_NOTE = "建议数量 = 计划图纸含损耗用量 + 所选周期的日常消耗 − 现有库存 − 已下单未入库，再凑成整包。日常消耗取最近 6 个月的加权平均，近期权重更大。";
 
-/** “2×1200 + 1×500”→ 给人看的包装说明，例如 “1200颗×2 + 500颗×1”。 */
-export function formatPackText(packs: PackCounts): string {
+/** “2×1200 + 1×500”→ 给人看的包装说明，优先使用真实规格 lines（支持任意自定义规格如 700 颗）。 */
+export function formatPackText(packs: PackCounts, lines?: PackLine[]): string {
+  if (lines?.length) {
+    const customParts = lines.filter((l) => l.n > 0).map((l) => `${l.beads}颗×${l.n}`);
+    if (customParts.length) return customParts.join(" + ");
+  }
   const parts: string[] = [];
   if (packs.p4000) parts.push(`4000颗×${packs.p4000}`);
   if (packs.p1200) parts.push(`1200颗×${packs.p1200}`);
@@ -154,18 +168,35 @@ function statusLabel(status: ForecastStatus, runOutDays: number | null): string 
   return STATUS_TEXT[status];
 }
 
-/** 给每个要买的色号取整成整包，并满足“500 颗装满 10 包才能备注色号”的规则。 */
-export function roundToPacks(wanted: Array<{ code: string; qty: number }>, price1200 = DEFAULT_PRICE_1200): Array<{ code: string; packs: PackCounts; beads: number; cost: number }> {
-  const slots = wanted.map((w) => ({ code: w.code, need: w.qty, packs: optimizePacks(w.qty, w.code, price1200).packs }));
-  const fixed = enforce500Min(slots, price1200);
-  return slots.map((s, i) => ({ code: s.code, packs: fixed[i], beads: packBeads(fixed[i]), cost: packCost(fixed[i], price1200) }));
+/** 给每个要买的色号取整成整包：统一经由 estimateCostForRows，保证与采购清单/方案同一套阶梯与 500 颗规则。 */
+export function roundToPacks(
+  wanted: Array<{ code: string; qty: number }>,
+  price1200 = DEFAULT_PRICE_1200,
+  seller?: Seller
+): Array<{ code: string; packs: PackCounts; lines: PackLine[]; beads: number; cost: number }> {
+  const valid = wanted.filter((w) => w.qty > 0);
+  if (!valid.length) return [];
+  const sel = withPrice1200(seller ?? builtinSeller(price1200), price1200);
+  const est = estimateCostForRows(valid, price1200, sel);
+  return valid.map((w) => {
+    const r = est.byCode[w.code];
+    const lines = r?.lines ?? [];
+    const packs = lines.length ? countsOfLines(lines) : { p4000: 0, p1200: 0, p500: 0 };
+    return { code: w.code, packs, lines, beads: r?.beads ?? 0, cost: r?.cost ?? 0 };
+  });
 }
 
 export type ForecastInput = {
   patterns: Pattern[];
   txns: Txn[];
   /** orders / lastOrder 只在没传 orders 参数时用来读出在途订单（旧偏好里的 lastOrder 会自动折成一张订单） */
-  prefs: Pick<SharedPrefs, "lossRate" | "inventoryStartedAt"> & { price1200?: number; orders?: SharedPrefs["orders"]; lastOrder?: SharedPrefs["lastOrder"] };
+  prefs: Pick<SharedPrefs, "lossRate" | "inventoryStartedAt"> & {
+    price1200?: number;
+    orders?: SharedPrefs["orders"];
+    lastOrder?: SharedPrefs["lastOrder"];
+    lowStock?: number;
+    minStock?: Counts;
+  };
   /** 所有订单；不传就从 prefs 里读 */
   orders?: Order[];
   /** 仍然有效的入库批次（撤销过的批次不算到货）；不传表示都有效 */
@@ -173,6 +204,8 @@ export type ForecastInput = {
   horizon?: Horizon;
   now?: number;
   price1200?: number;
+  /** 可选卖家报价；不传则用内置默认卖家 */
+  seller?: Seller;
 };
 
 export function forecastNeeds(input: ForecastInput): ForecastResult {
@@ -214,15 +247,19 @@ export function forecastNeeds(input: ForecastInput): ForecastResult {
     const inc = incoming[code] ?? 0;
     const committed = raw[code] ? withLoss(raw[code], loss) : 0;
     const perMonth = rates.perMonth[code] ?? 0;
+    const floor = input.prefs.lowStock != null ? Math.max(0, input.prefs.minStock?.[code] ?? input.prefs.lowStock) : 0;
     const effective = have + inc;
     const projected = effective - committed;
     const shortfall = Math.max(0, -projected);
     const runOutDays = perMonth > 0 ? Math.max(0, projected) / (perMonth / 30) : null;
+    const projectedAfterHorizon = projected - perMonth * horizon;
     let status: ForecastStatus = "ok";
     if ((committed > 0 || perMonth > 0) && effective <= 0) status = "now";
     else if (committed > 0 && projected < 0) status = "plan";
+    else if (floor > 0 && (committed > 0 || seen.has(code)) && projected < floor) status = "plan";
     else if (runOutDays != null && runOutDays <= horizon * 30) status = "soon";
-    const wanted = Math.max(0, Math.ceil(committed + perMonth * horizon - effective - 1e-9));
+    else if (floor > 0 && perMonth > 0 && projectedAfterHorizon < floor) status = "soon";
+    const wanted = Math.max(0, Math.ceil(committed + floor + perMonth * horizon - effective - 1e-9));
     if (status === "ok") { okCount += 1; continue; }
     const runOutAt = status === "now" ? now : runOutDays != null ? now + runOutDays * DAY : null;
     rows.push({
@@ -233,12 +270,20 @@ export function forecastNeeds(input: ForecastInput): ForecastResult {
     if (wanted > 0) wantedList.push({ code, qty: wanted });
   }
 
-  const rounded = new Map(roundToPacks(wantedList, price1200).map((r) => [r.code, r]));
+  const sel = withPrice1200(input.seller ?? builtinSeller(price1200), price1200);
+  const est = estimateCostForRows(wantedList, price1200, sel);
+  const rounded = new Map(roundToPacks(wantedList, price1200, sel).map((r) => [r.code, r]));
   let totalPacks: PackCounts = { ...emptyPacks };
+  const unfulfilledCodes: string[] = [];
   for (const row of rows) {
     const r = rounded.get(row.code);
     if (!r) continue;
-    row.packs = r.packs; row.buyBeads = r.beads; row.cost = r.cost;
+    if (row.wanted > 0 && r.beads <= 0) {
+      row.unfulfilled = true;
+      unfulfilledCodes.push(row.code);
+      continue;
+    }
+    row.packs = r.packs; row.lines = r.lines; row.buyBeads = r.beads; row.cost = r.cost;
     totalPacks = { p4000: totalPacks.p4000 + r.packs.p4000, p1200: totalPacks.p1200 + r.packs.p1200, p500: totalPacks.p500 + r.packs.p500 };
   }
   const order: Record<ForecastStatus, number> = { now: 0, plan: 1, soon: 2, ok: 3 };
@@ -247,18 +292,23 @@ export function forecastNeeds(input: ForecastInput): ForecastResult {
     || compareCodes(a.code, b.code));
   base.rows = rows;
   base.okCount = okCount;
+  base.sellerName = sel.name;
+  base.sellerBuiltin = !!sel.builtin;
+  if (unfulfilledCodes.length) base.unfulfilledCodes = unfulfilledCodes.sort(compareCodes);
   base.totals = {
-    colors: rounded.size,
-    beads: packBeads(totalPacks),
-    cost: packCost(totalPacks, price1200),
+    colors: rows.filter((r) => r.buyBeads > 0).length,
+    beads: est.beads,
+    cost: est.cost,
     packs: totalPacks
   };
   return base;
 }
 
-/** 给卖家看的纯文本（复用采购页的格式：“1200颗装：A1×2、H7×1”），没有要买的返回空串。 */
+/** 给卖家看的纯文本（复用采购页的格式，支持任意自定义包装规格），没有要买的返回空串。 */
 export function forecastPurchaseText(rows: ForecastRow[], price1200 = DEFAULT_PRICE_1200): string {
-  const items = rows.filter((r) => r.buyBeads > 0).map((r) => ({ code: r.code, packs: r.packs, remaining: r.wanted, singlesBeads: r.buyBeads }));
+  const items = rows
+    .filter((r) => r.buyBeads > 0)
+    .map((r) => ({ code: r.code, packs: r.packs, ...(r.lines?.length ? { lines: r.lines } : {}), remaining: r.wanted, singlesBeads: r.buyBeads }));
   if (!items.length) return "";
   return formatPurchaseText({ items } as unknown as Parameters<typeof formatPurchaseText>[0], price1200);
 }

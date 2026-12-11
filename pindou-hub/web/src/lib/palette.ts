@@ -10,6 +10,18 @@ export const PALETTE = MARD_PALETTE;
 export const ALL_CODES: string[] = MARD_PALETTE.map((c) => c.code).sort(compareCodes);
 export { PALETTE_KITS, getPaletteKit };
 
+/** 豆仓 UI 默认主推色卡上限（221 色及以下）；大于 221 色的套装静默隐藏，但底层仍兼容识别与已有记录。 */
+export const MAX_VISIBLE_KIT_COLORS = 221;
+export const VISIBLE_PALETTE_KITS = PALETTE_KITS.filter((k) => k.codes.length <= MAX_VISIBLE_KIT_COLORS);
+
+/** 下拉框可选的套装列表：默认只列 221 色及以下；若当前选中的是旧的大套装，则兼容追加以免下拉框丢选项。 */
+export function selectablePaletteKits(currentKitId?: string | null) {
+  if (!currentKitId) return VISIBLE_PALETTE_KITS;
+  const resolved = getPaletteKit(currentKitId);
+  if (VISIBLE_PALETTE_KITS.some((k) => k.id === resolved.id)) return VISIBLE_PALETTE_KITS;
+  return [...VISIBLE_PALETTE_KITS, resolved];
+}
+
 export function colorOf(code: string): PaletteColor | undefined {
   return byCode.get(code);
 }

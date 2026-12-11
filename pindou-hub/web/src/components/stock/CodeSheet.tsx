@@ -7,6 +7,7 @@ import { STATUS_LABEL, uid } from "../../lib/model";
 import { levelOf } from "../../lib/stockview";
 import { parseFen, perThousandText, unitFromFen, yuanText } from "../../lib/pricing";
 import { colorStats } from "../../lib/colorStats";
+import { analyzeFastMovers, type FastMoverRow } from "../../lib/fastMovers";
 import { Sparkline } from "../insights/Sparkline";
 import { defaultSellerId, sellerNameMap, GONE_SELLER_LABEL } from "../../lib/sellers";
 import { SellerPick } from "./SellerPick";
@@ -29,6 +30,7 @@ export function CodeSheet({ code, onClose }: { code: string; onClose: () => void
   const using = useMemo(() => data.patterns.filter((p) => (p.counts[code] ?? 0) > 0 && p.status !== "idea"), [data.patterns, code]);
 
   const stats = useMemo(() => colorStats(code, data.txns, data.patterns), [code, data.txns, data.patterns]);
+  const fastInfo = useMemo(() => analyzeFastMovers(data.patterns, data.txns, stock).byCode[code] ?? null, [data.patterns, data.txns, stock, code]);
 
   const [actual, setActual] = useState("");
   const [buyQty, setBuyQty] = useState("");
@@ -79,6 +81,7 @@ export function CodeSheet({ code, onClose }: { code: string; onClose: () => void
         </div>
         <div className="stack" style={{ gap: 4, alignItems: "flex-start" }}>
           {level === "empty" ? <span className="chip chip-iron">没有了</span> : level === "low" ? <span className="chip chip-amber">偏少（低于 {fmt(floor)}）</span> : <span className="chip chip-leaf">够用</span>}
+          {fastInfo?.isFast ? <span className="chip chip-amber" title={fastInfo.reason}>消耗特别快</span> : null}
           {need > 0 ? <span className={`chip ${need > have ? "chip-iron" : ""}`}>计划需要 {fmt(need)}</span> : null}
         </div>
         <span className="spacer" />
@@ -129,7 +132,7 @@ export function CodeSheet({ code, onClose }: { code: string; onClose: () => void
         </div>
       </form>
 
-      <ColorData code={code} stats={stats} names={sellerNames} />
+      <ColorData code={code} stats={stats} names={sellerNames} fastInfo={fastInfo} />
 
       <details className="sk-sec sk-fold" open={using.length > 0 && using.length <= 3 ? true : undefined}>
         <summary><span className="label">用到它的图纸</span><span className="meta num">{using.length} 张</span></summary>
@@ -169,7 +172,7 @@ export function CodeSheet({ code, onClose }: { code: string; onClose: () => void
 const days = (n: number) => (n > 365 ? "一年以上" : `约 ${fmt(n)} 天`);
 
 /** “这个颜色的数据”：库存走势 + 月均用量、够用多久、单价。数据少就直说，不画没意义的图。 */
-function ColorData({ code, stats: s, names }: { code: string; stats: ReturnType<typeof colorStats>; names: Record<string, string> }) {
+function ColorData({ code, stats: s, names, fastInfo }: { code: string; stats: ReturnType<typeof colorStats>; names: Record<string, string>; fastInfo: FastMoverRow | null }) {
   const label = `${code} 近几个月库存走势：从 ${fmt(s.series[0].qty)} 颗到现在 ${fmt(s.stock)} 颗，最低 ${fmt(s.seriesMin)}，最高 ${fmt(s.seriesMax)}。`;
   const price = s.price;
   const perK = (v: number) => `¥${(v * 1000).toFixed(1)}/千颗`;
@@ -186,6 +189,7 @@ function ColorData({ code, stats: s, names }: { code: string; stats: ReturnType<
         <div data-fact="last"><dt>最近单价</dt><dd>{price ? <b className="num">{perK(price.last)}</b> : <span className="meta">—</span>}</dd></div>
       </dl>
       {cheapest ? <p className="meta sk-cheapest" data-cheapest-seller={cheapest.sellerId}>最便宜：{names[cheapest.sellerId] ?? GONE_SELLER_LABEL} {perK(cheapest.avg)}（{cheapest.count} 次）{price!.unrecordedCount > 0 ? `；另有 ${price!.unrecordedCount} 次没记卖家` : ""}</p> : null}
+      {fastInfo ? <p className="meta">已完成消耗：累计 <b className="num">{fmt(fastInfo.consumed)}</b> 颗{fastInfo.donePatterns > 0 ? `（出现在 ${fastInfo.donePatterns} 张已完成图纸）` : ""} · {fastInfo.reason}。</p> : null}
       {s.planned > 0 ? <p className="meta">计划中的图纸一共要用 {fmt(s.planned)} 颗（未含损耗）。</p> : null}
     </div>
   );
