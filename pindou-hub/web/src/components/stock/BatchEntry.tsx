@@ -8,7 +8,7 @@ import { PriceNote } from "./PriceNote";
 import { commitPurchase } from "./actions";
 import "./stock.css";
 
-/** 批量入库：逐行选色号 + 数量，或粘贴“A1 1000, B3×500”。生成同一 batchId 的入库流水。 */
+/** 批量入库：逐行录入实际到货数量，或粘贴“色号 数量”。生成同一 batchId 的入库流水。 */
 export function BatchEntry({ onClose, initial = [] }: { onClose: () => void; initial?: ParsedRow[] }) {
   const [rows, setRows] = useState<Array<{ code: string; qty: string; amt: string }>>(initial.map((r) => ({ code: r.code, qty: String(r.qty), amt: r.amount ? String(r.amount) : "" })));
   const [paste, setPaste] = useState("");
@@ -55,7 +55,7 @@ export function BatchEntry({ onClose, initial = [] }: { onClose: () => void; ini
       <div className="stack">
         <label className="field">
           <span>粘贴一串（色号 数量，逗号或换行分隔；数量后可写 ¥金额）</span>
-          <textarea className="textarea" value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="A1 1000, B3×500, H7 2000 ¥1.5" />
+          <textarea className="textarea" value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="A1 1200, B3 750, H7 4000 ¥1.5" />
         </label>
         <div className="row">
           <button className="btn btn-sm" disabled={!paste.trim()} onClick={applyPaste}><Icon name="plus" />加入下面的列表</button>

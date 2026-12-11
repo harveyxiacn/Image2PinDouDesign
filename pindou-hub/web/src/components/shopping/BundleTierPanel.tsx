@@ -1,7 +1,19 @@
 import type { ReactNode } from "react";
 import { Bead, fmt } from "../ui";
 import { formatMoney } from "../../lib/purchase";
+import { compareCodes } from "../../lib/inventory";
 import type { BundleOptimizeResult, BundleTierOption } from "../../lib/bundleOptimizer";
+
+function smallPackSummary(option: BundleTierOption) {
+  const counts = new Map<number, number>();
+  for (const item of option.items) {
+    const lines = item.smallLines ?? [{ beads: item.smallBeadsPerPack, n: item.packsSmall }];
+    for (const line of lines) {
+      if (line.n > 0) counts.set(line.beads, (counts.get(line.beads) ?? 0) + line.n);
+    }
+  }
+  return [...counts].sort(([a], [b]) => b - a);
+}
 
 /**
  * 4000 颗阶梯套餐 · 最优性价比凑档建议面板。
@@ -14,6 +26,8 @@ export function BundleTierPanel({
   onSelect,
   horizon,
   onHorizonChange,
+  consumptionBasis,
+  hasFixedRows = false,
   extraActions
 }: {
   result: BundleOptimizeResult;
@@ -22,6 +36,8 @@ export function BundleTierPanel({
   onSelect: (packs4000: number | null) => void;
   horizon: 1 | 2 | 3;
   onHorizonChange: (h: 1 | 2 | 3) => void;
+  consumptionBasis: string;
+  hasFixedRows?: boolean;
   /** 可选附加操作区（例如在采购方案页提供“应用该档 / 复制文本”） */
   extraActions?: (active: BundleTierOption) => ReactNode;
 }) {
@@ -40,16 +56,19 @@ export function BundleTierPanel({
   const active = selectedPacks !== null ? result.options.find((o) => o.packs4000 === selectedPacks) ?? null : null;
   const upgraded = active ? active.items.filter((it) => it.role === "upgraded") : [];
   const stockup = active ? active.items.filter((it) => it.role === "stockup") : [];
+  const surplusRows = active?.items.filter((it) => it.beads > it.requiredNeed)
+    .sort((a, b) => b.extraUsefulBeads - a.extraUsefulBeads || compareCodes(a.code, b.code)) ?? [];
 
   return (
-    <section className="panel panel-pad shop-bundle" aria-label="4000颗阶梯套餐最优性价比建议" data-bundle-panel>
+    <section className="panel panel-pad shop-bundle" aria-label="补充包采购建议" data-bundle-panel>
       <div className="shop-bundle-head">
         <div className="stack" style={{ gap: 2, minWidth: 0 }}>
           <div className="row" style={{ gap: 8 }}>
-            <h3>最优性价比凑档建议</h3>
-            <span className="chip chip-leaf">4000 颗阶梯价</span>
+            <h3>补充包采购建议</h3>
+            <span className="chip chip-leaf">{result.bigBeads} 颗阶梯价</span>
             {result.thinRates ? <span className="chip">消耗记录较少 · 供手动对比</span> : null}
           </div>
+          {hasFixedRows ? <p className="meta">以下比较自动搭配的色号。指定包装的色号已计入页首清单合计。</p> : null}
           <p className="meta">{result.reason}</p>
         </div>
         <div className="row" style={{ gap: 8 }}>
@@ -80,9 +99,10 @@ export function BundleTierPanel({
         </p>
       ) : null}
 
-      <div className="shop-tier-grid" role="radiogroup" aria-label="选择 4000 颗套餐档位">
+      <div className="shop-tier-grid" role="radiogroup" aria-label="选择大包数量">
         {shownOptions.map((opt) => {
           const picked = selectedPacks === opt.packs4000;
+          const smallPacks = smallPackSummary(opt);
           return (
             <button
               key={opt.packs4000}
@@ -95,7 +115,7 @@ export function BundleTierPanel({
               data-tier-rec={opt.isRecommended || undefined}
             >
               <div className="shop-tier-top">
-                <b>{opt.packs4000 === 0 ? `全买 ${result.smallBeads} 颗` : `${opt.packs4000} 包 · ${opt.tierLabel}`}</b>
+                <b>{opt.packs4000 > 0 ? `${opt.packs4000} 包 · ${opt.tierLabel}` : smallPacks.length === 1 ? `全买 ${smallPacks[0][0]} 颗` : "全买小包"}</b>
                 <span className="shop-tier-badges">
                   {opt.isRecommended ? <span className="chip chip-leaf">推荐</span> : null}
                   {opt.isCheapest ? <span className="chip">最省钱</span> : null}
@@ -106,9 +126,9 @@ export function BundleTierPanel({
                 <span className="meta">¥{opt.yuanPerThousand.toFixed(2)}/千颗{opt.shipping > 0 ? `（含运费 ¥${opt.shipping.toFixed(2)}）` : ""}</span>
               </div>
               <div className="meta num">
-                {opt.packs4000 > 0 ? `4000×${opt.packs4000}（¥${opt.cost4000.toFixed(2)}）` : ""}
+                {opt.packs4000 > 0 ? `${result.bigBeads}×${opt.packs4000}（¥${opt.cost4000.toFixed(2)}）` : ""}
                 {opt.packs4000 > 0 && opt.smallPacksCount > 0 ? " + " : ""}
-                {opt.smallPacksCount > 0 ? `${result.smallBeads}×${opt.smallPacksCount}（¥${opt.smallPacksCost.toFixed(2)}）` : ""}
+                {opt.smallPacksCount > 0 ? `${smallPacks.map(([size, count]) => `${size}×${count}`).join(" + ")}（¥${opt.smallPacksCost.toFixed(2)}）` : ""}
                 {" · "}共 {fmt(opt.totalBeads)} 颗
               </div>
               <div className="meta num shop-tier-delta">
@@ -116,26 +136,44 @@ export function BundleTierPanel({
                   "到手最低基线"
                 ) : (
                   <>
-                    比最省多 {formatMoney(opt.extraCostVsCheapest)} · 多 {fmt(opt.extraBeadsVsCheapest)} 颗
-                    {opt.extraUsefulBeadsVsCheapest > 0 ? `（预计 ${result.horizonMonths} 月用掉 ${fmt(opt.extraUsefulBeadsVsCheapest)} 颗）` : ""}
+                    比最低总价多 {formatMoney(opt.extraCostVsCheapest)}
                   </>
                 )}
+              </div>
+              <div className="meta num" data-tier-surplus>
+                整包多买 {fmt(opt.surplusBeads)} 颗
+                {opt.surplusBeads > 0 && (result.thinRates ? " · 消耗待估" : ` · 预计 ${result.horizonMonths} 个月可用掉 ${fmt(opt.usefulSurplusBeads)} 颗`)}
               </div>
             </button>
           );
         })}
       </div>
 
-      {active && (active.packs4000 > 0 || extraActions) ? (
+      {active && (active.packs4000 > 0 || surplusRows.length > 0 || extraActions) ? (
         <div className="shop-bundle-detail">
           {active.packs4000 > 0 ? (
             <p className="meta">
-              当前按 <b>{active.tierLabel}</b> 整单计价（4000 颗均价 ¥{active.avgPack4000Price.toFixed(2)}/包，下表行内成本为均价分摊，结算以整单合计 {formatMoney(active.deliveredCost)} 为准）。
+              当前按 <b>{active.tierLabel}</b> 计价，{result.bigBeads} 颗装平均 {formatMoney(active.avgPack4000Price)}/包。
             </p>
+          ) : null}
+          {surplusRows.length > 0 ? (
+            <details className="shop-surplus-detail" data-surplus-detail>
+              <summary>查看 {surplusRows.length} 个色号的多买余量</summary>
+              <p className="meta">{consumptionBasis}。{result.thinRates ? "暂时只列出多买的颗数。" : `估算未来 ${result.horizonMonths} 个月用量时，先扣除各色已有的余量。能用掉的部分按 ${result.smallBeads} 颗包的单价折算，与多花的钱比较。`}</p>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead><tr><th>色号</th><th className="r">本次多买</th><th className="r">{result.horizonMonths} 个月预计用掉</th></tr></thead>
+                  <tbody>{surplusRows.map((it) => (
+                    <tr key={it.code}><td className="code">{it.code}</td><td className="r num">{fmt(it.beads - it.requiredNeed)} 颗</td>
+                      <td className="r num">{result.thinRates || it.monthlyUse <= 0 ? "记录不足" : `${fmt(it.extraUsefulBeads)} 颗`}</td></tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            </details>
           ) : null}
           {upgraded.length ? (
             <div className="shop-bundle-chips">
-              <span className="meta">升级为 4000 颗凑档（{upgraded.length} 色）：</span>
+              <span className="meta">升级为 {result.bigBeads} 颗凑档（{upgraded.length} 色）：</span>
               {upgraded.map((it) => (
                 <span className="shop-chip" key={it.code}>
                   <Bead code={it.code} size={15} />
@@ -147,7 +185,7 @@ export function BundleTierPanel({
           ) : null}
           {stockup.length ? (
             <div className="shop-bundle-chips">
-              <span className="meta">高消耗提前囤 4000 颗凑档（{stockup.length} 色，当前仍有剩余）：</span>
+              <span className="meta">高消耗色提前补 {result.bigBeads} 颗装（{stockup.length} 色）：</span>
               {stockup.map((it) => (
                 <span className="shop-chip" key={it.code}>
                   <Bead code={it.code} size={15} />

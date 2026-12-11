@@ -3,7 +3,7 @@
 // （豆子在“标记完成”时才从库存扣），所以制作中的图纸和其他图纸一样按整张用量算。
 import type { Counts, Pattern } from "./model";
 import { compareCodes, withLoss } from "./inventory";
-import { DEFAULT_PRICE_1200, formatMoney, formatPackLines, linesBeads, linesCost, linesCount, mergePackLines, optimizePacks, type PackLine } from "./purchase";
+import { DEFAULT_PRICE_1200, estimateCostForRows, formatMoney, formatPackLines, linesCount, type PackLine } from "./purchase";
 import type { Seller } from "./sellers";
 
 export type QueueShort = { code: string; need: number; have: number; gap: number };
@@ -175,21 +175,23 @@ export function analyzeQueue(input: QueueInput): QueueResult {
   while (readyCount < rows.length && rows[readyCount].ready) readyCount++;
 
   const toBuy: Counts = {};
-  const buy: BuyRow[] = [];
-  const lineLists: PackLine[][] = [];
+  const needsByCode: Array<{ code: string; shortfall: number; inTransit: number; need: number }> = [];
   for (const code of Object.keys(shortfall).sort(compareCodes)) {
     const left = shortfall[code] - (transitUsed[code] ?? 0);
     if (left > 0) toBuy[code] = left;
-    // 不买 500 颗装：只用 4000（A–M）/ 1200 颗的单色补充包
-    const opt = left > 0 ? optimizePacks(left, code, price1200, { allow500: false, seller: input.seller }) : null;
-    const lines = opt?.lines ?? [];
-    if (lines.length) lineLists.push(lines);
-    buy.push({
-      code, shortfall: shortfall[code], inTransit: transitUsed[code] ?? 0, need: Math.max(0, left),
-      lines, packText: formatPackLines(lines), beads: linesBeads(lines), cost: linesCost(lines)
-    });
+    needsByCode.push({ code, shortfall: shortfall[code], inTransit: transitUsed[code] ?? 0, need: Math.max(0, left) });
   }
-  const packLines = mergePackLines(...lineLists);
+  // 按整单报价，不把每个色号各自的 4000 颗参考价简单相加；同时沿用卖家的色系和起购限制。
+  const estimate = estimateCostForRows(needsByCode.filter((b) => b.need > 0).map((b) => ({ code: b.code, qty: b.need })), price1200, input.seller);
+  const buy: BuyRow[] = needsByCode.map((b) => {
+    const estimated = estimate.byCode[b.code];
+    const lines = estimated?.lines ?? [];
+    return {
+      code: b.code, shortfall: b.shortfall, inTransit: b.inTransit, need: b.need,
+      lines, packText: formatPackLines(lines), beads: estimated?.beads ?? 0, cost: estimated?.cost ?? 0
+    };
+  });
+  const packLines = estimate.lines;
   const bought: Counts = {};
   for (const b of buy) bought[b.code] = b.beads;
 
@@ -213,7 +215,7 @@ export function analyzeQueue(input: QueueInput): QueueResult {
   return {
     rows, readyCount, state, shortfall, transitUsed, toBuy, buy, packLines,
     packText: formatPackLines(packLines), packCount: linesCount(packLines),
-    buyBeads: linesBeads(packLines), cost: linesCost(packLines), leftover, lowAfter,
+    buyBeads: estimate.beads, cost: estimate.cost, leftover, lowAfter,
     totalNeeded: rows.reduce((s, r) => s + r.needed, 0)
   };
 }

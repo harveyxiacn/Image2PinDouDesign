@@ -7,6 +7,7 @@ import { STATUS_LABEL, totalOf, type Pattern, type Txn } from "../lib/model";
 import { analyzeQueue, restockText, validQueue, verdictText, type QueueRow } from "../lib/buildQueue";
 import { planPatternsWithinBudget } from "../lib/budgetPlanner";
 import { formatMoney } from "../lib/purchase";
+import { currentSeller } from "../lib/sellers";
 import { Bead, Icon, Sheet, fmt, navigate, toast } from "../components/ui";
 import { Thumb } from "../components/pattern/PatternCard";
 import { useTransit } from "../components/orders/store";
@@ -272,12 +273,13 @@ export default function Queue() {
   const { transit, subtract } = useTransit();
   const [picking, setPicking] = useState(false);
   const stock = useMemo(() => stockByCode(txns), [txns]);
+  const seller = useMemo(() => currentSeller(prefs), [prefs]);
   const ids = useMemo(() => validQueue(prefs.buildQueue, patterns), [prefs.buildQueue, patterns]);
   const byId = useMemo(() => new Map(patterns.map((p) => [p.id, p])), [patterns]);
   const result = useMemo(() => analyzeQueue({
     queue: ids, patterns, stock, lossRate: prefs.lossRate, transit: subtract ? transit : undefined,
-    lowStock: prefs.lowStock, minStock: prefs.minStock, price1200: prefs.price1200
-  }), [ids, patterns, stock, prefs.lossRate, prefs.lowStock, prefs.minStock, prefs.price1200, transit, subtract]);
+    lowStock: prefs.lowStock, minStock: prefs.minStock, price1200: prefs.price1200, seller
+  }), [ids, patterns, stock, prefs.lossRate, prefs.lowStock, prefs.minStock, prefs.price1200, transit, subtract, seller]);
   const queued = useMemo(() => new Set(ids), [ids]);
   const text = useMemo(() => restockText(result), [result]);
   const inventoryReady = !!prefs.inventoryStartedAt || txns.some((t) => !t.deleted);
@@ -317,7 +319,7 @@ export default function Queue() {
 
           {buyRows.length ? (
             <section className="panel qu-restock" aria-labelledby="qu-restock-h" data-queue-restock>
-              <div className="panel-head"><h3 id="qu-restock-h">补货清单</h3><span className="meta">单色补充包，不买 500 颗装</span></div>
+              <div className="panel-head"><h3 id="qu-restock-h">补货清单</h3><span className="meta">按当前卖家整单报价估算</span></div>
               <ul className="qu-buy">
                 {buyRows.map((b) => (
                   <li key={b.code} className="qu-buy-row" data-queue-restock-row data-code={b.code}>
@@ -328,7 +330,7 @@ export default function Queue() {
                   </li>
                 ))}
               </ul>
-              <p className="qu-total" data-queue-total><b>合计</b> {result.packCount} 包 · {fmt(result.buyBeads)} 颗 · <b className="num">{formatMoney(result.cost)}</b><span className="meta">（不含运费）</span></p>
+              <p className="qu-total" data-queue-total><b>合计</b> {result.packCount} 包 · {fmt(result.buyBeads)} 颗 · <b className="num">{formatMoney(result.cost)}</b><span className="meta">（队列缺口估算，不含运费；不含按未来消耗额外囤货）</span></p>
             </section>
           ) : null}
         </>

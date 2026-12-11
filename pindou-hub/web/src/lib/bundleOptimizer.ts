@@ -74,6 +74,10 @@ export type BundleTierOption = {
   totalBeads: number;
   /** 综合单价（元/千颗，按到手价） */
   yuanPerThousand: number;
+  /** 本次实际采购超过各色必买需求的颗数总和。已有库存已经在 requiredNeed 里扣除。 */
+  surplusBeads: number;
+  /** 上述余量中，按每色历史月均消耗与备货周期预计能用掉的颗数。thinRates 时为 0，代表未知而非不能使用。 */
+  usefulSurplusBeads: number;
   /** 相比到手最低档多花的钱（元） */
   extraCostVsCheapest: number;
   /** 相比现金最低档多买到的总颗数 */
@@ -94,7 +98,7 @@ export type BundleTierOption = {
 export type BundleOptimizeOptions = {
   /** 评估额外囤货消化价值的备货周期（月），默认 3 个月 */
   horizonMonths?: number;
-  /** 消耗样本是否不足（true 时不自动因囤货价值升档，仅极小差价内升档，其余供用户手选） */
+  /** 消耗样本不足时推荐最低实付。 */
   thinRates?: boolean;
   /** 自动升档允许比最省钱方案多花的最大比例，默认 0.30（30%） */
   maxExtraRatio?: number;
@@ -366,8 +370,8 @@ export function optimizeTierBundle(
   const { candidates: candidatePs, snapHint: baseSnapHint } = buildCandidatePacks(maxP, tierPack);
 
   // 精确二维 DP：
-  // mode="cost"  -> 最小化整单小包现金（分），同现金取 H 月有效消耗最大，再取高消耗优先级最高（用于基线与无速度时）
-  // mode="value" -> 最大化（H 月可消化价值 − 小包现金），用于在有消费速度时把 4000 颗名额优先配给真正用得完的高消耗色
+  // cost 为每档现金最优分配。value 仅用于高于全局现金最低档的候选档，
+  // 让同一档位优先把余量放在可消耗的色号上。全局最低档始终保留 cost 原分配。
   const n = eligible.length;
   const INF = Number.MAX_SAFE_INTEGER;
   const NEG_INF = -Number.MAX_SAFE_INTEGER;
@@ -439,15 +443,15 @@ export function optimizeTierBundle(
           const c = dpCost[p] + kCost[k];
           const u = dpUseful[p] + kUseful[k];
           const pr = dpPrio[p] + kPrio[k];
-          const valFen = Math.round(u * smallPerBead * 100 * 0.85);
-          const sc = valFen - c;
+          // 与最终推荐使用同一小包替代价。按 smallBeads 放大，保留不足一分的差异。
+          const score = u * smallPriceFen - c * smallBeads;
           const better =
             mode === "cost"
               ? c < nextCost[np] || (c === nextCost[np] && (u > nextUseful[np] || (u === nextUseful[np] && pr > nextPrio[np])))
-              : sc > nextScore[np] || (sc === nextScore[np] && (c < nextCost[np] || (c === nextCost[np] && pr > nextPrio[np])));
+              : score > nextScore[np] || (score === nextScore[np] && (c < nextCost[np] || (c === nextCost[np] && pr > nextPrio[np])));
           if (better) {
             nextCost[np] = c;
-            nextScore[np] = sc;
+            nextScore[np] = score;
             nextUseful[np] = u;
             nextPrio[np] = pr;
             ch[np] = k;
@@ -547,6 +551,8 @@ export function optimizeTierBundle(
       deliveredCost,
       totalBeads,
       yuanPerThousand: totalBeads > 0 ? round2((deliveredCost / totalBeads) * 1000) : 0,
+      surplusBeads: 0,
+      usefulSurplusBeads: 0,
       extraCostVsCheapest: 0,
       extraBeadsVsCheapest: 0,
       extraUsefulBeadsVsCheapest: 0,
@@ -1073,14 +1079,17 @@ export function optimizeTierBundle(
   const cheapest = rawOptions.find((o) => o.packs4000 === cheapestBase.packs4000)!;
 
   const options = rawOptions.map((opt) => {
-    const optUsefulTotal = opt.items.reduce((s, it) => s + it.extraUsefulBeads, 0);
+    const surplusBeads = opt.items.reduce((sum, item) => sum + Math.max(0, item.beads - item.requiredNeed), 0);
+    const usefulSurplusBeads = opt.items.reduce((sum, item) => sum + item.extraUsefulBeads, 0);
     const extraCost = round2(opt.deliveredCost - cheapest.deliveredCost);
     const extraBeads = opt.totalBeads - cheapest.totalBeads;
-    const extraUseful = Math.max(0, optUsefulTotal - cheapestUsefulTotal);
+    const extraUseful = Math.max(0, usefulSurplusBeads - cheapestUsefulTotal);
     const valueYuan = extraUseful * smallPerBead;
     const netValue = round2(valueYuan - extraCost);
     return {
       ...opt,
+      surplusBeads,
+      usefulSurplusBeads,
       extraCostVsCheapest: extraCost,
       extraBeadsVsCheapest: extraBeads,
       extraUsefulBeadsVsCheapest: extraUseful,
@@ -1089,14 +1098,16 @@ export function optimizeTierBundle(
     };
   });
 
-  // 确定最优性价比推荐档（严格遵循讨论定稿：按预计 H 个月内可消化价值 V(P) - ΔC >= 0 且 ΔC <= max(¥15, 基线×30%)）
+  // 有足够历史数据时，只有未来替代价值覆盖额外实付、单位价不高于现金最低档时才升档。
+  // 样本不足一律停留在最低实付，避免用猜测的消耗速度替用户囤货。
   let recommended = options.find((o) => o.isCheapest)!;
   if (!thinRates) {
     const worthy = options.filter(
       (o) =>
         o.packs4000 > recommended.packs4000 &&
         o.extraCostVsCheapest <= extraCap + 1e-9 &&
-        o.netValue >= -1e-9 &&
+        o.extraUsefulBeadsVsCheapest * smallPriceFen >= toFen(o.extraCostVsCheapest) * smallBeads &&
+        toFen(o.deliveredCost) * cheapest.totalBeads <= toFen(cheapest.deliveredCost) * o.totalBeads &&
         o.extraUsefulBeadsVsCheapest > 0
     );
     if (worthy.length) {
@@ -1108,15 +1119,6 @@ export function optimizeTierBundle(
       );
       recommended = worthy[0];
     }
-  } else {
-    // 样本不足时不因囤货外推而大幅加价，但若高档几乎同价（差价 <= ¥1.50，如 6->9 仅多 ¥0.18）仍推荐高档
-    const nearFree = options.filter(
-      (o) => o.packs4000 > recommended.packs4000 && o.extraCostVsCheapest <= 1.5 + 1e-9 && o.extraBeadsVsCheapest > 0
-    );
-    if (nearFree.length) {
-      nearFree.sort((a, b) => b.extraBeadsVsCheapest - a.extraBeadsVsCheapest || a.deliveredCost - b.deliveredCost);
-      recommended = nearFree[0];
-    }
   }
 
   for (const o of options) {
@@ -1126,13 +1128,13 @@ export function optimizeTierBundle(
   let reason = "";
   if (recommended.packs4000 === cheapest.packs4000) {
     reason =
-      recommended.packs4000 === 0
-        ? `当前缺口较小，全买 ${smallBeads} 颗包最省钱（¥${recommended.deliveredCost.toFixed(2)}${recommended.shipping > 0 ? "含运费" : ""}）。`
-        : `${recommended.tierLabel}总价最低（¥${recommended.deliveredCost.toFixed(2)}${recommended.shipping > 0 ? "含运费" : ""}），综合 ¥${recommended.yuanPerThousand.toFixed(2)}/千颗。`;
+      thinRates
+        ? `消耗记录不足，按到手总价选 ${recommended.tierLabel}（¥${recommended.deliveredCost.toFixed(2)}，¥${recommended.yuanPerThousand.toFixed(2)}/千颗）；余量暂不作为推荐依据。`
+        : recommended.packs4000 === 0
+          ? `当前缺口较小，全买 ${smallBeads} 颗包到手最低（¥${recommended.deliveredCost.toFixed(2)}，¥${recommended.yuanPerThousand.toFixed(2)}/千颗）；多买 ${recommended.surplusBeads.toLocaleString("zh-CN")} 颗中约 ${recommended.usefulSurplusBeads.toLocaleString("zh-CN")} 颗可在 ${horizonMonths} 个月内用掉。`
+          : `${recommended.tierLabel}到手总价最低（¥${recommended.deliveredCost.toFixed(2)}，¥${recommended.yuanPerThousand.toFixed(2)}/千颗）；多买 ${recommended.surplusBeads.toLocaleString("zh-CN")} 颗中约 ${recommended.usefulSurplusBeads.toLocaleString("zh-CN")} 颗可在 ${horizonMonths} 个月内用掉。`;
   } else if (!thinRates) {
-    reason = `凑 ${recommended.tierLabel} 比最省钱档多花 ¥${recommended.extraCostVsCheapest.toFixed(2)}，多得 ${recommended.extraBeadsVsCheapest.toLocaleString("zh-CN")} 颗，其中约 ${recommended.extraUsefulBeadsVsCheapest.toLocaleString("zh-CN")} 颗预计 ${horizonMonths} 个月内能用完（单价降至 ¥${recommended.yuanPerThousand.toFixed(2)}/千颗）。`;
-  } else {
-    reason = `凑 ${recommended.tierLabel} 仅比最省钱档多花 ¥${recommended.extraCostVsCheapest.toFixed(2)}，却多得 ${recommended.extraBeadsVsCheapest.toLocaleString("zh-CN")} 颗（¥${recommended.yuanPerThousand.toFixed(2)}/千颗）。`;
+    reason = `凑 ${recommended.tierLabel} 比最低实付多 ¥${recommended.extraCostVsCheapest.toFixed(2)}，综合 ¥${recommended.yuanPerThousand.toFixed(2)}/千颗；多买 ${recommended.surplusBeads.toLocaleString("zh-CN")} 颗中约 ${recommended.usefulSurplusBeads.toLocaleString("zh-CN")} 颗可在 ${horizonMonths} 个月内用掉，预计替代价值覆盖差额。`;
   }
 
   return {

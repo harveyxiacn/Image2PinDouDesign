@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { shoppingList } from "../lib/inventory";
 import { DEFAULT_PREFS } from "../lib/model";
-import { autoPackLines, isAutoPack, packCountOfRow, packLinesText, packSizeFor, referencePack, roundToPacks } from "../lib/packRounding";
+import { autoPackLines, availableDefaultPackSizes, availablePackSizes, isAutoPack, packCountOfRow, packLinesText, packSizeFor, referencePack, roundToPacks } from "../lib/packRounding";
 import { estimateCostForRows, linesBeads, linesCost } from "../lib/purchase";
 import { builtinSeller } from "../lib/sellers";
 
@@ -53,23 +53,23 @@ describe("auto pack rounding (restock packs 4000 / 1200)", () => {
     expect(rows[0].packLines?.map((l) => [l.beads, l.n])).toEqual([[1200, 1]]);
   });
 
-  it("a per-colour override keeps the old behaviour and has no pack lines", () => {
+  it("ignores an obsolete per-colour size for the built-in seller", () => {
     const row = lines("A1", 30, { ...base, packSizes: { A1: 250 } });
-    expect(row.buy).toBe(250);
-    expect(row.packLines).toBeUndefined();
+    expect(row.buy).toBe(1200);
+    expect(row.packLines?.map((l) => [l.beads, l.n])).toEqual([[1200, 1]]);
     expect(isAutoPack({ ...base, packSizes: { A1: 250 } }, "A1")).toBe(false);
     expect(isAutoPack({ ...base, packSizes: { A1: 250 } }, "B1")).toBe(true);
-    // 别的色号仍然自动
-    expect(shoppingList({}, { A1: 30, B1: 30 }, { ...base, packSizes: { A1: 250 } }, false, seller).map((r) => [r.code, r.buy]).sort()).toEqual([["A1", 250], ["B1", 1200]]);
+    // 旧偏好不妨碍其它色号继续按实际在售包装购买
+    expect(shoppingList({}, { A1: 30, B1: 30 }, { ...base, packSizes: { A1: 250 } }, false, seller).map((r) => [r.code, r.buy]).sort()).toEqual([["A1", 1200], ["B1", 1200]]);
   });
 
-  it("fixed mode rounds to packSize exactly like before", () => {
+  it("ignores an obsolete built-in fixed size and returns to real packages", () => {
     const prefs = { ...base, packMode: "fixed" as const, packSize: 1000 };
     const row = lines("A1", 1001, prefs);
-    expect(row.buy).toBe(2000);
-    expect(row.packLines).toBeUndefined();
-    expect(packCountOfRow(row, prefs)).toBe(2);
-    expect(packSizeFor("A1", prefs, seller)).toBe(1000);
+    expect(row.buy).toBe(1200);
+    expect(row.packLines?.map((l) => [l.beads, l.n])).toEqual([[1200, 1]]);
+    expect(packCountOfRow(row, prefs, seller)).toBe(1);
+    expect(packSizeFor("A1", prefs, seller)).toBe(1200);
   });
 
   it("works without a seller argument (built-in seller)", () => {
@@ -80,8 +80,20 @@ describe("auto pack rounding (restock packs 4000 / 1200)", () => {
     expect(referencePack("A1", seller)).toBe(1200);
     expect(referencePack("P5", seller)).toBe(1200);
     expect(packSizeFor("A1", base, seller)).toBe(1200);
-    expect(packSizeFor("A1", { ...base, packSizes: { A1: 300 } }, seller)).toBe(300);
+    expect(packSizeFor("A1", { ...base, packSizes: { A1: 300 } }, seller)).toBe(1200);
     expect(referencePack("A1", { ...seller, packs: [] }, 777)).toBe(777);
+  });
+
+  it("only exposes packages that the selected seller can actually sell", () => {
+    expect(availableDefaultPackSizes(seller)).toEqual([1200]);
+    expect(availablePackSizes("A1", seller)).toEqual([1200, 4000]);
+    expect(availablePackSizes("P5", seller)).toEqual([1200]);
+    const custom = { ...seller, id: "custom", builtin: undefined, packs: [{ id: "p500", beads: 500, price: 1 }] };
+    const prefs = { ...base, packMode: "fixed" as const, packSize: 500, packSizes: { A1: 500 } };
+    expect(availableDefaultPackSizes(custom)).toEqual([500]);
+    expect(autoPackLines(1, "A1", custom).map((l) => [l.beads, l.n])).toEqual([[500, 1]]);
+    expect(roundToPacks(501, "A1", prefs, custom)).toEqual({ buy: 1000 });
+    expect(packSizeFor("A1", prefs, custom)).toBe(500);
   });
 
   it("falls back to the fixed pack when the seller has no usable pack", () => {

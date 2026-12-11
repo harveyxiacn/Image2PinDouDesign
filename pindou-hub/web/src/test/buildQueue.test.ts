@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Pattern } from "../lib/model";
 import { addToQueue, analyzeQueue, moveInQueue, removeFromQueue, restockText, validQueue, verdictText } from "../lib/buildQueue";
+import { estimateCostForRows } from "../lib/purchase";
 
 function pat(id: string, counts: Record<string, number>, over: Partial<Pattern> = {}): Pattern {
   return { id, name: `图${id}`, kind: "manual", method: "manual", counts, status: "planned", copies: 1, tags: [], notes: "", createdAt: 1, updatedAt: 1, ...over };
@@ -68,10 +69,14 @@ describe("buildQueue", () => {
     expect(partial.buy[0]).toMatchObject({ shortfall: 600, inTransit: 100, need: 500 });
   });
 
-  it("chooses 1200 packs for P-series codes and may use 4000 only for A–M; never 500", () => {
+  it("uses the current seller's whole-order estimate, while retaining colour availability", () => {
     const r = analyzeQueue({ ...base, queue: ["a", "b", "c"], patterns: [pat("a", { A1: 3900 }), pat("b", { P5: 3900 }), pat("c", { B2: 100 })], stock: {} });
     const by = Object.fromEntries(r.buy.map((b) => [b.code, b]));
-    expect(by.A1.lines.some((l) => l.beads === 4000)).toBe(true);
+    const quote = estimateCostForRows(Object.entries(r.toBuy).map(([code, qty]) => ({ code, qty })));
+    expect(r.packLines).toEqual(quote.lines);
+    expect(r.cost).toBe(quote.cost);
+    expect(r.buyBeads).toBe(quote.beads);
+    expect(by.A1).toMatchObject(quote.byCode.A1);
     expect(by.P5.lines.some((l) => l.beads === 4000)).toBe(false);
     expect(by.P5.packText).toBe("4×1200");
     expect(by.B2.packText).toBe("1×1200");

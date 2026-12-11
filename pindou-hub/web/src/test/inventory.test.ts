@@ -14,10 +14,11 @@ describe("inventory ledger", () => {
   it("respects transit and per-colour packs without inflating shelf stock", () => {
     const stock = { A1: -5, B1: 1 };
     const prefs = { ...DEFAULT_PREFS, lowStock: 10, lossRate: 0, packSize: 500, packSizes: { A1: 20, B1: 12 } };
+    const customSeller = { id: "small-packs", name: "小包卖家", packs: [{ id: "p12", beads: 12, price: 1 }, { id: "p20", beads: 20, price: 1 }], kits: [], shipping: 0 };
     const available = stockWithTransit(stock, { A1: 80 }, true);
     expect(stockWithTransit(stock, { A1: 80 }, false)).toBe(stock);
     expect(stock.A1).toBe(-5);
-    expect(shoppingList(available, { A1: 105 }, prefs).map(r => [r.code, r.buy])).toEqual([["A1", 40], ["B1", 12]]);
+    expect(shoppingList(available, { A1: 105 }, prefs, true, customSeller).map(r => [r.code, r.buy])).toEqual([["A1", 40], ["B1", 12]]);
   });
   it("sums deltas and ignores tombstones", () => {
     const stock = stockByCode([txn("A1", 1000), txn("A1", -120), txn("H7", 500), txn("H7", 500, { deleted: true })]);
@@ -40,14 +41,14 @@ describe("inventory ledger", () => {
     const a1 = rows.find((r) => r.code === "A1")!;
     expect(a1.needWithLoss).toBe(1100);
     expect(a1.shortfall).toBe(1000);
-    expect(a1.buy).toBe(1000);
-    expect(rows.find((r) => r.code === "H7")!.buy).toBe(1000);
+    expect(a1.buy).toBe(1200);
+    expect(rows.find((r) => r.code === "H7")!.buy).toBe(1200);
   });
 
   it("shopping list adds low-stock refills after planned use", () => {
     const prefs = { ...DEFAULT_PREFS, lossRate: 0, packSize: 500, lowStock: 200, packMode: "fixed" as const };
     const rows = shoppingList({ A1: 300, B3: 5000 }, { A1: 200 }, prefs, true);
-    expect(rows).toEqual([expect.objectContaining({ code: "A1", reason: "low", buy: 500 })]);
+    expect(rows).toEqual([expect.objectContaining({ code: "A1", reason: "low", buy: 1200 })]);
   });
 
   it("readiness reports makeable copies and missing colors", () => {
@@ -69,7 +70,7 @@ describe("inventory ledger", () => {
     const prefs = { ...DEFAULT_PREFS, lossRate: 0, packSize: 500, lowStock: 200, packMode: "fixed" as const };
     const stock = stockByCode([txn("A1", 1000), txn("A1", -1000)]);
     expect(stock).toEqual({ A1: 0 });
-    expect(shoppingList(stock, {}, prefs, true)).toEqual([expect.objectContaining({ code: "A1", reason: "low", buy: 500 })]);
+    expect(shoppingList(stock, {}, prefs, true)).toEqual([expect.objectContaining({ code: "A1", reason: "low", buy: 1200 })]);
     expect(shoppingList(stock, {}, prefs, false)).toEqual([]);
     // 负库存（记账误差）不触发
     expect(shoppingList({ A1: -5 }, {}, prefs, true)).toEqual([]);

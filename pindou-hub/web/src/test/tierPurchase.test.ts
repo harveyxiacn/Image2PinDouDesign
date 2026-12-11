@@ -50,6 +50,18 @@ function pat(id: string, counts: Counts, extra: Partial<Pattern> = {}): Pattern 
   };
 }
 
+/** 500 颗包只属于独立自定义卖家；内置默认报价仅保留 1200 / 4000 颗。 */
+function custom500Seller() {
+  const seller = builtinSeller();
+  return {
+    ...seller,
+    id: "custom-500",
+    name: "自定义 500 颗店",
+    builtin: undefined,
+    packs: [...seller.packs, { id: "p500", beads: 500, price: 1, minPacks: 10 }]
+  };
+}
+
 describe("tier pricing (3/9/14/19 packs of 4000 beads)", () => {
   it("prices exact tiers and stackable combinations accurately", () => {
     expect(resolveTierPricing(0, DEFAULT_4000_TIERS, true)?.cost).toBe(0);
@@ -214,8 +226,7 @@ describe("cross-colour exact DP bundle optimizer", () => {
       }))
     ];
     // 1) 纯 4000+1200 阶梯基线（无消耗速度时）：与精确跨色 DP 测算逐档一致
-    const seller4k1200 = { ...builtinSeller(), packs: builtinSeller().packs.filter((p) => p.beads !== 500) };
-    const pure = optimizeTierBundle(inputs, seller4k1200, { horizonMonths: 3, thinRates: true });
+    const pure = optimizeTierBundle(inputs, builtinSeller(), { horizonMonths: 3, thinRates: true });
     expect(pure.enabled).toBe(true);
     const byPureP = Object.fromEntries(pure.options.map((o) => [o.packs4000, o]));
     expect(byPureP[0].totalCost).toBeCloseTo(47.88, 2);
@@ -226,17 +237,17 @@ describe("cross-colour exact DP bundle optimizer", () => {
     expect(byPureP[19].totalCost).toBeCloseTo(59.19, 2);
     expect(pure.cheapest?.packs4000).toBe(6);
 
-    // 2) 默认卖家（含 500 颗满 10 包）：P=0 与 P>0 统一享 500 颗满 10 包优化，P=6 以 ¥43.32 成为最低现金基线
+    // 2) 默认卖家与仅 4000 / 1200 颗的基线一致。
     const base = optimizeTierBundle(inputs, builtinSeller(), { horizonMonths: 3, thinRates: true });
     expect(pure.allSmallCost).toBeCloseTo(47.88, 2);
-    expect(base.allSmallCost).toBeCloseTo(44.5, 2);
+    expect(base.allSmallCost).toBeCloseTo(47.88, 2);
     const byBaseP = Object.fromEntries(base.options.map((o) => [o.packs4000, o]));
-    expect(byBaseP[0].totalCost).toBeCloseTo(44.5, 2);
-    expect(byBaseP[6].totalCost).toBeCloseTo(43.32, 2);
+    expect(byBaseP[0].totalCost).toBeCloseTo(47.88, 2);
+    expect(byBaseP[6].totalCost).toBeCloseTo(46.44, 2);
     expect(base.cheapest?.packs4000).toBe(6);
     const res = optimizeTierBundle(inputs, builtinSeller(), { horizonMonths: 3, thinRates: false });
     expect(res.cheapest?.packs4000).toBe(6);
-    expect(res.cheapest?.totalCost).toBeCloseTo(43.32, 2);
+    expect(res.cheapest?.totalCost).toBeCloseTo(46.44, 2);
     expect(res.recommended!.packs4000).toBeGreaterThanOrEqual(14);
     expect(res.recommended!.netValue).toBeGreaterThan(0);
     // 大缺口 F15 必须被 4000 颗包覆盖，不会被提前囤货挤掉
@@ -309,12 +320,13 @@ describe("independent review regression counterexamples", () => {
     expect(p1.singlesBeads).toBeGreaterThanOrEqual(500);
   });
 
-  it("finds the cheaper 500-pack×10 order (¥10.00) for default seller when 10 non-A–M colours each need 400 beads", () => {
+  it("keeps the cheaper 500-pack×10 order (¥10.00) available to a custom seller", () => {
     const need10 = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`P${i + 1}`, 400])) as Counts;
-    const plan = planAllSingles(need10, need10, 1.26, builtinSeller());
+    const seller = custom500Seller();
+    const plan = planAllSingles(need10, need10, 1.26, seller);
     expect(plan.totalCost).toBeCloseTo(10, 2);
     expect(plan.packs.p500).toBe(10);
-    const est = estimateCostForRows(Object.entries(need10).map(([code, qty]) => ({ code, qty })), 1.26, builtinSeller());
+    const est = estimateCostForRows(Object.entries(need10).map(([code, qty]) => ({ code, qty })), 1.26, seller);
     expect(est.cost).toBeCloseTo(10, 2);
   });
 
@@ -583,14 +595,14 @@ describe("round-2 independent review regression counterexamples", () => {
     expect(s3.deliveredCost).toBe(p3.deliveredCost);
   });
 
-  it("returns ¥10.00 (10×500) directly inside optimizeTierBundle for 10 non-A–M colours needing 400 beads each", () => {
+  it("returns ¥10.00 (10×500) directly inside optimizeTierBundle for a custom 500-pack seller", () => {
     const inputs: BundleColorInput[] = Array.from({ length: 10 }, (_, i) => ({
       code: `P${i + 1}`,
       requiredNeed: 400,
       afterPlan: -400,
       monthlyUse: 0
     }));
-    const res = optimizeTierBundle(inputs, builtinSeller(), { thinRates: true });
+    const res = optimizeTierBundle(inputs, custom500Seller(), { thinRates: true });
     expect(res.cheapest?.packs4000).toBe(0);
     expect(res.cheapest?.deliveredCost).toBeCloseTo(10.0, 2);
     expect(res.cheapest?.totalBeads).toBe(5000);
@@ -750,7 +762,7 @@ describe("round-3 independent review regression counterexamples", () => {
       afterPlan: -qty,
       monthlyUse: 0
     }));
-    const seller = builtinSeller();
+    const seller = custom500Seller();
     const bundle = optimizeTierBundle(inputs, seller, { thinRates: true });
     expect(bundle.cheapest?.deliveredCost).toBeCloseTo(12.52, 2);
     const a1 = bundle.cheapest?.items.find((it) => it.code === "A1")!;
@@ -936,7 +948,7 @@ describe("round-4 independent review regression counterexamples", () => {
 
   it("includes satisfied min-pack (500-bead) in free-shipping padding across all 3 entry points (8×P@400 + A1@3000 -> ¥13.52)", () => {
     const shipSeller = {
-      ...builtinSeller(),
+      ...custom500Seller(),
       id: "ship-minpack",
       builtin: undefined,
       shipping: 8,
@@ -1274,7 +1286,7 @@ describe("customer service one-line order text module", () => {
   });
 
   it("extracts customer-service rows accurately from tier bundles (including 500-pack smallLines)", () => {
-    const seller = builtinSeller();
+    const seller = custom500Seller();
     const need: Counts = {
       A1: 3000,
       ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`P${i + 1}`, 400]))

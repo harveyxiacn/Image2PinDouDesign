@@ -1,10 +1,12 @@
 // 焦点：局域网同步——Hub 电脑上是大号配对码 + 二维码，手机上是配对表单；其下是偏好、数据备份、外观。
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { ConfirmSheet, Icon, fmt, fmtTime, toast } from "../components/ui";
 import { exportRecords, getSnapshot, putRecords, saveDevice, useData } from "../lib/db";
 import { hubInfo, localPairInfo, pairWithHub, syncNow, unpair, useSyncState } from "../lib/sync";
 import { normalizeKitId, selectablePaletteKits } from "../lib/palette";
+import { currentSeller } from "../lib/sellers";
+import { availableDefaultPackSizes } from "../lib/packRounding";
 import type { CollectionName } from "../lib/model";
 import { checkBackup } from "../lib/backupCheck";
 import { copyText, downloadText } from "../components/stock/download";
@@ -162,9 +164,13 @@ function PrefsSection() {
   const [packMode, setPackMode] = useState<"auto" | "fixed">(prefs.packMode === "fixed" ? "fixed" : "auto");
   const [loss, setLoss] = useState(String(Math.round(prefs.lossRate * 1000) / 10));
   const [kit, setKit] = useState(() => normalizeKitId(prefs.kitId));
+  const seller = useMemo(() => currentSeller(prefs), [prefs]);
+  const fixedPackOptions = useMemo(() => availableDefaultPackSizes(seller), [seller]);
+  const selectedPack = Math.max(1, Math.round(Number(pack)) || 0);
+  const fixedPack = fixedPackOptions.includes(selectedPack) ? selectedPack : (fixedPackOptions[0] ?? 1200);
   const save = async () => {
     await putRecords("prefs", [{
-      ...prefs, lowStock: Math.max(0, Math.round(Number(low)) || 0), packSize: Math.max(1, Math.round(Number(pack)) || 1), packMode,
+      ...prefs, lowStock: Math.max(0, Math.round(Number(low)) || 0), packSize: fixedPack, packMode,
       lossRate: Math.max(0, Number(loss) || 0) / 100, kitId: kit, updatedAt: Date.now()
     }]);
     toast("偏好已保存");
@@ -175,12 +181,13 @@ function PrefsSection() {
       <div className="panel panel-pad stack">
         <div className="set-prefs">
           <label className="field"><span>低库存阈值（颗）</span><input className="input num" type="number" inputMode="numeric" min={0} value={low} onChange={(e) => setLow(e.target.value)} /></label>
-          <label className="field"><span>包装规格</span><select className="select" aria-label="包装规格方式" data-set-pack-mode value={packMode} onChange={(e) => setPackMode(e.target.value === "fixed" ? "fixed" : "auto")}><option value="auto">按在卖的补充包自动搭配（4000 / 1200 颗）</option><option value="fixed">固定规格</option></select></label>
-          {packMode === "fixed" ? <label className="field"><span>默认包装规格（颗/包）</span><input className="input num" type="number" inputMode="numeric" min={1} value={pack} onChange={(e) => setPack(e.target.value)} /></label> : null}
+          <label className="field"><span>包装规格</span><select className="select" aria-label="包装规格方式" data-set-pack-mode value={packMode} onChange={(e) => { const next = e.target.value === "fixed" ? "fixed" : "auto"; setPackMode(next); if (next === "fixed") setPack(String(fixedPack)); }}><option value="auto">按当前卖家在售包装自动搭配</option><option value="fixed">固定规格</option></select></label>
+          {packMode === "fixed" ? <label className="field"><span>默认包装规格（颗/包）</span><select className="select" value={String(fixedPack)} onChange={(e) => setPack(e.target.value)}>{fixedPackOptions.map((n) => <option key={n} value={n}>{fmt(n)} 颗</option>)}</select></label> : null}
           <label className="field"><span>损耗率（%）</span><input className="input num" type="number" inputMode="decimal" min={0} value={loss} onChange={(e) => setLoss(e.target.value)} /></label>
           <label className="field"><span>默认色卡套装</span><select className="select" value={kit} onChange={(e) => setKit(e.target.value)}>{selectablePaletteKits(kit).map((k) => <option key={k.id} value={k.id}>{k.name}（{k.codes.length} 色）</option>)}</select></label>
         </div>
         <div className="row"><button className="btn btn-primary" onClick={save}>保存偏好</button><span className="meta">偏好会随同步在所有设备间共享。</span></div>
+        <p className="meta">默认报价会自动使用 1200 颗包；A–M 色号在自动模式下也会按 4000 颗套餐计算。固定与逐色规格只显示当前卖家实际出售的包装。</p>
         <p className="meta"><a href="#/purchase?sellers=1" data-settings-sellers>卖家资料</a>：各家的报价、运费和包邮门槛，在采购方案里选用。</p>
       </div>
     </section>

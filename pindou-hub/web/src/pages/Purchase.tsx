@@ -35,7 +35,7 @@ function Badges({ plan }: { plan: PurchasePlan }) {
     <>
       {plan.recommended ? <span className="chip chip-leaf purchase-badge">推荐</span> : null}
       {plan.cheapest ? <span className="chip purchase-badge">最省钱</span> : null}
-      {plan.leastWaste ? <span className="chip purchase-badge">最少浪费</span> : null}
+      {plan.leastWaste ? <span className="chip purchase-badge">余量最少</span> : null}
     </>
   );
 }
@@ -57,10 +57,10 @@ function SupplementDetail({ plan, price1200, href, onCopy, onPlaceOrder }: { pla
     <details className="panel purchase-detail" data-rec={plan.recommended}>
       <summary>
         <span className="purchase-detail-name"><b>{plan.name}</b><Badges plan={plan} /></span>
-        <span className="meta num">{formatMoney(plan.totalCost)}{plan.shipping ? "（含运费）" : ""} · 浪费 {pct(plan.wastePct)}</span>
+        <span className="meta num">{formatMoney(plan.totalCost)}{plan.shipping ? "（含运费）" : ""} · 余量 {pct(plan.wastePct)}</span>
       </summary>
       <div className="purchase-detail-body">
-        {plan.setOffer ? <p className="meta">套装：{plan.setOffer.name}，{formatMoney(plan.setPrice)}；套装里用不上的颜色 {fmt(plan.unusedSetBeads)} 颗。</p> : null}
+        {plan.setOffer ? <p className="meta">{plan.setOffer.name}，本次计划未用到的颜色共 {fmt(plan.unusedSetBeads)} 颗。</p> : null}
         {plan.tierSummary ? (
           <p className="meta">
             4000 颗按 <b>{plan.tierSummary.tierLabel}</b> 计价（共 {plan.tierSummary.packs4000} 包，{formatMoney(plan.tierSummary.cost4000)}；下表按均价 ¥{plan.tierSummary.avgPack4000Price.toFixed(2)}/包分摊，同色多包算多色）。
@@ -132,6 +132,7 @@ export default function Purchase() {
   const [prefer, setPrefer] = useState<PurchasePrefer>(readPrefer);
   const pickPrefer = (v: PurchasePrefer) => {
     setPrefer(v);
+    setPickedTier("auto");
     try { localStorage.setItem(PREFER_KEY, v); } catch { /* 隐私模式等：只在本次生效 */ }
   };
   useEffect(() => { setOnlyVerified(route.query.get("verified") === "1"); }, [route.query]);
@@ -176,23 +177,23 @@ export default function Purchase() {
   // 在途订单实际抵掉了多少缺口（不管开关开不开，数字一样）
   const transitCovered = useMemo(() => (transitTotal ? subtractTransit(needAfterStock(demand, inventoryReady ? stock : {}, lossRate), transit).coveredTotal : 0), [transitTotal, transit, demand, inventoryReady, stock, lossRate]);
 
-  const activeTier = useMemo(() => {
-    if (!tierBundle.enabled || pickedTier === null) return null;
-    if (pickedTier === "auto") return tierBundle.recommended;
-    return tierBundle.options.find((o) => o.packs4000 === pickedTier) ?? tierBundle.recommended;
-  }, [tierBundle, pickedTier]);
-
   const plans = useMemo(() => {
     const base = buildPurchasePlans(planNeed, demand, price1200, prefer, seller);
-    if (tierBundle.enabled && tierBundle.recommended && tierBundle.cheapest && tierBundle.recommended.packs4000 !== tierBundle.cheapest.packs4000) {
-      const recoPlan = planFromBundleOption(tierBundle.recommended, planNeed, demand, seller, {
-        id: `plan-tier-${tierBundle.recommended.packs4000}`,
-        name: `性价比凑档（${tierBundle.recommended.tierLabel}）`,
-        note: tierBundle.reason
-      });
-      return tagPlans([...base, recoPlan].sort((a, b) => a.totalCost - b.totalCost || a.id.localeCompare(b.id)), prefer);
-    }
-    return base;
+    const bundle = tierBundle.recommended;
+    if (!bundle || tierBundle.unfulfilled?.length) return base;
+    const bundlePlan = planFromBundleOption(bundle, planNeed, demand, seller, {
+      id: `plan-tier-${bundle.packs4000}`,
+      name: bundle.packs4000 ? `单色补充包（${bundle.tierLabel}）` : "单色小包",
+      note: tierBundle.reason
+    });
+    const alternatives = base.filter((plan) => !(
+      plan.id === "plan-all-singles" && plan.totalCost === bundlePlan.totalCost && plan.totalBeads === bundlePlan.totalBeads
+    ));
+    const tagged = tagPlans([...alternatives, bundlePlan].sort((a, b) => a.totalCost - b.totalCost || a.id.localeCompare(b.id)), prefer);
+    if (prefer !== "balanced") return tagged;
+    const kit = tagged.find((p) => p.setOffer && p.recommended);
+    if (kit && kit.totalCost <= bundlePlan.totalCost && kit.wasteBeads <= bundlePlan.wasteBeads) return tagged;
+    return tagged.map((p) => ({ ...p, recommended: p.id === bundlePlan.id }));
   }, [planNeed, demand, price1200, prefer, seller, tierBundle]);
   const quotes = useMemo(() => (sellers.length > 1 ? compareSellers(planNeed, demand, sellers, price1200, prefer) : []), [planNeed, demand, sellers, price1200, prefer]);
 
@@ -204,7 +205,9 @@ export default function Purchase() {
   const best = plans.find((p) => p.cheapest) ?? plans[0];
   const recommended = plans.find((p) => p.recommended) ?? best;
   const leastWaste = plans.find((p) => p.leastWaste) ?? best;
-  const reason = recommendationReason(plans, prefer);
+  const recommendedTier = tierBundle.options.find((o) => recommended?.id === `plan-tier-${o.packs4000}`);
+  const activeTier = pickedTier === "auto" ? recommendedTier : tierBundle.options.find((o) => o.packs4000 === pickedTier);
+  const reason = recommendedTier ? tierBundle.reason : recommendationReason(plans, prefer);
   const narrowed = useMemo(() => narrowedCodes(planNeed, seller), [planNeed, seller]);
   const leftover = recommended ? leftoverBreakdown(recommended) : null;
   const placePlanOrder = async (plan: PurchasePlan) => {
@@ -230,7 +233,7 @@ export default function Purchase() {
   };
   const featured = [recommended, best, leastWaste].filter((p, i, arr) => p && arr.findIndex((x) => x?.id === p.id) === i);
   const set221 = plans.find((p) => p.id === "plan-set221-185") ?? (seller.builtin ? best : plans.find((p) => p.setOffer));
-  const notRecommended = plans.filter((p) => p.id !== best?.id && (p.id === "plan-app-current" || p.id === "plan-set221-210"));
+  const notRecommended = plans.filter((p) => p.id !== best?.id && p.id === "plan-set221-210");
   const offers = useMemo<PurchaseOffer[]>(() => {
     if (seller.builtin) return [...PURCHASE_OFFERS].sort((a, b) => a.perBead - b.perBead);
     const packs: PurchaseOffer[] = seller.packs.map((p) => ({
@@ -339,17 +342,17 @@ export default function Purchase() {
                 <span className="chip chip-leaf purchase-badge">推荐组合</span>
                 <Badges plan={{ ...recommended, recommended: false }} />
               </div>
-              <h2>{recommended.setOffer ? recommended.setOffer.name : "全部用单色补充包"}{recommended.setOffer && recommended.singlesCost > 0 ? " + 补充包" : ""}</h2>
+              <h2>{recommendedTier ? recommended.name : recommended.setOffer ? recommended.setOffer.name : "全部用单色补充包"}{recommended.setOffer && recommended.singlesCost > 0 ? " + 补充包" : ""}</h2>
               <div className="purchase-reco-nums">
                 <div><span className="label">总价{recommended.shipping ? "（含运费）" : ""}</span><b className="num purchase-price">{formatMoney(recommended.totalCost)}</b>{recommended.shipping ? <span className="meta">商品 {formatMoney(recommended.goodsCost ?? 0)} + 运费 {formatMoney(recommended.shipping)}</span> : null}</div>
-                <div><span className="label">浪费</span><b className="num">{pct(recommended.wastePct)}</b><span className="meta">{fmt(recommended.wasteBeads)} 颗用不上</span></div>
+                <div><span className="label">每千颗到手价</span><b className="num">{recommended.totalBeads ? formatMoney(1000 * recommended.totalCost / recommended.totalBeads) : "—"}</b></div>
                 <div><span className="label">一共买到</span><b className="num">{fmt(recommended.totalBeads)}</b><span className="meta">颗 · 补充包 {formatPlanPacks(recommended)}</span></div>
               </div>
               <p className="purchase-why"><b>为什么推荐：</b>{reason}</p>
               <ShipLine plan={recommended} />
               {leftover ? (
                 <ul className="purchase-left" aria-label="剩余豆子的来源">
-                  {leftover.unusedBeads > 0 ? <li>套装里用不上的颜色 <b className="num">{fmt(leftover.unusedColors)}</b> 色 / <b className="num">{fmt(leftover.unusedBeads)}</b> 颗</li> : null}
+                  {leftover.unusedBeads > 0 ? <li>计划外的套装颜色 <b className="num">{fmt(leftover.unusedColors)}</b> 色 / <b className="num">{fmt(leftover.unusedBeads)}</b> 颗</li> : null}
                   <li>整包凑整多出 <b className="num">{fmt(leftover.roundingBeads)}</b> 颗</li>
                 </ul>
               ) : null}
@@ -368,7 +371,7 @@ export default function Purchase() {
                   <span className="purchase-card-tags"><Badges plan={plan} /></span>
                   <h3>{plan.name}</h3>
                   <div className="purchase-price num">{formatMoney(plan.totalCost)}</div>
-                  <p className="meta">总颗数 {fmt(plan.totalBeads)} · 浪费 {pct(plan.wastePct)}（{fmt(plan.wasteBeads)} 颗）{plan.missing.length ? ` · 缺 ${plan.missing.length} 色` : ""}</p>
+                  <p className="meta">总颗数 {fmt(plan.totalBeads)} · 余量 {fmt(plan.wasteBeads)} 颗{plan.missing.length ? ` · 缺 ${plan.missing.length} 色` : ""}</p>
                   <a className="btn" href={shoppingHref(plan.id)}>应用此方案<Icon name="chevron" /></a>
                 </article>
               ))}
@@ -378,6 +381,7 @@ export default function Purchase() {
           {tierBundle.enabled ? (
             <BundleTierPanel
               result={tierBundle}
+              consumptionBasis={fastMovers.basis}
               selectedPacks={activeTier?.packs4000 ?? null}
               onSelect={setPickedTier}
               horizon={bundleHorizon}
@@ -433,10 +437,10 @@ export default function Purchase() {
           ) : null}
 
           <section className="panel purchase-section">
-            <div className="panel-head"><h3>{plans.length} 个方案对比</h3><span className="meta">按总价从低到高；浪费 = 需要的色号买多的 + 套装里用不上的颜色。</span></div>
+            <div className="panel-head"><h3>{plans.length} 个方案对比</h3><span className="meta">按到手总价排序。余量包含整包多买的豆子和套装中本次计划未用到的颜色。</span></div>
             <div className="table-wrap">
               <table className="table purchase-plans">
-                <thead><tr><th>方案</th><th className="r">套装</th><th className="r">补充包</th><th className="r">合计</th><th className="r">总颗数</th><th className="r">浪费</th><th>覆盖</th><th>包装数量</th><th /></tr></thead>
+                <thead><tr><th>方案</th><th className="r">套装</th><th className="r">补充包</th><th className="r">合计</th><th className="r">总颗数</th><th className="r">余量</th><th>覆盖</th><th>包装数量</th><th /></tr></thead>
                 <tbody>
                   {plans.map((plan) => (
                     <tr key={plan.id} data-best={plan.recommended}>
@@ -457,7 +461,7 @@ export default function Purchase() {
           </section>
 
           <section className="purchase-section" aria-label="补充包明细">
-            <div className="panel-head"><h3>补充包明细：每个色号买什么规格</h3><span className="meta">展开看色号 × 规格 × 包数；带“最少包数”的规格（如 500 颗装满 10 包才能指定色号），不足时会自动改买别的规格或补满。</span></div>
+            <div className="panel-head"><h3>各方案的补充包明细</h3><span className="meta">展开查看每个色号的规格、包数和小计。</span></div>
             {plans.map((plan) => <SupplementDetail key={plan.id} plan={plan} price1200={price1200} href={shoppingHref(plan.id)} onCopy={copyPlan} onPlaceOrder={placePlanOrder} />)}
           </section>
 

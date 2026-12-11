@@ -4,7 +4,7 @@ import type { Counts } from "../lib/model";
 import {
   PURCHASE_OFFERS, applyPlanToEdits, buildPurchasePlans, estimateCostForRows, formatPacks, formatPurchaseText, groupSupplements,
   isAM, leftoverBreakdown, makeOrderSnapshot, nextStamp, optimizePacks, orderIsFresh, orderSummary, parsePrefer, pendingOrder,
-  planAllSingles, recommendationReason, tagPlans, type PurchasePlan
+  planAllSingles, planAppCurrent, recommendationReason, tagPlans, type PurchasePlan
 } from "../lib/purchase";
 
 const demand = fixture.demand as Counts;
@@ -17,7 +17,7 @@ describe("purchase optimizer", () => {
     expect(result.cost).toBeCloseTo(1.26);
   });
 
-  it("uses 4000 + 1200 or 4000 + 500×2 for a 5000-bead A–M gap under updated reference pricing", () => {
+  it("uses 4000 + 1200 for a 5000-bead A–M gap under updated reference pricing", () => {
     const result = optimizePacks(5000, "H2");
     expect(result.beads).toBeGreaterThanOrEqual(5000);
     expect(result.packs.p4000).toBe(1);
@@ -28,23 +28,22 @@ describe("purchase optimizer", () => {
   it("does not use the 4000 pack outside A–M", () => {
     const result = optimizePacks(5000, "P2");
     expect(result.packs.p4000).toBe(0);
-    expect(result.packs.p1200).toBe(4);
-    expect(result.packs.p500).toBe(1);
-    expect(result.cost).toBeCloseTo(6.04);
+    expect(result.packs.p1200).toBe(5);
+    expect(result.packs.p500).toBe(0);
+    expect(result.cost).toBeCloseTo(6.3);
   });
 
-  it("falls back to a 500 pack when it is cheaper than 1200", () => {
+  it("uses a 1200 pack for a small non-A–M gap because default offers have no 500 pack", () => {
     const result = optimizePacks(400, "P2");
-    expect(result.packs).toEqual({ p4000: 0, p1200: 0, p500: 1 });
-    expect(result.cost).toBe(1);
+    expect(result.packs).toEqual({ p4000: 0, p1200: 1, p500: 0 });
+    expect(result.cost).toBe(1.26);
   });
 
-  it("breaks near-cost ties by least surplus (within max(¥0.30, 3%))", () => {
-    // 3700 颗：1×4000 = 3.96（剩 300）；3×1200 + 1×500 = 4.78（贵太多）；2200 颗：2×1200 = 2.52（剩 200）
+  it("uses only the default 1200-pack supplement when no 4000 pack is warranted", () => {
     const result = optimizePacks(1500, "A1");
-    expect(result.packs).toEqual({ p4000: 0, p1200: 1, p500: 1 });
-    expect(result.cost).toBeCloseTo(2.26);
-    expect(result.beads - 1500).toBe(200);
+    expect(result.packs).toEqual({ p4000: 0, p1200: 2, p500: 0 });
+    expect(result.cost).toBeCloseTo(2.52);
+    expect(result.beads - 1500).toBe(900);
   });
 
   it("still takes the clearly cheaper pack when the low-waste option costs far more", () => {
@@ -54,7 +53,7 @@ describe("purchase optimizer", () => {
     expect(result.cost).toBeCloseTo(1.26);
   });
 
-  it("never uses 500 packs when allow500 is false", () => {
+  it("does not expose a 500 pack in the default catalogue", () => {
     const result = optimizePacks(400, "P2", 1.26, { allow500: false });
     expect(result.packs).toEqual({ p4000: 0, p1200: 1, p500: 0 });
   });
@@ -64,9 +63,10 @@ describe("purchase optimizer", () => {
     expect(isAM("M12")).toBe(true);
     expect(isAM("N1")).toBe(false);
     expect(isAM("ZG2")).toBe(false);
-    expect(PURCHASE_OFFERS).toHaveLength(9);
+    expect(PURCHASE_OFFERS).toHaveLength(7);
     expect(PURCHASE_OFFERS.every((offer) => offer.confirmed)).toBe(true);
     expect(PURCHASE_OFFERS.filter((o) => o.kind === "set").map((o) => o.colors)).toEqual([221, 221]);
+    expect(PURCHASE_OFFERS.some((offer) => offer.beads === 500)).toBe(false);
   });
 });
 
@@ -74,8 +74,8 @@ describe("purchase plans against the 54-pattern fixture under tiered pricing", (
   const plans = buildPurchasePlans(need, demand);
   const byId = Object.fromEntries(plans.map((plan) => [plan.id, plan]));
 
-  it("has four plans (two 221 sets + all-singles + app-current) sorted by total cost", () => {
-    expect(plans).toHaveLength(4);
+  it("lists the two 221 sets and current single-colour packs sorted by total cost", () => {
+    expect(plans).toHaveLength(3);
     for (let i = 1; i < plans.length; i++) expect(plans[i - 1].totalCost).toBeLessThanOrEqual(plans[i].totalCost);
   });
 
@@ -93,7 +93,7 @@ describe("purchase plans against the 54-pattern fixture under tiered pricing", (
   });
 
   it("keeps the plan ids stable and the 210 yuan set labelled as the pricey twin", () => {
-    expect(Object.keys(byId).sort()).toEqual(["plan-all-singles", "plan-app-current", "plan-set221-185", "plan-set221-210"]);
+    expect(Object.keys(byId).sort()).toEqual(["plan-all-singles", "plan-set221-185", "plan-set221-210"]);
     expect(byId["plan-set221-210"].note).toContain("高价版");
   });
 
@@ -136,8 +136,8 @@ describe("purchase plans against the 54-pattern fixture under tiered pricing", (
     expect(leftoverBreakdown(set265).unusedColors).toBe(28);
   });
 
-  it("reproduces the current 1000-pack plan", () => {
-    const plan = byId["plan-app-current"];
+  it("reproduces the legacy 1000-pack plan for old shopping links", () => {
+    const plan = planAppCurrent(need, demand);
     expect(plan.items.reduce((sum, item) => sum + (item.appQty ?? 0), 0)).toBe(371_000);
     expect(plan.totalBeads).toBeGreaterThanOrEqual(371_000);
   });

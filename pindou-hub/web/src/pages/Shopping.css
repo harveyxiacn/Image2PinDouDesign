@@ -117,6 +117,8 @@
 .shop-tier-price b { font-size: var(--t-h3); font-weight: 600; color: var(--ink); line-height: 1.15; }
 .shop-tier-delta { color: var(--ink-2); }
 .shop-bundle-detail { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--rule-soft); }
+.shop-surplus-detail summary { cursor: pointer; color: var(--ink); }
+.shop-surplus-detail .meta { margin: 8px 0; }
 .shop-bundle-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .shop-why-stack { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .shop-rem-note { display: block; font-size: var(--t-meta); color: var(--amber); margin-top: 2px; }

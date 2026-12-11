@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import fixture from "./purchase-demand.json";
 import type { Counts } from "../lib/model";
 import {
-  buildPurchasePlans, compareSellers, enforce500Min, estimateCostForRows, formatPurchaseText, groupSupplements, isAM, optimizePacks,
-  optimizeWithOffers, enforceMinPacks, packBeads, packCost, planAllSingles, planWithSet, kitOffer, PURCHASE_OFFERS, type PackCounts
+  buildPurchasePlans, compareSellers, estimateCostForRows, formatPurchaseText, groupSupplements, optimizePacks,
+  optimizeWithOffers, enforceMinPacks, planAllSingles, planWithSet, kitOffer, PURCHASE_OFFERS
 } from "../lib/purchase";
 import {
   blankSeller, builtinSeller, currentSeller, customSellers, duplicateSeller, freeShippingGap, listSellers, normalizeSeller, removeSeller,
@@ -13,46 +13,14 @@ import {
 const demand = fixture.demand as Counts;
 const need = fixture.need as Counts;
 
-// ---- 老算法的冻结副本（逐字抄自泛化之前的 purchase.ts），用来证明默认卖家数字不变 ----
-function legacyOptimize(x: number, code: string, price1200 = 1.26, options: { allow500?: boolean; tolerance?: number } = {}) {
-  const n = Math.max(0, Math.round(x));
-  if (n <= 0) return { cost: 0, beads: 0, packs: { p4000: 0, p1200: 0, p500: 0 } as PackCounts };
-  const allow500 = options.allow500 !== false;
-  const max4000 = isAM(code) ? Math.ceil(n / 4000) : 0;
-  const max1200 = Math.ceil(n / 1200);
-  const cands: Array<{ packs: PackCounts; cost: number; beads: number; count: number }> = [];
-  for (let a = 0; a <= max4000; a++) {
-    for (let b = 0; b <= max1200; b++) {
-      const rest = n - a * 4000 - b * 1200;
-      const c = rest > 0 ? (allow500 ? Math.ceil(rest / 500) : -1) : 0;
-      if (c < 0) continue;
-      const packs: PackCounts = { p4000: a, p1200: b, p500: c };
-      cands.push({ packs, cost: packCost(packs, price1200), beads: packBeads(packs), count: a + b + c });
-    }
-  }
-  const minCost = Math.min(...cands.map((c) => c.cost));
-  const tolerance = options.tolerance ?? Math.max(0.3, minCost * 0.03);
-  const pool = cands.filter((c) => c.cost <= minCost + tolerance + 1e-9);
-  pool.sort((p, q) => (p.beads - q.beads) || (p.count - q.count) || (p.cost - q.cost));
-  return pool[0];
-}
-function legacyEnforce(slots: Array<{ code: string; need: number; packs: PackCounts }>, price1200 = 1.26): PackCounts[] {
-  const out = slots.map((s) => ({ ...s.packs }));
-  const total = out.reduce((sum, p) => sum + p.p500, 0);
-  if (total === 0 || total >= 10) return out;
-  const without = out.map((p, i) => (p.p500 > 0 ? legacyOptimize(slots[i].need, slots[i].code, price1200, { allow500: false }).packs : p));
-  const costA = without.reduce((sum, p) => sum + packCost(p, price1200), 0);
-  const costB = out.reduce((sum, p) => sum + packCost(p, price1200), 0) + (10 - total) * 1;
-  if (costA <= costB + 1e-9) return without;
-  const target = out.findIndex((p) => p.p500 > 0);
-  out[target] = { ...out[target], p500: out[target].p500 + (10 - total) };
-  return out;
-}
+describe("default and custom seller pack catalogues", () => {
+  it("keeps the default seller to 1200- and 4000-bead packs", () => {
+    expect(builtinSeller().packs.map((pack) => pack.beads).sort((a, b) => a - b)).toEqual([1200, 4000]);
+  });
 
-describe("generalised optimiser keeps the default numbers", () => {
-  it("matches per-colour optimisation over a grid of needs, codes, prices and options", () => {
+  it("keeps 500-pack optimisation available only when an explicit custom seller offers it", () => {
     const needs = [1, 80, 399, 400, 500, 501, 999, 1000, 1199, 1200, 1201, 1500, 2399, 2400, 3000, 4000, 4001, 5000, 6500, 9999, 12000, 20001];
-    const flatSeller = {
+    const flatSeller: Seller = {
       id: "flat-ref",
       name: "参考单价",
       shipping: 0,
@@ -68,8 +36,8 @@ describe("generalised optimiser keeps the default numbers", () => {
         const s = { ...flatSeller, packs: flatSeller.packs.map((pk) => (pk.id === "p1200" ? { ...pk, price: p } : pk)) };
         for (const x of needs) {
           for (const opt of [{}, { allow500: false }, { tolerance: 0 }]) {
-            const got = optimizePacks(x, code, p, opt);
-            const flat = optimizePacks(x, code, p, { ...opt, seller: s });
+            const got = optimizePacks(x, code, p, { ...opt, seller: s });
+            const flat = optimizeWithOffers(x, code, s.packs, opt);
             expect(got.packs).toEqual(flat.packs);
             expect(got.cost).toBeCloseTo(flat.cost, 9);
             expect(got.beads).toBe(flat.beads);
@@ -79,18 +47,15 @@ describe("generalised optimiser keeps the default numbers", () => {
     }
   });
 
-  it("enforce500Min matches the legacy rule (including the top-up and drop branches)", () => {
-    const cases: Array<Array<[string, number]>> = [
-      [["P2", 400]], [["P2", 400], ["P3", 400]], [["P2", 400], ["P3", 1000], ["A1", 300]],
-      [["A1", 450], ["B2", 450], ["C3", 450], ["D4", 450], ["E5", 450], ["F6", 450], ["G7", 450], ["H8", 450], ["I9", 450], ["J1", 450], ["K2", 450]],
-      [["P2", 900], ["P3", 900]], [["P2", 1600], ["Q1", 100]]
-    ];
-    for (const p of [1.26, 1.5]) {
-      for (const rows of cases) {
-        const slots = rows.map(([code, n]) => ({ code, need: n, packs: legacyOptimize(n, code, p).packs }));
-        expect(enforce500Min(slots, p)).toEqual(legacyEnforce(slots, p));
-      }
-    }
+  it("applies a custom 500-pack minimum without adding that pack to the default seller", () => {
+    const seller: Seller = {
+      id: "custom-500", name: "自定义 500 颗店", shipping: 0, kits: [],
+      packs: [{ id: "p1200", beads: 1200, price: 1.26 }, { id: "p500", beads: 500, price: 1, minPacks: 10 }]
+    };
+    const slots = Array.from({ length: 9 }, (_, i) => ({ code: `P${i + 1}`, need: 400 }))
+      .map((slot) => ({ ...slot, lines: optimizeWithOffers(slot.need, slot.code, seller.packs).lines }));
+    const enforced = enforceMinPacks(slots, seller.packs);
+    expect(enforced.flat().filter((line) => line.id === "p500").reduce((sum, line) => sum + line.n, 0)).toBe(10);
   });
 
   it("default seller plans: uses tiered 4000-pack pricing and stays shipping-free", () => {
@@ -101,9 +66,9 @@ describe("generalised optimiser keeps the default numbers", () => {
     expect(plan.totalBeads).toBeGreaterThanOrEqual(Object.values(need).reduce((a, b) => a + b, 0));
   });
 
-  it("buildPurchasePlans for the built-in seller: 4 plans (221 kits + singles + app-current), kits priced as before", () => {
+  it("compares the built-in seller's 221 kits and current singles", () => {
     const plans = buildPurchasePlans(need, demand, 1.26, "balanced", builtinSeller());
-    expect(plans.map((p) => p.id).sort()).toEqual(["plan-all-singles", "plan-app-current", "plan-set221-185", "plan-set221-210"]);
+    expect(plans.map((p) => p.id).sort()).toEqual(["plan-all-singles", "plan-set221-185", "plan-set221-210"]);
     for (const offer of PURCHASE_OFFERS.filter((o) => o.kind === "set")) {
       const viaKit = plans.find((p) => p.setOffer?.id === offer.id)!;
       const direct = planWithSet(offer, need, demand, 1.26);

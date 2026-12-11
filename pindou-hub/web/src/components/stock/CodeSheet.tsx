@@ -9,7 +9,8 @@ import { parseFen, perThousandText, unitFromFen, yuanText } from "../../lib/pric
 import { colorStats } from "../../lib/colorStats";
 import { analyzeFastMovers, type FastMoverRow } from "../../lib/fastMovers";
 import { Sparkline } from "../insights/Sparkline";
-import { defaultSellerId, sellerNameMap, GONE_SELLER_LABEL } from "../../lib/sellers";
+import { currentSeller, defaultSellerId, listSellers, sellerNameMap, GONE_SELLER_LABEL } from "../../lib/sellers";
+import { availablePackSizes } from "../../lib/packRounding";
 import { SellerPick } from "./SellerPick";
 import { addTxns, deviceId } from "./actions";
 import "./stock.css";
@@ -40,6 +41,8 @@ export function CodeSheet({ code, onClose }: { code: string; onClose: () => void
   const [pickedSeller, setPickedSeller] = useState<string | null>(null);
   const sellerId = pickedSeller ?? defaultSeller;
   const sellerNames = useMemo(() => sellerNameMap(data.prefs), [data.prefs]);
+  const receiptSeller = useMemo(() => listSellers(data.prefs).find((s) => s.id === sellerId) ?? currentSeller(data.prefs), [data.prefs, sellerId]);
+  const receiptPackSizes = useMemo(() => availablePackSizes(code, receiptSeller), [code, receiptSeller]);
   const [min, setMin] = useState(data.prefs.minStock[code] !== undefined ? String(data.prefs.minStock[code]) : "");
 
   const quick = async (delta: number) => {
@@ -89,7 +92,7 @@ export function CodeSheet({ code, onClose }: { code: string; onClose: () => void
       </div>
 
       <div className="sk-quick" style={{ marginTop: 14 }}>
-        {[100, 500, 1000, -100].map((d) => (
+        {[100, 200, -100].map((d) => (
           <button
             key={d}
             type="button"
@@ -118,7 +121,7 @@ export function CodeSheet({ code, onClose }: { code: string; onClose: () => void
           <button type="submit" className="btn btn-primary" disabled={!(Number(buyQty) > 0)}>入库</button>
         </div>
         <div className="sk-packs" role="group" aria-label="按包装加数量">
-          {[500, 1200, 4000].map((n) => <button key={n} type="button" className="btn btn-sm" data-pack={n} onClick={() => setBuyQty(String(qtyNow + n))}>+{fmt(n)} 颗一包</button>)}
+          {receiptPackSizes.map((n) => <button key={n} type="button" className="btn btn-sm" data-pack={n} onClick={() => setBuyQty(String(qtyNow + n))}>+{fmt(n)} 颗一包</button>)}
           {qtyNow > 0 ? <button type="button" className="btn btn-ghost btn-sm" onClick={() => setBuyQty("")}>清空数量</button> : null}
         </div>
         {derived ? <p className="meta sk-derive" role="status" data-buy-derived>{derived}（每颗 ¥{(paidFen! / 100 / qtyNow).toPrecision(3)}），统计里按这个价格算。</p> : null}

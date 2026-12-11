@@ -1045,18 +1045,25 @@ try {
     await noHorizontalScroll("#/shopping with orders");
     return `count=${await evaluate(`document.querySelector('[data-orders-count]')?.innerText ?? ''`)} transit=${await evaluate(`!!document.querySelector('[data-transit-note]')`)}`;
   });
-  await step("customer-service order text: exact pack groups, fixed pack and clipboard on both purchase pages", async () => {
+  await step("customer-service order text: default 1200/4000 packs, valid 3-pack tier, fixed pack and clipboard on both purchase pages", async () => {
     await go("#/shopping");
     await waitFor(`document.querySelector('[data-cs-box]') && document.querySelectorAll('tr.shop-row').length >= 2`, 8000, "shopping customer-service text");
-    // 给两行设置不同的逐色规格，确保文案不是把所有色号折成一个估价包装。
-    const codes = await evaluate(`(() => [...document.querySelectorAll('tr.shop-row')].slice(0, 2).map((r) => r.querySelector('.code')?.textContent?.trim()).filter(Boolean))()`);
-    if (codes.length !== 2) throw new Error("need two shopping rows, got " + JSON.stringify(codes));
+    // 4000 颗装只可用于 A–M。选一行可售色号，另外选一行 1200 颗装，确保客服文案按行保留真实包装。
+    const codes = await evaluate(`(() => [...document.querySelectorAll('tr.shop-row')].map((r) => r.querySelector('.code')?.textContent?.trim()).filter(Boolean))()`);
+    const bigCode = codes.find((code) => /^[A-M]\d+$/.test(code));
+    const smallCode = codes.find((code) => code !== bigCode);
+    if (!bigCode || !smallCode) throw new Error("need an A-M row and another shopping row, got " + JSON.stringify(codes));
     // 同一规格内还可能有其它色号，不能假定待测色号恰好排在该组的开头。
     const packsInGroup = (text, beads, code) => {
       const prefix = `${beads}颗包装：`;
       const group = text.split("；").find((part) => part.startsWith(prefix));
       const entry = group?.slice(prefix.length).split("、").find((part) => part.startsWith(`${code}：`));
       return Number(entry?.match(/：(\d+)包$/)?.[1] ?? 0);
+    };
+    const totalPacksInGroup = (text, beads) => {
+      const prefix = `${beads}颗包装：`;
+      const group = text.split("；").find((part) => part.startsWith(prefix));
+      return [...(group?.matchAll(/：(\d+)包/g) ?? [])].reduce((sum, match) => sum + Number(match[1]), 0);
     };
     const setControl = async (selector, value) => {
       const ok = await evaluate(`(() => {
@@ -1067,55 +1074,81 @@ try {
       })()`);
       if (!ok) throw new Error("missing customer-service control " + selector);
     };
+    const shoppingTier = await evaluate(`(() => {
+      const card = document.querySelector('[data-bundle-panel] [data-tier-rec]') || document.querySelector('[data-bundle-panel] [data-tier-packs]');
+      const text = card?.innerText ?? '';
+      return { packs: card?.getAttribute('data-tier-packs') ?? '', total: /¥\\d+\\.\\d{2}/.test(text), unit: text.includes('/千颗'), surplus: /整包多买/.test(text) };
+    })()`);
+    if (!shoppingTier.total || !shoppingTier.unit || !shoppingTier.surplus) throw new Error("shopping recommendation card lacks price/unit/surplus: " + JSON.stringify(shoppingTier));
+    const shoppingInitialText = await evaluate(`document.querySelector('[data-cs-text]')?.value ?? ''`);
+    if (totalPacksInGroup(shoppingInitialText, 4000) !== Number(shoppingTier.packs)) {
+      throw new Error("shopping customer-service text omits recommended 4000-pack tier: " + JSON.stringify({ shoppingTier, shoppingInitialText }));
+    }
     await setControl('[data-shop-pack-mode]', 'auto');
-    // 包装规格的 onChange 会清空手动数量，必须先改规格再填购买数量。
-    await setControl(`[aria-label="${codes[0]} 包装规格"]`, 4000);
-    await setControl(`[aria-label="${codes[1]} 包装规格"]`, 1200);
-    await setControl(`[aria-label="${codes[0]} 建议购买"]`, 4000);
-    await setControl(`[aria-label="${codes[1]} 建议购买"]`, 1200);
+    const defaultPackOptions = await evaluate(`(() => [...document.querySelectorAll('[aria-label=${JSON.stringify(`${bigCode} 包装规格`)}] option')].map((o) => o.value).filter(Boolean))()`);
+    if (defaultPackOptions.includes('500') || defaultPackOptions.includes('1000') || !defaultPackOptions.includes('1200') || !defaultPackOptions.includes('4000')) {
+      throw new Error("default seller package dropdown should contain only 1200/4000: " + JSON.stringify(defaultPackOptions));
+    }
+    // 包装规格的 onChange 会清空手动数量，必须先改规格再填购买数量。3×4000 正好覆盖可购买的 3 色阶梯档。
+    await setControl(`[aria-label="${bigCode} 包装规格"]`, 4000);
+    await setControl(`[aria-label="${smallCode} 包装规格"]`, 1200);
+    await setControl(`[aria-label="${bigCode} 建议购买"]`, 12000);
+    await setControl(`[aria-label="${smallCode} 建议购买"]`, 1200);
     await sleep(500);
     const mixed = await evaluate(`document.querySelector('[data-cs-text]')?.value ?? ''`);
-    if (packsInGroup(mixed, 4000, codes[0]) !== 1 || packsInGroup(mixed, 1200, codes[1]) !== 1) {
-      throw new Error("per-colour pack groups missing: " + mixed);
+    if (packsInGroup(mixed, 4000, bigCode) !== 3 || packsInGroup(mixed, 1200, smallCode) !== 1) {
+      throw new Error("valid 3-pack tier or per-colour group missing: " + mixed);
     }
-    // 固定 1000 颗/包时，手动买 1300 颗应写成 2 包 1000 颗，且不能被卖家报价重算成 2 包 1200 颗。
-    await setControl(`[aria-label="${codes[0]} 包装规格"]`, '');
+    // 固定 1200 颗/包时，手动买 1300 颗应写成 2 包 1200 颗，并以 2400 颗登记在途。
+    await setControl(`[aria-label="${bigCode} 包装规格"]`, '');
     await setControl('[data-shop-pack-mode]', 'fixed');
     await waitFor(`document.querySelector('[data-shop-pack-mode]')?.value === 'fixed' && document.querySelector('[data-shop-pack-size]')`, 3000, "fixed pack control");
-    await setControl('[data-shop-pack-size]', 1000);
-    await setControl(`[aria-label="${codes[0]} 建议购买"]`, 1300);
+    await setControl('[data-shop-pack-size]', 1200);
+    await setControl(`[aria-label="${bigCode} 建议购买"]`, 1300);
     await sleep(500);
     const fixed = await evaluate(`document.querySelector('[data-cs-text]')?.value ?? ''`);
-    if (packsInGroup(fixed, 1000, codes[0]) !== 2 || packsInGroup(fixed, 1200, codes[0]) === 2) {
-      throw new Error("fixed 1000-pack text incorrect: " + fixed);
+    if (packsInGroup(fixed, 1200, bigCode) !== 2 || fixed.includes("1000颗包装")) {
+      throw new Error("fixed 1200-pack text incorrect: " + fixed);
     }
+    const expectedCost = (totalPacksInGroup(fixed, 1200) * 1.26).toFixed(2);
+    const displayedCost = await evaluate(`document.querySelector('[data-shop-quote] b')?.textContent`);
+    if (displayedCost !== `¥${expectedCost}`) throw new Error(`fixed-pack cost: expected ¥${expectedCost}, got ${displayedCost}`);
     await send("Browser.grantPermissions", { origin: new URL(url).origin, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
     await evaluate(`document.querySelector('[data-cs-copy]')?.click()`);
     await sleep(250);
     const copied = await evaluate(`navigator.clipboard.readText()`);
     if (copied !== fixed) throw new Error(`shopping clipboard differs from preview: ${JSON.stringify({ copied, fixed })}`);
     await shot("47b-customer-service-shopping");
-    // 顶部登记入口也必须按文案中的 2×1000=2000 颗写在途。取消它，避免影响后续冒烟步骤。
+    // 顶部登记入口也必须按文案中的 2×1200=2400 颗写在途。取消它，避免影响后续冒烟步骤。
     await evaluate(`document.querySelector('[data-shop-place-order]')?.click()`);
     await waitFor(`document.querySelector('[data-order-status="placed"]')`, 5000, "fixed-pack transit order");
     // 订单色号按排序展示，超过 12 色会折叠，展开这张刚登记的订单后再按色号读取。
     await evaluate(`document.querySelector('[data-order-status="placed"] .ord-chips-more[aria-expanded="false"]')?.click()`);
-    await waitFor(`document.querySelector('[data-order-status="placed"] [data-order-left-code="${codes[0]}"]')`, 5000, "fixed-pack transit item");
-    const transitQty = await evaluate(`document.querySelector('[data-order-status="placed"] [data-order-left-code="${codes[0]}"] .num')?.textContent?.replace(/[^\\d]/g, '') ?? ''`);
-    if (transitQty !== "2000") throw new Error(`fixed 1000-pack transit should be 2000, got ${transitQty}`);
+    await waitFor(`document.querySelector('[data-order-status="placed"] [data-order-left-code="${bigCode}"]')`, 5000, "fixed-pack transit item");
+    const transitQty = await evaluate(`document.querySelector('[data-order-status="placed"] [data-order-left-code="${bigCode}"] .num')?.textContent?.replace(/[^\\d]/g, '') ?? ''`);
+    if (transitQty !== "2400") throw new Error(`fixed 1200-pack transit should be 2400, got ${transitQty}`);
     await evaluate(`document.querySelector('[data-order-status="placed"] [data-order-cancel]')?.click()`);
     await waitFor(`!document.querySelector('[data-order-status="placed"]')`, 5000, "fixed-pack test order cancelled");
 
     await go("#/purchase");
-    await waitFor(`document.querySelector('[data-cs-box]')`, 8000, "purchase customer-service text");
+    await waitFor(`document.querySelector('[data-cs-box]') && document.querySelector('[data-bundle-panel]')`, 8000, "purchase customer-service text");
+    const purchaseTier = await evaluate(`(() => {
+      const card = document.querySelector('[data-bundle-panel] [role=radio][aria-checked=true]') || document.querySelector('[data-bundle-panel] [data-tier-rec]');
+      const text = card?.innerText ?? '';
+      return { packs: Number(card?.getAttribute('data-tier-packs') ?? -1), total: /¥\\d+\\.\\d{2}/.test(text), unit: text.includes('/千颗'), surplus: /整包多买/.test(text) };
+    })()`);
+    if (!purchaseTier.total || !purchaseTier.unit || !purchaseTier.surplus) throw new Error("purchase recommendation card lacks price/unit/surplus: " + JSON.stringify(purchaseTier));
     const purchaseText = await evaluate(`document.querySelector('[data-cs-text]')?.value ?? ''`);
     if (!/\d+颗包装：.+：\d+包/.test(purchaseText)) throw new Error("purchase text has no pack groups: " + purchaseText);
+    if (purchaseTier.packs > 0 && totalPacksInGroup(purchaseText, 4000) !== purchaseTier.packs) {
+      throw new Error("purchase customer-service text omits selected 4000-pack tier: " + JSON.stringify({ purchaseTier, purchaseText }));
+    }
     await evaluate(`document.querySelector('[data-cs-copy]')?.click()`);
     await sleep(250);
     const purchaseCopied = await evaluate(`navigator.clipboard.readText()`);
     if (purchaseCopied !== purchaseText) throw new Error("purchase clipboard differs from preview");
     await shot("47c-customer-service-purchase");
-    return `rows ${codes.join('/')} · fixed ${codes[0]} 2×1000 · shopping/purchase clipboard match`;
+    return `rows ${bigCode}/${smallCode} · 3×4000 tier · fixed ${bigCode} 2×1200 · recommendation cards and shopping/purchase clipboard match`;
   });
   await step("substitutes: small shortfall suggests a close stocked colour; accept removes it from the buy list, undo restores", async () => {
     await go("#/shopping");

@@ -220,7 +220,7 @@ export type DeviceSettings = {
 export const DEFAULT_PREFS: SharedPrefs = {
   id: "shared",
   lowStock: 200,
-  packSize: 1000,
+  packSize: 1200,
   lossRate: 0.05,
   kitId: "mard-221",
   minStock: {},

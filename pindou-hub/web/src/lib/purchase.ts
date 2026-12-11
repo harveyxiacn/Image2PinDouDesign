@@ -37,7 +37,7 @@ export type PurchaseOffer = {
   /** 单包颗数 */
   beads?: number;
   scope: "MARD" | "A-M" | "any";
-  /** 500 颗包满多少包可备注色号 */
+  /** 带最少包数限制的包装，满多少包可备注色号 */
   minPacks?: number;
   /** 元/颗 */
   perBead: number;
@@ -65,17 +65,15 @@ function singleOffer(id: string, name: string, price: number, beads: number, sco
   };
 }
 
-/** 2026-12 最新确认报价：默认 221 色套装 + 4000 颗四档阶梯套餐（同色多包算多色）+ 1200 颗 + 500 颗。 */
+/** 2026-12 最新确认报价：默认 221 色套装 + 4000 颗四档阶梯套餐（同色多包算多色）+ 1200 颗。 */
 export const PURCHASE_OFFERS: PurchaseOffer[] = [
   setOffer("set-221-185", "221 色套装（185 元）", 185, 221),
   setOffer("set-221-210", "221 色套装（210 元）", 210, 221),
-  singleOffer("single-4000-19", "4000 颗 19 色套餐（54.15 元）", 54.15, 4000 * 19, "A-M", "¥2.85/包（同色多包算多色），仅 A–M 色系；凑满 19 包最划算。"),
+  singleOffer("single-4000-19", "4000 颗 19 色套餐（54.15 元）", 54.15, 4000 * 19, "A-M", "¥2.85/包，四档中单包价最低。同色多包按包数计，仅限 A–M 色系。"),
   singleOffer("single-4000-14", "4000 颗 14 色套餐（41.33 元）", 41.33, 4000 * 14, "A-M", "约 ¥2.95/包（同色多包算多色），仅 A–M 色系。"),
   singleOffer("single-4000-9", "4000 颗 9 色套餐（28.98 元）", 28.98, 4000 * 9, "A-M", "¥3.22/包（同色多包算多色），仅 A–M 色系。"),
   singleOffer("single-4000-3", "4000 颗 3 色套餐（11.88 元）", 11.88, 4000 * 3, "A-M", "¥3.96/包（同色多包算多色），仅 A–M 色系。"),
-  singleOffer("single-1200-126", "单色补充包 1200 颗（1.26 元）", 1.26, 1200, "any", "1.26 元/包，任意色号。"),
-  singleOffer("single-1200-150", "单色补充包 1200 颗（1.5 元）", 1.5, 1200, "any", "1.5 元/包，任意色号；作为 1.26 的敏感性。"),
-  singleOffer("single-500-1", "单色补充包 500 颗（1 元）", 1, 500, "any", "1 元/包；满 10 包可备注色号。", 10)
+  singleOffer("single-1200-126", "单色补充包 1200 颗（1.26 元）", 1.26, 1200, "any", "1.26 元/包，任意色号。")
 ];
 
 export { isAM };
@@ -87,14 +85,14 @@ export type OptimizedPacks = {
   cost: number;
   beads: number;
   packs: PackCounts;
-  /** 各规格包数，键是 p4000/p1200/p500 */
+  /** 兼容旧记录的规格包数，键可能是 p4000/p1200/p500 */
   counts: Partial<Record<PackId, number>>;
   /** 任意规格的包数（从大到小）；买不了（没有可用的包）时为空 */
   lines: PackLine[];
 };
 
 export type OptimizeOptions = {
-  /** 是否允许 500 颗装；默认允许。500 颗装满 10 包才能备注色号，见 enforce500Min。（泛化后 = 是否允许带“最少包数”的包） */
+  /** 是否允许带“最少包数”的自定义包装（为兼容旧接口仍命名为 allow500）；默认卖家不含此类包装。 */
   allow500?: boolean;
   /** 在最低成本之上愿意多花的钱来换更少剩余；默认 max(¥0.30, 最低成本 × 3%)。传 0 = 纯最省钱。 */
   tolerance?: number;
@@ -216,7 +214,7 @@ export function optimizeWithOffers(x: number, code: string, offers: SellerPack[]
 }
 
 /**
- * 某个色号买至少 x 颗（允许超买）。默认按内置默认卖家的包规格（4000 仅 A–M / 1200 / 500），
+ * 某个色号买至少 x 颗（允许超买）。默认按内置默认卖家的包规格（4000 仅 A–M / 1200），
  * 也可以用 options.seller 指定别的卖家。
  */
 export function optimizePacks(x: number, code: string, price1200 = DEFAULT_PRICE_1200, options: OptimizeOptions = {}): OptimizedPacks {
@@ -251,7 +249,7 @@ export function enforceMinPacks(slots: LineSlot[], offers: SellerPack[]): PackLi
   return out;
 }
 
-/** 500 颗装规则（老接口，默认卖家）：整单 500 颗装总数必须 ≥ 10 包才能指定色号。 */
+/** 500 颗装规则的旧接口；新默认卖家不再提供 500 颗装，独立卖家请用 enforceMinPacks。 */
 export function enforce500Min(slots: Slot[], price1200 = DEFAULT_PRICE_1200): PackCounts[] {
   const offers = legacyOffers(price1200);
   const fixed = enforceMinPacks(slots.map((s) => ({ code: s.code, need: s.need, lines: linesOfCounts(s.packs, offers) })), offers);
@@ -435,12 +433,12 @@ type BuiltItems = {
 };
 
 /**
- * 逐色最优化后，再按计划层的“最少包数”规则（如 500 颗装满 10 包）或“阶梯套餐”规则整体优化。
+ * 逐色最优化后，再按计划层的“最少包数”规则（如自定义 500 颗装满 10 包）或“阶梯套餐”规则整体优化。
  * 当卖家存在带 tiers 的包（如内置默认卖家的 4000 颗 3/9/14/19 色阶梯套餐）时，
  * 直接使用跨色精确 DP（已内置起购包数与包邮门槛联合寻优）求出最低整单到手成本，并把 4000 颗按该档位均价分摊到每行 PackLine。
  */
 function buildItems(specs: ItemSpec[], demand: Counts, seller: Seller): BuiltItems {
-  // 备选路径 1：不含阶梯包的普通小包路径（如允许 500 颗满 10 包时可能比全买 1200 颗更便宜）
+  // 备选路径 1：不含阶梯包的普通小包路径（自定义卖家的 500 颗满 10 包等规则也在此处理）
   const nonTierPacks = seller.packs.filter((p) => !(p.tiers && p.tiers.length > 0));
   const plainOfferList = nonTierPacks.length ? nonTierPacks : seller.packs;
   const plainSlots = specs.map((spec) => {
@@ -742,20 +740,19 @@ export function recommendationReason(plans: PurchasePlan[], prefer: PurchasePref
   }
   const extra = pick.totalCost - cheapest.totalCost;
   const saved = cheapest.wasteBeads - pick.wasteBeads;
-  return `${prefer === "leastWaste" ? "剩余最少：" : ""}比最省钱方案${extra > 0.005 ? `贵 ${formatMoney(extra)}` : "价格相当"}，少剩 ${saved.toLocaleString("zh-CN")} 颗用不上的豆子。`;
+  return `${prefer === "leastWaste" ? "剩余最少：" : ""}比最省钱方案${extra > 0.005 ? `贵 ${formatMoney(extra)}` : "价格相当"}，少剩 ${saved.toLocaleString("zh-CN")} 颗。`;
 }
 
 /**
  * 方案列表，按总价（含运费）从低到高，并标出 推荐 / 最省钱 / 最少浪费。
- * 默认卖家 = 6 个方案（4 个套装 + 全单色 + 按当前清单）。seller 不传就用当前选中的卖家（读本机偏好），
+ * 对比当前卖家在售的套装与补充包。seller 不传就用当前选中的卖家（读本机偏好），
  * 所以 Shopping 等老调用点不用改；选中内置默认卖家时 price1200 仍然是 1200 颗装的单价。
  */
 export function buildPurchasePlans(need: Counts, demand: Counts = need, price1200 = DEFAULT_PRICE_1200, prefer: PurchasePrefer = "balanced", seller?: Seller): PurchasePlan[] {
   const sel = withPrice1200(seller ?? activeSeller(), price1200);
   const plans = [
     ...sel.kits.map((kit) => planWithSet(kitOffer(kit), need, demand, price1200, sel)),
-    planAllSingles(need, demand, price1200, sel),
-    planAppCurrent(need, demand, price1200, sel)
+    planAllSingles(need, demand, price1200, sel)
   ];
   const doable = plans.filter((p) => !p.unfulfilled?.length);
   const pool = doable.length ? doable : plans;
@@ -806,7 +803,7 @@ export type SupplementRow = {
 };
 
 export type SupplementGroup = {
-  /** 规格 id：默认卖家是 p4000 / p1200 / p500，其他卖家是各自的包 id */
+  /** 规格 id：默认卖家是 p4000 / p1200；其他卖家是各自的包 id */
   size: string;
   beadsPerPack: number;
   packs: number;
@@ -818,7 +815,7 @@ export type SupplementGroup = {
 
 const SIZE_ORDER: PackId[] = ["p4000", "p1200", "p500"];
 
-/** 把方案的补充包按规格分组（4000 → 1200 → 500），组内按色号排序。 */
+/** 把方案的补充包按规格分组（4000 → 1200 → 500；后者仅可来自自定义卖家），组内按色号排序。 */
 function groupFromLines(plan: Pick<PurchasePlan, "items">): SupplementGroup[] {
   const sizes = new Map<string, PackLine>();
   for (const item of plan.items) for (const l of item.lines ?? []) if (l.n > 0 && !sizes.has(l.id)) sizes.set(l.id, l);
@@ -891,7 +888,7 @@ export function applyPlanToEdits(plan: PurchasePlan): Record<string, number> {
 }
 
 /**
- * 当前清单（每色数量）按真实报价履行的成本估算（同样遵守“最少包数”规则，如 500 颗装满 10 包）。
+ * 当前清单（每色数量）按真实报价履行的成本估算（同样遵守自定义卖家的最少包数规则）。
  * 不含运费（cost 是商品金额）；seller 不传就用当前选中的卖家，选中默认卖家时 price1200 是 1200 颗装单价。
  */
 export type RowCostEstimate = { cost: number; beads: number; lines: PackLine[] };
@@ -913,7 +910,7 @@ export function estimateCostForRows(
   const valid = rows.filter((row) => row.qty > 0);
   if (!valid.length) return { cost: 0, beads: 0, packs: { p4000: 0, p1200: 0, p500: 0 }, lines: [], byCode: {} };
 
-  // 先算不含阶梯包的普通路径（含 500 颗满 10 包），作为比较基线与回退
+  // 先算不含阶梯包的普通路径（含自定义规格的最少包数规则），作为比较基线与回退
   const nonTierPacks = sel.packs.filter((p) => !(p.tiers && p.tiers.length > 0));
   const plainOfferList = nonTierPacks.length ? nonTierPacks : sel.packs;
   const plainSlots = valid.map((row) => ({ code: row.code, need: row.qty, lines: optimizeWithOffers(row.qty, row.code, plainOfferList).lines }));

@@ -228,8 +228,7 @@ export function builtinSeller(price1200: number = BASE_PRICE_1200): Seller {
         stackable: true,
         tiers: DEFAULT_4000_TIERS.map((t) => ({ ...t }))
       },
-      { id: "p1200", beads: 1200, price: price1200 },
-      { id: "p500", beads: 500, price: 1, minPacks: 10 }
+      { id: "p1200", beads: 1200, price: price1200 }
     ],
     kits: [
       { id: "set-221-185", colors: 221, price: 185 },
