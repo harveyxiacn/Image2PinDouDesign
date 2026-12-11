@@ -13,7 +13,16 @@ import {
 } from "../lib/sellers";
 import { formatBundleSellerText, optimizeTierBundle, type BundleColorInput } from "../lib/bundleOptimizer";
 import { applyPlanToEdits, estimateCostForRows, formatPurchaseText, planAllSingles, planFromBundleOption, planWithSet, PURCHASE_OFFERS } from "../lib/purchase";
-import { buildCompleteCopyText, buildScopeTierBundle, reconcileAppliedAfterReceipt } from "../lib/shoppingExport";
+import {
+  buildCompleteCopyText,
+  buildScopeTierBundle,
+  customerServiceRowsFromBundle,
+  customerServiceRowsFromPlan,
+  formatCustomerServiceText,
+  orderItemsFromCustomerServiceRows,
+  reconcileAppliedAfterReceipt,
+  withCustomerServicePackSize
+} from "../lib/shoppingExport";
 import { VISIBLE_PALETTE_KITS, selectablePaletteKits, kitCodes } from "../lib/palette";
 
 const NOW = Date.UTC(2026, 11, 11, 8, 0, 0);
@@ -1225,5 +1234,156 @@ describe("round-4 independent review regression counterexamples", () => {
     expect(rDiff.orders).toHaveLength(2);
     expect(rDiff.orders.find((o) => o.id === r1.order?.id)?.sellerId).toBe("seller-a");
     expect(rDiff.order?.sellerId).toBe("seller-b");
+  });
+});
+
+describe("customer service one-line order text module", () => {
+  it("formats 4000-bead and 1200-bead packs into a single copyable line sorted by pack size and code", () => {
+    const res = formatCustomerServiceText([
+      { code: "H7", qty: 4000, lines: [{ beads: 4000, n: 1 }] },
+      { code: "A1", qty: 9200, lines: [{ beads: 4000, n: 2 }, { beads: 1200, n: 1 }] },
+      { code: "C3", qty: 1200, lines: [{ beads: 1200, n: 1 }] },
+      { code: "B19", qty: 2400, lines: [{ beads: 1200, n: 2 }] }
+    ]);
+    expect(res.text).toBe("4000颗包装：A1：2包、H7：1包；1200颗包装：A1：1包、B19：2包、C3：1包");
+    expect(res.totalPacks).toBe(7);
+    expect(res.totalColors).toBe(4);
+    expect(res.groups.map((g) => [g.beads, g.totalPacks])).toEqual([
+      [4000, 3],
+      [1200, 4]
+    ]);
+  });
+
+  it("keeps fixed and per-colour pack overrides aligned with the shopping-list quantity and transit order", () => {
+    // 缺 1300 颗、固定 1000 颗包装时，清单已向上取整到 2000；
+    // 估价器即便给出 2×1200，也不能改写客服文案或在途数量。
+    const fixed = withCustomerServicePackSize(
+      { code: "A1", qty: 2000, lines: [{ beads: 1200, n: 2 }] },
+      1000
+    );
+    expect(formatCustomerServiceText([fixed]).text).toBe("1000颗包装：A1：2包");
+    expect(orderItemsFromCustomerServiceRows([fixed])).toEqual([{ code: "A1", qty: 2000 }]);
+
+    // 自动搭配下的逐色 500 颗覆盖同样按覆盖规格生成，而不是回退卖家 1200 颗补充包。
+    const perColour = withCustomerServicePackSize(
+      { code: "P1", qty: 1500, lines: [{ beads: 1200, n: 2 }] },
+      500
+    );
+    expect(formatCustomerServiceText([perColour]).text).toBe("500颗包装：P1：3包");
+    expect(orderItemsFromCustomerServiceRows([perColour])).toEqual([{ code: "P1", qty: 1500 }]);
+  });
+
+  it("extracts customer-service rows accurately from tier bundles (including 500-pack smallLines)", () => {
+    const seller = builtinSeller();
+    const need: Counts = {
+      A1: 3000,
+      ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`P${i + 1}`, 400]))
+    };
+    const res = optimizeTierBundle(
+      Object.entries(need).map(([code, qty]) => ({ code, requiredNeed: qty, afterPlan: -qty, monthlyUse: 0 })),
+      seller,
+      { thinRates: true }
+    );
+    const cs = formatCustomerServiceText(customerServiceRowsFromBundle(res.cheapest!));
+    expect(cs.text).toContain("1200颗包装：A1：2包");
+    expect(cs.text).toContain("500颗包装：A1：2包、P1：1包");
+    expect(cs.groups.find((g) => g.beads === 500)?.totalPacks).toBe(10);
+  });
+
+  it("handles set plans without duplicating set-covered colours and preserves fallback unfulfilled items", () => {
+    const offer221 = PURCHASE_OFFERS.find((o) => o.id === "set-221-185")!;
+    const plan = planWithSet(offer221, { A1: 500, P1: 500 }, { A1: 500, P1: 500 }, 1.26, builtinSeller());
+    const cs = formatCustomerServiceText(customerServiceRowsFromPlan(plan), { setOfferName: plan.setOffer?.name });
+    expect(cs.text).toBe("221 色套装（185 元）：1套；1200颗包装：P1：1包");
+
+    const withFallback = formatCustomerServiceText([
+      { code: "A1", qty: 1200, lines: [{ beads: 1200, n: 1 }] },
+      { code: "P1", qty: 1000, lines: [] }
+    ]);
+    expect(withFallback.text).toBe("1200颗包装：A1：1包；其他规格：P1：1000颗");
+    expect(withFallback.fallbackEntries).toEqual([{ code: "P1", qty: 1000 }]);
+
+    expect(formatCustomerServiceText([]).text).toBe("");
+  });
+
+  it("keeps the exact set offer name and lists an uncovered remainder for a set-covered colour", () => {
+    const offer221 = PURCHASE_OFFERS.find((o) => o.id === "set-221-210")!;
+    const noSinglesSeller = { id: "kit-only", name: "仅套装店", shipping: 0, kits: [], packs: [] };
+    const plan = planWithSet(offer221, { A1: 1500 }, { A1: 1500 }, 1.26, noSinglesSeller);
+    const cs = formatCustomerServiceText(customerServiceRowsFromPlan(plan), { setOfferName: plan.setOffer?.name });
+    expect(cs.text).toBe("221 色套装（210 元）：1套；其他规格：A1：300颗");
+    expect(plan.unfulfilled).toContain("A1");
+    expect(orderItemsFromCustomerServiceRows(customerServiceRowsFromPlan(plan))).toEqual([{ code: "A1", qty: 1500 }]);
+  });
+
+  it("uses an explicit by-bead label for net-demand orders", () => {
+    const cs = formatCustomerServiceText([{ code: "A1", qty: 1300, lines: [] }], { fallbackLabel: "按颗数" });
+    expect(cs.text).toBe("按颗数：A1：1300颗");
+    expect(orderItemsFromCustomerServiceRows([{ code: "A1", qty: 1300, lines: [] }])).toEqual([{ code: "A1", qty: 1300 }]);
+  });
+
+  it("preserves unfulfilled colours from real plans & bundles and converts manual odd qty to packed order qty", () => {
+    const amOnlySeller = {
+      id: "am-only-cs",
+      name: "仅AM店",
+      shipping: 0,
+      kits: [],
+      packs: [
+        { id: "p4000", beads: 4000, price: 3.96, scope: "A-M" as const, tiers: [...DEFAULT_4000_TIERS] },
+        { id: "p1200", beads: 1200, price: 1.26, scope: "A-M" as const }
+      ]
+    };
+    const need: Counts = { A1: 1200, P1: 600 };
+    const plan = planAllSingles(need, need, 1.26, amOnlySeller);
+    const csPlan = formatCustomerServiceText(customerServiceRowsFromPlan(plan));
+    expect(csPlan.text).toBe("1200颗包装：A1：1包；其他规格：P1：600颗");
+
+    const bundle = optimizeTierBundle(
+      [
+        { code: "A1", requiredNeed: 1200, afterPlan: -1200, monthlyUse: 0 },
+        { code: "P1", requiredNeed: 600, afterPlan: -600, monthlyUse: 0 }
+      ],
+      amOnlySeller,
+      { thinRates: true }
+    );
+    const csBundle = formatCustomerServiceText(customerServiceRowsFromBundle(bundle.cheapest!, bundle.unfulfilled, need));
+    expect(csBundle.text).toBe("1200颗包装：A1：1包；其他规格：P1：600颗");
+
+    // 全部无法履约时普通方案仍保留兜底文案，不消失
+    const allUnfulfilled = planAllSingles({ P1: 600 }, { P1: 600 }, 1.26, amOnlySeller);
+    expect(formatCustomerServiceText(customerServiceRowsFromPlan(allUnfulfilled)).text).toBe("其他规格：P1：600颗");
+
+    // 手输 1300 颗但实际发给客服 2×1200 颗包装：快捷记在途按 2400 颗登记，不少记 1100 颗；
+    // 且页面顶部与复制提示共用同一份 orderItems，连续触发两次登记自动去重不产生重复在途
+    const orderItems = orderItemsFromCustomerServiceRows([
+      { code: "A1", qty: 1300, lines: [{ beads: 1200, n: 2 }] },
+      { code: "P1", qty: 600, lines: [] }
+    ]);
+    expect(orderItems).toEqual([
+      { code: "A1", qty: 2400 },
+      { code: "P1", qty: 600 }
+    ]);
+    const first = recordOrder([], { items: orderItems, cost: 2.52, sellerId: "default", now: NOW });
+    const second = recordOrder(first.orders, { items: orderItems, cost: 2.52, sellerId: "default", now: NOW + 10_000 });
+    expect(second.refreshed).toBe(true);
+    expect(second.orders).toHaveLength(1);
+    expect(second.orders[0].items.find((i) => i.code === "A1")?.qty).toBe(2400);
+
+    // 退出凑档后直接从当前需求和卖家生成逐色回退方案：即使卖家有 265 套装且 buildPurchasePlans 滤掉了逐色方案，
+    // 仍输出逐色文案并完整保留 P1 兜底，不误回退成“265 色套装：1套”
+    const amWithKitSeller = {
+      ...amOnlySeller,
+      id: "am-only-with-kit",
+      kits: [{ id: "k265", colors: 265, price: 240 }]
+    };
+    const need15: Counts = {
+      P1: 600,
+      ...Object.fromEntries(Array.from({ length: 14 }, (_, i) => [`A${i + 1}`, 4000]))
+    };
+    const singlesFallback = planAllSingles(need15, need15, 1.26, amWithKitSeller);
+    const csFallback = formatCustomerServiceText(customerServiceRowsFromPlan(singlesFallback));
+    expect(csFallback.text).toContain("1200颗包装：A1：4包");
+    expect(csFallback.text).toContain("其他规格：P1：600颗");
+    expect(csFallback.text).not.toContain("套装");
   });
 });

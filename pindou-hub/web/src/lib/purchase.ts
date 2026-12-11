@@ -383,7 +383,7 @@ function finishPlan(base: {
   const { seller, exactSinglesCost: _ex, ...rest } = base;
   const goodsCost = Math.round((base.setPrice + singlesCost) * 100) / 100;
   const shipping = seller ? shippingFor(seller, goodsCost) : 0;
-  const unfulfilled = base.items.filter((item) => !item.setCovered && item.remaining > 0 && !(item.lines?.length)).map((item) => item.code);
+  const unfulfilled = base.items.filter((item) => item.singlesBeads < item.remaining).map((item) => item.code);
   return {
     ...rest,
     singlesCost,
@@ -451,7 +451,7 @@ function buildItems(specs: ItemSpec[], demand: Counts, seller: Seller): BuiltIte
   const plainItems = specs.map((spec, i) => itemFromLines(spec.code, spec.need, demand, spec.setBeads, spec.covered, plainFixed[i], spec.appQty));
   const plainGoods = Math.round(plainItems.reduce((s, it) => s + it.singlesCost, 0) * 100) / 100;
   const plainDelivered = plainGoods + shippingFor(seller, plainGoods);
-  const plainUnfulfilled = plainItems.some((it) => !it.setCovered && it.remaining > 0 && !(it.lines?.length));
+  const plainUnfulfilled = plainItems.some((it) => it.singlesBeads < it.remaining);
 
   const tierPack = findTierPack(seller);
   const smallPack = tierPack ? findSmallPack(seller, tierPack.id) : undefined;

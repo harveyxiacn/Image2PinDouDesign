@@ -8,17 +8,18 @@ import { PRICE_1200_CHOICES, normalizePrice1200, price1200Of } from "../lib/fore
 import { demandByCode, isActive, needAfterStock, stockByCode, withLoss as applyLoss } from "../lib/inventory";
 import { analyzeFastMovers } from "../lib/fastMovers";
 import { formatBundleSellerText } from "../lib/bundleOptimizer";
-import { buildScopeTierBundle } from "../lib/shoppingExport";
+import { buildScopeTierBundle, customerServiceRowsFromBundle, customerServiceRowsFromPlan, formatCustomerServiceText } from "../lib/shoppingExport";
 import { subtractTransit } from "../lib/orders";
 import { totalOf } from "../lib/model";
 import { SellerSheet, sellerSummary, saveSellerPatch } from "../components/sellers/SellerSheet";
 import { BundleTierPanel } from "../components/shopping/BundleTierPanel";
+import { CustomerServiceBox } from "../components/shopping/CustomerServiceBox";
 import { currentSeller, listSellers, selectSeller } from "../lib/sellers";
 import { cancelOne, recordPlacedOrderDetail, useTransit } from "../components/orders/store";
 import { TransitNote } from "../components/orders/TransitNote";
 import {
   PURCHASE_OFFERS, PURCHASE_PREFER_LABEL, applyPlanToEdits, buildPurchasePlans, compareSellers, formatMoney, formatPlanPacks, formatPurchaseText, groupSupplements,
-  kitOffer, leftoverBreakdown, narrowedCodes, parsePrefer, planFromBundleOption, recommendationReason, tagPlans, type PurchaseOffer, type PurchasePlan, type PurchasePrefer
+  kitOffer, leftoverBreakdown, narrowedCodes, parsePrefer, planAllSingles, planFromBundleOption, recommendationReason, tagPlans, type PurchaseOffer, type PurchasePlan, type PurchasePrefer
 } from "../lib/purchase";
 import "./Purchase.css";
 
@@ -176,9 +177,8 @@ export default function Purchase() {
   const transitCovered = useMemo(() => (transitTotal ? subtractTransit(needAfterStock(demand, inventoryReady ? stock : {}, lossRate), transit).coveredTotal : 0), [transitTotal, transit, demand, inventoryReady, stock, lossRate]);
 
   const activeTier = useMemo(() => {
-    if (!tierBundle.enabled) return null;
+    if (!tierBundle.enabled || pickedTier === null) return null;
     if (pickedTier === "auto") return tierBundle.recommended;
-    if (pickedTier === null) return tierBundle.cheapest;
     return tierBundle.options.find((o) => o.packs4000 === pickedTier) ?? tierBundle.recommended;
   }, [tierBundle, pickedTier]);
 
@@ -241,6 +241,25 @@ export default function Purchase() {
   }, [seller]);
   const shoppingHref = (id: string) =>
     `#/shopping?plan=${encodeURIComponent(id)}${onlyVerified ? "&verified=1" : ""}${!includeLow ? "&low=0" : ""}${bundleHorizon !== 3 ? `&h=${bundleHorizon}` : ""}${seller.builtin && price1200 !== 1.26 ? `&p1200=${price1200}` : ""}`;
+  const csFallbackPlan = useMemo(() => {
+    if (!tierBundle.enabled || pickedTier !== null) return recommended;
+    // 其他方案能配齐时，列表可能滤掉有缺货色的单买方案。此时按原需求补回单买明细。
+    return plans.find((plan) => plan.id === "plan-all-singles") ?? planAllSingles(planNeed, demand, price1200, seller);
+  }, [tierBundle.enabled, pickedTier, recommended, plans, planNeed, demand, price1200, seller]);
+  const csSummary = useMemo(() => {
+    if (activeTier) {
+      return formatCustomerServiceText(customerServiceRowsFromBundle(activeTier, tierBundle.unfulfilled, planNeed));
+    }
+    if (csFallbackPlan) {
+      return formatCustomerServiceText(customerServiceRowsFromPlan(csFallbackPlan), {
+        setOfferName: csFallbackPlan.setOffer?.name
+      });
+    }
+    return formatCustomerServiceText([]);
+  }, [tierBundle.unfulfilled, activeTier, planNeed, csFallbackPlan]);
+  const csSubtitle = activeTier
+    ? (activeTier.packs4000 > 0 ? activeTier.tierLabel : "单色补充包")
+    : csFallbackPlan?.name;
 
   if (!active.length) {
     return (
@@ -379,6 +398,10 @@ export default function Purchase() {
                 </>
               )}
             />
+          ) : null}
+
+          {csSummary.text ? (
+            <CustomerServiceBox summary={csSummary} subtitle={csSubtitle} />
           ) : null}
 
           {quotes.length > 1 ? (

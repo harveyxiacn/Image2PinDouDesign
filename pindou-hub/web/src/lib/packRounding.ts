@@ -53,6 +53,6 @@ export function packCountOfRow(row: { code: string; buy: number; packLines?: Pac
 }
 
 /** “4000 颗 ×1 + 1200 颗 ×1”；没有包返回空串。 */
-export function packLinesText(lines: PackLine[] | undefined): string {
+export function packLinesText(lines: ReadonlyArray<Pick<PackLine, "n" | "beads">> | undefined): string {
   return [...(lines ?? [])].filter((l) => l.n > 0).sort((a, b) => b.beads - a.beads).map((l) => `${l.beads} 颗 ×${l.n}`).join(" + ");
 }

@@ -19,17 +19,26 @@ import { FastMoversBar } from "../components/stock/FastMoversBar";
 import { normalizePrice1200, price1200Of } from "../lib/forecast";
 import { analyzeFastMovers } from "../lib/fastMovers";
 import { optimizeTierBundle, type BundleAllocationItem } from "../lib/bundleOptimizer";
-import { buildCompleteCopyText, buildScopeTierBundle, reconcileAppliedAfterReceipt } from "../lib/shoppingExport";
+import {
+  buildCompleteCopyText,
+  buildScopeTierBundle,
+  customerServiceRowsFromPlan,
+  formatCustomerServiceText,
+  orderItemsFromCustomerServiceRows,
+  reconcileAppliedAfterReceipt,
+  withCustomerServicePackSize
+} from "../lib/shoppingExport";
 import { PriceNote } from "../components/stock/PriceNote";
 import { allocatePrices, parseFen } from "../lib/pricing";
 import { copyText, downloadText } from "../components/stock/download";
 import {
-  applyPlanToEdits, buildPurchasePlans, estimateCostForRows, formatMoney, formatPackLines, formatPacks, formatPlanPacks, linesCount, mergePackLines, optimizePacks,
+  applyPlanToEdits, buildPurchasePlans, estimateCostForRows, formatMoney, formatPackLines, formatPacks, formatPlanPacks, mergePackLines, optimizePacks,
   planFromBundleOption, planPackLines, shipNote, type PackLine, type PurchasePlan, type PurchasePlanItem
 } from "../lib/purchase";
 import { packCountOfRow, packLinesText, packSizeFor } from "../lib/packRounding";
 import { SubstitutePanel } from "../components/shopping/SubstitutePanel";
 import { BundleTierPanel } from "../components/shopping/BundleTierPanel";
+import { CustomerServiceBox } from "../components/shopping/CustomerServiceBox";
 import { loadAccepted, planSubstitutes, saveAccepted, validAccepted, type SubstituteSuggestion } from "../lib/substitute";
 import "./Shopping.css";
 
@@ -99,6 +108,7 @@ export default function Shopping() {
   const [receive, setReceive] = useState(false);
   const [openRows, setOpenRows] = useState<Set<string>>(new Set());
   const [kept, setKept] = useState(0);
+  const placingOrder = useRef(false);
   const prefsRef = useRef(data.prefs);
   prefsRef.current = data.prefs;
   // 在途订单：从缺口里扣掉“已在路上”的，避免重复买；开关只影响这台设备的显示
@@ -277,13 +287,9 @@ export default function Shopping() {
   const acceptAllSubs = () => setSub({ ...accepted, ...Object.fromEntries(subPlan.suggestions.map((s) => [s.code, s.to])) });
   const undoSub = (code: string) => { const next = { ...accepted }; delete next[code]; setSub(next); };
   const items = liveRows.map((r) => ({ code: r.code, qty: qtyOf(r.code, r.buy) })).filter((r) => r.qty > 0);
-  const total = items.reduce((a, r) => a + r.qty, 0);
   const net = totalOf(demand);
   const withLoss = totalOf(need);
   const colorCount = Object.keys(demand).filter((code) => (demand[code] ?? 0) > 0).length;
-  const shortfallTotal = liveRows.filter((r) => r.reason !== "low").reduce((sum, r) => sum + qtyOf(r.code, r.buy), 0);
-  // 整包多出 = 每个缺货行实际买的 − 真正的缺口（已扣库存）
-  const surplus = liveRows.filter((r) => r.reason !== "low").reduce((sum, r) => sum + Math.max(0, qtyOf(r.code, r.buy) - r.shortfall), 0);
   // 应用方案后，套装价不能按“每色单买”重算；只有用户改过数量才回退到逐色报价。
   const planItems = applied?.items.filter((item) => item.totalBeads > 0) ?? [];
   const planUnchanged = !!applied && (!applied.sellerId || applied.sellerId === seller.id) && planItems.every((item) => (edits[item.code] ?? 0) === item.totalBeads);
@@ -353,7 +359,45 @@ export default function Shopping() {
     return optimizePacks(qty, code, p1200, { seller });
   };
   // 当前卖家没有可用的包、又不在方案里的色号：成本算不出来，要提醒，不能当 ¥0
-  const unfulfilled = items.filter((it) => !planCodes.has(it.code) || !planUnchanged).filter((it) => !rowCost(it.code, it.qty).lines.length).map((it) => it.code);
+  const unfulfilled = mode === "net"
+    ? []
+    : items.filter((it) => !planCodes.has(it.code) || !planUnchanged).filter((it) => !rowCost(it.code, it.qty).lines.length).map((it) => it.code);
+  const rowByCode = new Map(liveRows.map((row) => [row.code, row] as const));
+  // 发给客服的一句话下单文案：严格与表格当前展示的实际下单规格同源。
+  // 固定规格和逐色覆盖已在清单数量中向上取整，不能再拿卖家报价包装重算。
+  const customerServiceRowForItem = (it: { code: string; qty: number }) => {
+    const row = { ...it, lines: [] };
+    if (mode === "net") return row;
+    if (packMode === "fixed" || packSizes[it.code] != null) return withCustomerServicePackSize(row, packOf(it.code));
+    const lines = rowCost(it.code, it.qty).lines;
+    // 卖家无适用规格时按手填数量或真实缺口询价。
+    const qty = lines.length ? it.qty : edits[it.code] ?? rowByCode.get(it.code)?.effectiveNeed ?? it.qty;
+    return { code: it.code, qty, lines };
+  };
+  // 已应用方案直接复用采购方案页的逐色转换，套装余缺和在途数量在两页同源。
+  const csRows = planUnchanged && applied
+    ? [
+        ...customerServiceRowsFromPlan(applied),
+        ...items.filter((it) => !planItemByCode.has(it.code)).map(customerServiceRowForItem)
+      ]
+    : items.map(customerServiceRowForItem);
+  const csSummary = formatCustomerServiceText(csRows, {
+    setOfferName: planUnchanged && applied?.setOffer ? applied.setOffer.name : undefined,
+    fallbackLabel: mode === "net" ? "按颗数" : undefined
+  });
+  // 客服文案和两个在途入口共用这份实际下单明细。套装内色号保留套装+补充包总颗数。
+  const orderItems = orderItemsFromCustomerServiceRows(csRows);
+  const total = orderItems.reduce((sum, item) => sum + item.qty, 0);
+  const orderQty = new Map(orderItems.map((item) => [item.code, item.qty]));
+  const shortfallRows = liveRows.filter((row) => row.reason !== "low");
+  const shortfallTotal = shortfallRows.reduce((sum, row) => sum + (orderQty.get(row.code) ?? 0), 0);
+  const surplus = shortfallRows.reduce((sum, row) => sum + Math.max(0, (orderQty.get(row.code) ?? 0) - row.shortfall), 0);
+  const actualLinesByCode = new Map(csRows.map((row) => [row.code, row.lines] as const));
+  const csSubtitle = planUnchanged && applied
+    ? applied.name
+    : activeBundle && activeBundle.packs4000 > 0
+      ? activeBundle.tierLabel
+      : undefined;
   const subPending = subPlan.suggestions.filter((s) => !s.locked);
   const subSummary = (() => {
     const done = subPlan.suggestions.length - subPending.length;
@@ -505,14 +549,15 @@ export default function Shopping() {
     if (next.clearedPlan) setPlanCleared(true);
   };
   const placeOrder = async () => {
-    if (!items.length) return;
+    if (!orderItems.length || placingOrder.current) return;
+    placingOrder.current = true;
     const prevApplied = applied;
     const prevEdits = edits;
     const prevPlanCleared = planCleared;
     try {
-      const { id, refreshed } = await recordPlacedOrderDetail({ items, planId: applied?.id, cost: grand, seller: seller.builtin ? undefined : seller.name, sellerId: seller.id });
+      const { id, refreshed } = await recordPlacedOrderDetail({ items: orderItems, planId: applied?.id, cost: grand, seller: seller.builtin ? undefined : seller.name, sellerId: seller.id });
       if (id && (prevApplied || Object.keys(prevEdits).length)) {
-        const next = reconcileAppliedAfterReceipt(prevApplied, prevEdits, items);
+        const next = reconcileAppliedAfterReceipt(prevApplied, prevEdits, orderItems);
         setEdits(next.edits);
         setApplied(next.applied);
         if (next.clearedPlan) setPlanCleared(true);
@@ -536,14 +581,16 @@ export default function Shopping() {
         });
       }
     } catch { toast("记为在途订单失败，请重试"); }
+    finally { placingOrder.current = false; }
   };
   const copy = async () => {
     const text = buildCompleteCopyText({
-      items,
+      // 固定规格、逐色覆盖或手改零头时以客服实际会收到的整包数量为准。
+      items: orderItems,
       applied,
       planUnchanged,
       activeBundle,
-      overrideItems,
+      overrideItems: activeBundle ? orderItems.filter((item) => !activeBundleByCode.has(item.code)) : [],
       seller,
       price1200: p1200,
       grand,
@@ -565,7 +612,7 @@ export default function Shopping() {
     const out: Array<Record<string, string | number>> = liveRows.map((r) => {
       const qty = qtyOf(r.code, r.buy);
       const est = rowCost(r.code, qty);
-      return { code: r.code, name: colorOf(r.code)?.nameZh ?? "", need: r.needWithLoss, stock: r.stock, shortfall: r.shortfall, buy: qty, cost: est.cost.toFixed(2), packs: est.lines.length ? packLinesText(est.lines) : "" };
+      return { code: r.code, name: colorOf(r.code)?.nameZh ?? "", need: r.needWithLoss, stock: r.stock, shortfall: r.shortfall, buy: orderQty.get(r.code) ?? 0, cost: est.cost.toFixed(2), packs: packLinesText(actualLinesByCode.get(r.code)) };
     });
     // 阶梯套餐（行价按均价分摊）、换了卖家或有运费时，末尾补运费和真实整单合计行，保证对账无歧义
     const hasTier = !!cost.tierLabel || (!!activeBundle && activeBundle.packs4000 > 0);
@@ -610,12 +657,12 @@ export default function Shopping() {
       <section className="panel shop-hero pegboard" aria-label="采购汇总">
         <div className="shop-hero-main">
           <div className="label">清单合计（{mode === "net" ? "净需求" : "整包"}）</div>
-          <div className="big"><DiffNumber value={total} /> <span className="meta">颗 · {items.length} 色</span></div>
+          <div className="big"><DiffNumber value={total} /> <span className="meta">颗 · {orderItems.length} 色</span></div>
           <div className="shop-kpis">
             <span>净需求 <b className="num">{fmt(net)}</b> 颗 · {colorCount} 色</span>
             <span>含损耗 <b className="num">{fmt(withLoss)}</b> 颗</span>
             <span>整包多出 <b className="num">{fmt(surplus)}</b> 颗{shortfallTotal ? `（${Math.round((surplus / shortfallTotal) * 100)}%）` : ""}</span>
-            {mode === "pack" && packMode === "auto" && cost.lines.length ? <span data-shop-packs-total={linesCount(cost.lines)}>共 <b className="num">{linesCount(cost.lines)}</b> 包 · {formatPackLines(cost.lines)}{activeBundle && activeBundle.packs4000 > 0 ? `（${activeBundle.tierLabel}）` : ""}</span> : null}
+            {mode === "pack" && csSummary.totalPacks > 0 ? <span data-shop-packs-total={csSummary.totalPacks}>共 <b className="num">{csSummary.totalPacks}</b> 包 · {csSummary.groups.map((g) => `${g.totalPacks}×${g.beads}`).join(" + ")}{activeBundle && activeBundle.packs4000 > 0 ? `（${activeBundle.tierLabel}）` : ""}</span> : null}
             <span>{planUnchanged ? "方案成本" : activeBundle ? "整单套餐价" : "预计成本"}{ship.shipping > 0 ? "（含运费）" : ""} <b className="num">{formatMoney(grand)}</b>{total > 0 ? <span className="meta">（¥{((grand / total) * 1000).toFixed(2)}/千颗）</span> : null}</span>
           </div>
           {!seller.builtin || ship.text ? (
@@ -703,7 +750,7 @@ export default function Shopping() {
                 <option value="fixed">固定规格</option>
               </select>
             </label>
-            {packMode === "fixed" ? <label className="field"><span>默认包装规格（颗/包）</span><input className="input num" type="number" inputMode="numeric" min={1} value={pack} onChange={(e) => { setPack(e.target.value); keepManualEdits(); }} disabled={mode === "net"} /></label> : null}
+            {packMode === "fixed" ? <label className="field"><span>默认包装规格（颗/包）</span><input className="input num" type="number" inputMode="numeric" min={1} value={pack} onChange={(e) => { setPack(e.target.value); keepManualEdits(); }} disabled={mode === "net"} data-shop-pack-size /></label> : null}
           </div>
           {kept > 0 && !applied ? <p className="meta shop-kept" role="status">已保留你手动改过的 {kept} 个数量</p> : null}
           <p className="meta">{mode === "pack" ? (packMode === "auto" ? "按卖家在卖的补充包（4000 颗仅限 A–M 系列，其余 1200 颗）向上凑整包，多出的会显示在顶部。" : "按整包向上取整，多出的整包会显示在顶部。") : "按实际缺口买，不按整包取整；成本仍按下单时的整包报价估算。"}</p>
@@ -727,6 +774,10 @@ export default function Shopping() {
         />
       ) : null}
 
+      {csSummary.text ? (
+        <CustomerServiceBox summary={csSummary} subtitle={csSubtitle} />
+      ) : null}
+
       {view.length ? (
         <section className="panel">
           <div className="table-wrap shop-wrap">
@@ -743,6 +794,7 @@ export default function Shopping() {
                   const qty = qtyOf(r.code, r.buy);
                   const item = planUnchanged ? planItemByCode.get(r.code) : undefined;
                   const est = rowCost(r.code, qty);
+                  const actualLines = actualLinesByCode.get(r.code) ?? [];
                   const itemPacks = item ? (item.lines?.length ? formatPackLines(item.lines) : formatPacks(item.packs)) : "";
                   const costTitle = item ? (item.setCovered ? `套装覆盖 1200 颗；补充包 ${itemPacks}` : `补充包 ${itemPacks}`) : formatPackLines(est.lines);
                   const open = openRows.has(r.code);
@@ -758,7 +810,7 @@ export default function Shopping() {
                       <td className="r shop-c-short" data-zero={!r.shortfall} style={{ color: r.shortfall ? "var(--iron-ink)" : undefined }}>{r.shortfall ? fmt(r.shortfall) : "—"}</td>
                       <td className="r shop-c-buy">{subTo ? (
                         <span className="shop-subnote" data-substitute-note><Bead code={subTo} size={18} /><span>用 {subTo} 代替，不买</span><button type="button" className="btn btn-sm btn-ghost" data-substitute-undo aria-label={`${r.code} 撤销代替，恢复购买`} onClick={() => undoSub(r.code)}>撤销</button></span>
-                      ) : <input className="input num shop-buy" type="number" inputMode="numeric" min={0} aria-label={`${r.code} 建议购买`} value={qty} onChange={(e) => editRowQty(r.code, Math.max(0, Math.round(Number(e.target.value)) || 0))} />}{!subTo && qty > 0 && est.lines.length ? <span className="meta shop-packtext" data-shop-packs={r.code}>{packLinesText(est.lines)}</span> : null}</td>
+                      ) : <input className="input num shop-buy" type="number" inputMode="numeric" min={0} aria-label={`${r.code} 建议购买`} value={qty} onChange={(e) => editRowQty(r.code, Math.max(0, Math.round(Number(e.target.value)) || 0))} />}{!subTo && actualLines.length > 0 ? <span className="meta shop-packtext" data-shop-packs={r.code}>{packLinesText(actualLines)}</span> : null}</td>
                       {showPackCol ? <td className="r shop-c-pack" data-label="包装规格"><input className="input num shop-pack" type="number" inputMode="numeric" min={1} aria-label={`${r.code} 包装规格`} value={packSizes[r.code] != null || packMode === "fixed" ? packOf(r.code) : ""} placeholder={String(packOf(r.code))} onChange={(e) => { const raw = e.target.value.trim(); setPackSizes((cur) => { const next = { ...cur }; if (raw === "") delete next[r.code]; else next[r.code] = Math.max(1, Math.round(Number(raw)) || 1); return next; }); setEdits({}); }} /></td> : null}
                       <td className="r shop-c-cost num" title={costTitle}>{subTo ? "—" : !item && qty > 0 && !est.lines.length ? <span className="chip chip-amber" data-shop-unfulfilled-row={r.code}>买不了</span> : formatMoney(est.cost)}</td>
                       <td className="shop-c-why" data-label="原因" data-reason={r.isStockupOnly ? "stockup" : r.reason}>

@@ -1045,6 +1045,78 @@ try {
     await noHorizontalScroll("#/shopping with orders");
     return `count=${await evaluate(`document.querySelector('[data-orders-count]')?.innerText ?? ''`)} transit=${await evaluate(`!!document.querySelector('[data-transit-note]')`)}`;
   });
+  await step("customer-service order text: exact pack groups, fixed pack and clipboard on both purchase pages", async () => {
+    await go("#/shopping");
+    await waitFor(`document.querySelector('[data-cs-box]') && document.querySelectorAll('tr.shop-row').length >= 2`, 8000, "shopping customer-service text");
+    // 给两行设置不同的逐色规格，确保文案不是把所有色号折成一个估价包装。
+    const codes = await evaluate(`(() => [...document.querySelectorAll('tr.shop-row')].slice(0, 2).map((r) => r.querySelector('.code')?.textContent?.trim()).filter(Boolean))()`);
+    if (codes.length !== 2) throw new Error("need two shopping rows, got " + JSON.stringify(codes));
+    // 同一规格内还可能有其它色号，不能假定待测色号恰好排在该组的开头。
+    const packsInGroup = (text, beads, code) => {
+      const prefix = `${beads}颗包装：`;
+      const group = text.split("；").find((part) => part.startsWith(prefix));
+      const entry = group?.slice(prefix.length).split("、").find((part) => part.startsWith(`${code}：`));
+      return Number(entry?.match(/：(\d+)包$/)?.[1] ?? 0);
+    };
+    const setControl = async (selector, value) => {
+      const ok = await evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false;
+        const proto = el.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, ${JSON.stringify(String(value))});
+        el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return true;
+      })()`);
+      if (!ok) throw new Error("missing customer-service control " + selector);
+    };
+    await setControl('[data-shop-pack-mode]', 'auto');
+    // 包装规格的 onChange 会清空手动数量，必须先改规格再填购买数量。
+    await setControl(`[aria-label="${codes[0]} 包装规格"]`, 4000);
+    await setControl(`[aria-label="${codes[1]} 包装规格"]`, 1200);
+    await setControl(`[aria-label="${codes[0]} 建议购买"]`, 4000);
+    await setControl(`[aria-label="${codes[1]} 建议购买"]`, 1200);
+    await sleep(500);
+    const mixed = await evaluate(`document.querySelector('[data-cs-text]')?.value ?? ''`);
+    if (packsInGroup(mixed, 4000, codes[0]) !== 1 || packsInGroup(mixed, 1200, codes[1]) !== 1) {
+      throw new Error("per-colour pack groups missing: " + mixed);
+    }
+    // 固定 1000 颗/包时，手动买 1300 颗应写成 2 包 1000 颗，且不能被卖家报价重算成 2 包 1200 颗。
+    await setControl(`[aria-label="${codes[0]} 包装规格"]`, '');
+    await setControl('[data-shop-pack-mode]', 'fixed');
+    await waitFor(`document.querySelector('[data-shop-pack-mode]')?.value === 'fixed' && document.querySelector('[data-shop-pack-size]')`, 3000, "fixed pack control");
+    await setControl('[data-shop-pack-size]', 1000);
+    await setControl(`[aria-label="${codes[0]} 建议购买"]`, 1300);
+    await sleep(500);
+    const fixed = await evaluate(`document.querySelector('[data-cs-text]')?.value ?? ''`);
+    if (packsInGroup(fixed, 1000, codes[0]) !== 2 || packsInGroup(fixed, 1200, codes[0]) === 2) {
+      throw new Error("fixed 1000-pack text incorrect: " + fixed);
+    }
+    await send("Browser.grantPermissions", { origin: new URL(url).origin, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+    await evaluate(`document.querySelector('[data-cs-copy]')?.click()`);
+    await sleep(250);
+    const copied = await evaluate(`navigator.clipboard.readText()`);
+    if (copied !== fixed) throw new Error(`shopping clipboard differs from preview: ${JSON.stringify({ copied, fixed })}`);
+    await shot("47b-customer-service-shopping");
+    // 顶部登记入口也必须按文案中的 2×1000=2000 颗写在途。取消它，避免影响后续冒烟步骤。
+    await evaluate(`document.querySelector('[data-shop-place-order]')?.click()`);
+    await waitFor(`document.querySelector('[data-order-status="placed"]')`, 5000, "fixed-pack transit order");
+    // 订单色号按排序展示，超过 12 色会折叠，展开这张刚登记的订单后再按色号读取。
+    await evaluate(`document.querySelector('[data-order-status="placed"] .ord-chips-more[aria-expanded="false"]')?.click()`);
+    await waitFor(`document.querySelector('[data-order-status="placed"] [data-order-left-code="${codes[0]}"]')`, 5000, "fixed-pack transit item");
+    const transitQty = await evaluate(`document.querySelector('[data-order-status="placed"] [data-order-left-code="${codes[0]}"] .num')?.textContent?.replace(/[^\\d]/g, '') ?? ''`);
+    if (transitQty !== "2000") throw new Error(`fixed 1000-pack transit should be 2000, got ${transitQty}`);
+    await evaluate(`document.querySelector('[data-order-status="placed"] [data-order-cancel]')?.click()`);
+    await waitFor(`!document.querySelector('[data-order-status="placed"]')`, 5000, "fixed-pack test order cancelled");
+
+    await go("#/purchase");
+    await waitFor(`document.querySelector('[data-cs-box]')`, 8000, "purchase customer-service text");
+    const purchaseText = await evaluate(`document.querySelector('[data-cs-text]')?.value ?? ''`);
+    if (!/\d+颗包装：.+：\d+包/.test(purchaseText)) throw new Error("purchase text has no pack groups: " + purchaseText);
+    await evaluate(`document.querySelector('[data-cs-copy]')?.click()`);
+    await sleep(250);
+    const purchaseCopied = await evaluate(`navigator.clipboard.readText()`);
+    if (purchaseCopied !== purchaseText) throw new Error("purchase clipboard differs from preview");
+    await shot("47c-customer-service-purchase");
+    return `rows ${codes.join('/')} · fixed ${codes[0]} 2×1000 · shopping/purchase clipboard match`;
+  });
   await step("substitutes: small shortfall suggests a close stocked colour; accept removes it from the buy list, undo restores", async () => {
     await go("#/shopping");
     await waitFor(`document.querySelector('[data-substitute-panel]')`, 8000, "substitute panel");
