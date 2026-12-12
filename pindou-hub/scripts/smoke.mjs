@@ -1779,6 +1779,30 @@ try {
   await step("dark mode batch + recognise", async () => { await go("#/add?mode=batch"); await shot("17-batch-dark"); return "ok"; });
   await step("dark mode inventory", async () => { await go("#/inventory"); await shot("15-inventory-dark"); return "ok"; });
   checks.push({ check: "token contrast (dark)", ok: true, detail: JSON.stringify(await evaluate(CONTRAST)) });
+  await step("manual: duplicate planned counts warn before saving and cancel preserves the draft", async () => {
+    const fill = async (name) => {
+      await go("#/add?mode=manual");
+      await setInput("[data-workshop-usage-text]", "A4 173\nH7 251");
+      await clickText("解析并设置用量");
+      await setInput("form input[placeholder='给图纸起个名字']", name);
+      await clickText("保存到图库", "form .pt-save");
+    };
+    await fill("重复检查一");
+    await waitFor(`location.hash.startsWith('#/pattern/')`, 8000, "first planned pattern");
+    const first = await evaluate("location.hash");
+    await fill("重复检查二");
+    await waitFor(`document.querySelector('[data-confirm-ok]') && document.body.innerText.includes("重复检查一")`, 5000, "matched pattern");
+    await clickText("取消", ".sheet button");
+    await waitFor(`!document.querySelector('[data-confirm-ok]') && document.querySelector('form .pt-save:not(:disabled)')`, 5000, "cancel duplicate");
+    if (!await evaluate(`document.querySelector('form input[placeholder="给图纸起个名字"]')?.value === '重复检查二' && document.querySelector('.pt-counts input[aria-label="A4 数量"]')?.value === "173"`)) {
+      throw new Error("draft changed on cancel");
+    }
+    await clickText("保存到图库", "form .pt-save");
+    await waitFor(`document.querySelector('[data-confirm-ok]')`, 5000, "second confirmation");
+    await clickText("仍要保存", "[data-confirm-ok]");
+    await waitFor(`location.hash.startsWith('#/pattern/') && location.hash !== ${JSON.stringify(first)}`, 8000, "intentional second copy");
+    return "cancel preserved name/counts, explicit confirmation saved a new plan";
+  });
   checks.push({ check: "console/page errors = 0", ok: errors.length === 0, detail: errors.slice(0, 5).map((e) => e.text).join(" | ") });
 } catch (e) {
   checks.push({ check: "smoke harness", ok: false, detail: String(e.stack ?? e) });

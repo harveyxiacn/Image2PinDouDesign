@@ -10,6 +10,7 @@ type StatsTableProps = {
   counts: Record<string, number>;
   palette: PaletteColor[];
   action?: React.ReactNode;
+  children?: React.ReactNode;
   ownedCounts?: Record<string, number>;
   shortfall?: Record<string, number>;
   onOwnedChange?: (code: string, count: number) => void;
@@ -39,6 +40,7 @@ export function StatsTable({
   counts,
   palette,
   action,
+  children,
   ownedCounts,
   shortfall,
   onOwnedChange,
@@ -135,9 +137,11 @@ export function StatsTable({
 
       {sourceFilter && (
         <p className="stats-scope-note" aria-live="polite">
-          当前口径：{sourceFilterOptions.find((option) => option.value === sourceFilter)?.description}，共 {sourceCount ?? 0} 张图纸；差缺与导出按此口径计算。
+          {sourceFilterOptions.find((option) => option.value === sourceFilter)?.description}，共 {sourceCount ?? 0} 张图纸。缺口、估价和导出都会随筛选更新。
         </p>
       )}
+
+      {children}
 
       {showBrandCompare && (
         <p className="stats-scope-note" aria-live="polite">
@@ -149,7 +153,7 @@ export function StatsTable({
         shortages.length ? <details className="stats-shortages">
           <summary>还缺 {shortages.length} 色，共 {shortages.reduce((sum, [, n]) => sum + n, 0).toLocaleString()} 颗</summary>
           <ul>{shortages.map(([code, n]) => <li key={code}>{code} · {n.toLocaleString()} 颗</li>)}</ul>
-        </details> : <p className="stats-scope-note">当前统计范围内的用豆已备齐。</p>
+        </details> : <p className="stats-scope-note">图纸原始用量已备齐，未计损耗和预留。</p>
       )}
       {rows.length === 0 ? (
         <p className="muted" data-stats-empty>

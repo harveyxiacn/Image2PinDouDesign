@@ -6,7 +6,8 @@ import { stockByCode } from "../../lib/inventory";
 import { saveImage } from "../../lib/images";
 import type { Counts } from "../../lib/model";
 import { parseWorkshopUsage, type WorkshopUsagePreview } from "../../lib/workshopUsage";
-import { navigate, toast } from "../ui";
+import { findPlannedPatternDuplicates, formatDuplicatePatternNotice } from "../../lib/patternDuplicates";
+import { ConfirmSheet, navigate, toast } from "../ui";
 import CountsEditor from "./CountsEditor";
 import ImageDrop from "./ImageDrop";
 import SaveForm, { type SaveValues } from "./SaveForm";
@@ -23,6 +24,7 @@ export default function ManualPanel() {
   const [usagePreview, setUsagePreview] = useState<WorkshopUsagePreview | null>(null);
   const [usageErrors, setUsageErrors] = useState<string[]>([]);
   const [readingUsageFile, setReadingUsageFile] = useState(false);
+  const [duplicateAsk, setDuplicateAsk] = useState<{ values: SaveValues; message: string } | null>(null);
   const usageFile = useRef<HTMLInputElement>(null);
   const data = useData();
   const managed = useMemo(() => new Set(managedCodes(normalizeKitId(data.prefs.kitId), stockByCode(data.txns))), [data.prefs.kitId, data.txns]);
@@ -79,6 +81,17 @@ export default function ManualPanel() {
 
   const save = async (values: SaveValues) => {
     if (!hasUsage) { toast("用量不能全为 0"); return; }
+    if (values.status === "planned") {
+      const duplicates = findPlannedPatternDuplicates(data.patterns, counts);
+      if (duplicates.length) {
+        setDuplicateAsk({ values, message: formatDuplicatePatternNotice(duplicates) });
+        return;
+      }
+    }
+    await persist(values);
+  };
+
+  const persist = async (values: SaveValues) => {
     setSaving(true);
     try {
       const meta = image ? await saveImage(image, image.name, "source") : null;
@@ -128,8 +141,15 @@ export default function ManualPanel() {
         <div className="panel"><div className="panel-head"><h3>用量</h3></div><CountsEditor counts={counts} onChange={setCounts} />
           {outside.length ? <p className="meta" role="status" data-outside-hint style={{ padding: "0 14px 12px" }}>{outside.join("、")} 不在你的色卡套装里（也没有库存）。可以照常保存，只是这些颜色需要另外购买。</p> : null}
         </div>
-        <div className="panel panel-pad"><SaveForm defaultName="" busy={saving} disabled={!hasUsage || readingUsageFile || !!usagePreview} onSave={save} /></div>
+        <div className="panel panel-pad"><SaveForm defaultName="" busy={saving} disabled={!hasUsage || readingUsageFile || !!usagePreview || !!duplicateAsk} onSave={save} /></div>
       </section>
+      {duplicateAsk ? <ConfirmSheet
+        title="已有相同用量的计划"
+        message={duplicateAsk.message}
+        confirmLabel="仍要保存"
+        onConfirm={() => { setDuplicateAsk(null); void persist(duplicateAsk.values); }}
+        onCancel={() => setDuplicateAsk(null)}
+      /> : null}
     </div>
   );
 }

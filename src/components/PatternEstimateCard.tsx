@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { BEADS_PER_MINUTE, estimatePattern } from "../domain/patternEstimate";
 import { DEFAULT_LOSS_RATE, DEFAULT_STOCK_FLOOR } from "../domain/beadDemand";
 import { countsToCsv } from "../domain/exporters";
+import { customerServiceRowsFromBundle, formatCustomerServiceText } from "../domain/customerService";
 import { MARD_PALETTE } from "../domain/palette";
 import type { BeadDesign } from "../domain/types";
 import "./pattern-estimate.css";
@@ -28,43 +29,118 @@ export function formatBuildMinutes(minutes: number): string {
   return rest === 0 ? `${hours} 小时` : `${hours} 小时 ${rest} 分`;
 }
 
-function CopyUsage({ counts, colors, total, hubLink }: {
-  counts: BeadDesign["colorCounts"];
-  colors: number;
-  total: number;
-  hubLink: boolean;
-}) {
-  const [lastCopy, setLastCopy] = useState<{ counts: typeof counts; fallback?: string }>();
-  const result = lastCopy?.counts === counts ? lastCopy : undefined;
+type Estimate = ReturnType<typeof estimatePattern>;
 
-  async function copy() {
-    // 只交接原始 MARD 用量，避免豆仓合并计划后再次扣库存或加损耗。
-    const csv = countsToCsv(counts, MARD_PALETTE);
+function QuoteTools({ counts, estimate, hubLink, combined = false }: {
+  counts: BeadDesign["colorCounts"];
+  estimate: Estimate;
+  hubLink: boolean;
+  combined?: boolean;
+}) {
+  const { quote, stock, hasStock, colors, totalBeads } = estimate;
+  const order = useMemo(() => quote && formatCustomerServiceText(customerServiceRowsFromBundle(quote)), [quote]);
+  const [lastCopy, setLastCopy] = useState<{ estimate: Estimate; kind: "order" | "usage"; fallback?: string }>();
+  const result = lastCopy?.estimate === estimate ? lastCopy : undefined;
+  const usageLabel = combined ? "复制合并用量" : hubLink ? "复制用量到豆仓" : "复制本图用量";
+
+  async function copy(kind: "order" | "usage") {
+    // 图纸交接只用原始 MARD 用量，客服下单必须用整单优化后的实际包装。
+    const text = kind === "order" ? order?.text : countsToCsv(counts, MARD_PALETTE);
+    if (!text) return;
     try {
-      await navigator.clipboard.writeText(csv);
-      setLastCopy({ counts });
+      await navigator.clipboard.writeText(text);
+      setLastCopy({ estimate, kind });
     } catch {
-      setLastCopy({ counts, fallback: csv });
+      setLastCopy({ estimate, kind, fallback: text });
     }
   }
 
   return (
-    <div className="pattern-copy">
-      <button type="button" className="button small" onClick={copy}>{hubLink ? "复制用量到豆仓" : "复制本图用量"}</button>
-      <small role="status">
-        {result?.fallback ? "浏览器未能复制，请选中下方文字手动复制。" :
-          result ? `已复制 ${colors} 色、${num(total)} 颗原始用量。` : "复制本图原始用量，不含损耗和库存。"}
-        {hubLink && "在豆仓「添加图纸 → 手动录入」中粘贴。"}
-      </small>
-      {result?.fallback && (
-        <textarea aria-label="图纸原始用量 CSV" readOnly rows={4} onFocus={(e) => e.currentTarget.select()} value={result.fallback} />
+    <>
+      {quote && order && (
+        <details className="pattern-quote">
+          <summary>补货明细 · {order.totalColors} 色{quote.packs4000 > 0 && ` · ${quote.tierLabel}`}</summary>
+          <table>
+            <thead>
+              <tr><th>色号</th><th>现有</th><th>需补</th><th>规格 × 包数</th></tr>
+            </thead>
+            <tbody>
+              {quote.items.map((item) => (
+                <tr key={item.code}>
+                  <th scope="row">{item.code}</th>
+                  <td>{hasStock ? num(stock[item.code]) : "—"}</td>
+                  <td>{num(item.requiredNeed)}</td>
+                  <td>{packs(item.packs4000, item.packsSmall)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <small>4000 颗限 A–M 色系，按总包数凑档，同色可多包。{estimate.narrowed && "用量较大，仅比较了部分档位。"}</small>
+          <p className="pattern-order-preview"><b>客服下单文案</b>{order.text}</p>
+        </details>
       )}
-    </div>
+      {quote && <p className="pattern-estimate-note">
+        {estimate.allSmallCost > quote.deliveredCost
+          ? `按默认报价，比全买 1200 颗装省 ¥${(estimate.allSmallCost - quote.deliveredCost).toFixed(2)}。`
+          : "按默认报价估算，未计在途订单。"}
+        {hubLink && "豆仓会结合全部计划、在途和历史消耗，判断多买的豆子能否用完。"}
+      </p>}
+      <div className="pattern-copy">
+        <div className="pattern-copy-actions">
+          <button type="button" className="button small" onClick={() => copy("usage")}>{usageLabel}</button>
+          {order && <button type="button" className="button small primary" onClick={() => copy("order")}>
+            {combined ? "复制合单文案" : "复制客服下单文案"}
+          </button>}
+        </div>
+        <small role="status">
+          {result?.fallback ? "浏览器未能复制，请选中下方文字手动复制。" :
+            result?.kind === "order" && order ? `已复制 ${order.totalColors} 色、${order.totalPacks} 包，可直接发给客服。` :
+            result ? `已复制 ${colors} 色、${num(totalBeads)} 颗原始用量。` :
+            order ? "复制用量保留图纸原数。发给客服的文案只列需买的色号和包数。" : "复制的原始用量不含损耗，未扣库存。"}
+          {hubLink && result?.kind !== "order" && "在豆仓「添加图纸 → 手动录入」中粘贴用量。"}
+        </small>
+        {result?.fallback && (
+          <textarea aria-label={result.kind === "order" ? "客服下单文案" : "图纸原始用量 CSV"} readOnly rows={4} onFocus={(e) => e.currentTarget.select()} value={result.fallback} />
+        )}
+      </div>
+    </>
   );
 }
 
 function packs(big: number, small: number) {
   return [big && `4000 × ${big}`, small && `1200 × ${small}`].filter(Boolean).join("、");
+}
+
+/** 项目汇总直接取筛选后的原始总量。多张图共用一份库存和一条逐色安全底线。 */
+export function ProjectEstimate({ counts, owned, designCount, scope, hubLink = false }: {
+  counts: BeadDesign["colorCounts"];
+  owned: Record<string, number>;
+  designCount: number;
+  scope: string;
+  hubLink?: boolean;
+}) {
+  const estimate = useMemo(() => estimatePattern(counts, { owned }), [counts, owned]);
+  if (!estimate.totalBeads) return null;
+  const { quote, hasStock } = estimate;
+  return (
+    <section className="pattern-estimate project-estimate" aria-label="项目补货预算">
+      <div className="pattern-estimate-head">
+        <strong>{scope} · {designCount} 张{designCount > 1 ? "合并补货" : "补货"}</strong>
+        <small>同色先合并，再加 {DEFAULT_LOSS_RATE * 100}% 损耗。{hasStock
+          ? `库存只扣一次，每色留 ${DEFAULT_STOCK_FLOOR} 颗。`
+          : "尚未登记库存，按全量估算。"}</small>
+      </div>
+      {quote ? (
+        <div className="project-quote-line">
+          <strong>¥{quote.deliveredCost.toFixed(2)}</strong>
+          <span>¥{quote.yuanPerThousand.toFixed(2)} / 千颗</span>
+          <span>{packs(quote.packs4000, quote.smallPacksCount)}</span>
+          <span>整包多出 {num(quote.surplusBeads)} 颗</span>
+        </div>
+      ) : <strong>库存充足，无需补货</strong>}
+      <QuoteTools counts={counts} estimate={estimate} combined hubLink={hubLink} />
+    </section>
+  );
 }
 
 export function PatternEstimateCard({ design, pins, pitch, owned, hubLink = false }: PatternEstimateCardProps) {
@@ -73,7 +149,7 @@ export function PatternEstimateCard({ design, pins, pitch, owned, hubLink = fals
   }), [design.colorCounts, design.boardWidth, design.boardHeight, pins, pitch, owned]);
 
   if (estimate.totalBeads <= 0) return null;
-  const { quote, stock, hasStock } = estimate;
+  const { quote, hasStock } = estimate;
   const count = quote ? quote.packs4000 + quote.smallPacksCount : 0;
 
   return (
@@ -106,34 +182,7 @@ export function PatternEstimateCard({ design, pins, pitch, owned, hubLink = fals
           <small>{num(estimate.boards)} 块板 · 约 {BEADS_PER_MINUTE[pitch]} 颗/分钟</small>
         </div>
       </div>
-      {quote && (
-        <details className="pattern-quote">
-          <summary>补货明细 · {quote.items.length} 色{quote.packs4000 > 0 && ` · ${quote.tierLabel}`}</summary>
-          <table>
-            <thead>
-              <tr><th>色号</th><th>现有</th><th>需补</th><th>规格 × 包数</th></tr>
-            </thead>
-            <tbody>
-              {quote.items.map((item) => (
-                <tr key={item.code}>
-                  <th scope="row">{item.code}</th>
-                  <td>{hasStock ? num(stock[item.code]) : "—"}</td>
-                  <td>{num(item.requiredNeed)}</td>
-                  <td>{packs(item.packs4000, item.packsSmall)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <small>4000 颗限 A–M 色系，按总包数凑档，同色可多包。{estimate.narrowed && "用量较大，仅比较了部分档位。"}</small>
-        </details>
-      )}
-      {quote && <p className="pattern-estimate-note">
-        {estimate.allSmallCost > quote.deliveredCost
-          ? `按默认报价，比全买 1200 颗装省 ¥${(estimate.allSmallCost - quote.deliveredCost).toFixed(2)}。`
-          : "按默认报价估算，仅计算本图补货。"}
-        {hubLink && "豆仓会结合全部计划、在途和历史消耗，判断多买的豆子能否用完。"}
-      </p>}
-      <CopyUsage counts={design.colorCounts} colors={estimate.colors} total={estimate.totalBeads} hubLink={hubLink} />
+      <QuoteTools counts={design.colorCounts} estimate={estimate} hubLink={hubLink} />
     </section>
   );
 }

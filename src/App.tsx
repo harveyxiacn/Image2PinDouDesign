@@ -11,7 +11,7 @@ import { INSPECTOR_TABS, Inspector, type InspectorTab } from "./components/Inspe
 import { PalettePanel } from "./components/PalettePanel";
 import { ColorSettings, EffectSettings, RecommendDiffList, RecommendationCard, SizeSettings, type UiSettings } from "./components/SettingsPanel";
 import { InventoryFitCard, type FitTolerance } from "./components/InventoryFitCard";
-import { PatternEstimateCard } from "./components/PatternEstimateCard";
+import { PatternEstimateCard, ProjectEstimate } from "./components/PatternEstimateCard";
 import { PatternHealthCard } from "./components/PatternHealthCard";
 import { SmartAdvisorCard } from "./components/SmartAdvisorCard";
 import { fitDesignToInventory } from "./domain/inventoryFit";
@@ -1316,9 +1316,19 @@ export default function App() {
                     setInventory((inv) => ({ ...inv, owned: setOwnedCount(inv.owned, code, count) }))
                   }
                   action={filteredDesignCount > 0 && (
-                    <button type="button" className="button small" onClick={exportProjectCsv}>导出采购 CSV</button>
+                    <button type="button" className="button small" onClick={exportProjectCsv}>导出用量 CSV</button>
                   )}
-                />
+                >
+                  {filteredDesignCount > 0 && designs.length > 1 && (
+                    <ProjectEstimate
+                      counts={projectTotals}
+                      owned={inventory.owned}
+                      designCount={filteredDesignCount}
+                      scope={STATS_SOURCE_LABELS[sourceFilter]}
+                      hubLink={HUB_LINK_ENABLED}
+                    />
+                  )}
+                </StatsTable>
               </div>
             )}
           </Inspector>

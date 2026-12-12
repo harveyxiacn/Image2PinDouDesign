@@ -1,6 +1,8 @@
 /* 制作预估：用豆统计上方的四块小指标，窄屏两列。 */
 .pattern-estimate {
   display: grid;
+  min-width: 0;
+  scroll-margin-top: 64px;
   gap: 10px;
   padding: 14px;
   border: 1px solid var(--line, #e2ded6);
@@ -72,6 +74,49 @@
   display: grid;
   gap: 6px;
   min-width: 0;
+}
+
+.pattern-copy-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(138px, 100%), 1fr));
+  gap: 8px;
+}
+
+.pattern-order-preview {
+  max-height: 9em;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: white;
+  line-height: 1.6;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.pattern-order-preview b {
+  display: block;
+  color: var(--muted);
+  user-select: none;
+}
+
+.project-estimate {
+  margin-block: 10px;
+}
+
+.project-quote-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.project-quote-line strong {
+  font-size: 1.22rem;
+  color: var(--ink);
 }
 
 .pattern-copy textarea {

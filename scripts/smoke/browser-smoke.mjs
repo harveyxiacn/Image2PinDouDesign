@@ -392,6 +392,26 @@ try {
     }
   });
 
+  await step("project order matches the grouped pack preview and follows the selected scope", async () => {
+    await evaluate(`Object.defineProperty(navigator, "clipboard", { configurable: true,
+      value: { writeText: async (text) => { window.__order = text; } } })`);
+    const scope = '.stats-source-filter[aria-label^="统计口径"] button';
+    try {
+      if (!(await click("复制合单文案", ".project-estimate button"))) return false;
+      await waitFor("!!window.__order", 5000);
+      const order = await evaluate("window.__order");
+      const preview = await evaluate("document.querySelector('.project-estimate .pattern-order-preview')?.textContent");
+      if (!preview?.endsWith(order) || !/^(4000|1200)颗包装：/.test(order) || order.includes("500颗包装")) return false;
+      await shot("08d-combined-order", ".project-estimate");
+      if (!(await click("草稿", scope))) return false;
+      await waitFor(`document.querySelector('.project-estimate strong')?.textContent.includes("本机草稿")`, 5000);
+      return !(await evaluate("document.querySelector('.project-estimate [role=status]')?.textContent.includes('已复制')"));
+    } finally {
+      await click("全部", scope);
+      await evaluate("delete navigator.clipboard; delete window.__order");
+    }
+  });
+
   await step("colour share bar in 用豆", async () => {
     const bars = await evaluate("document.querySelectorAll('[data-color-share]').length");
     const summary = await evaluate("document.querySelector('[data-color-share-summary]')?.textContent ?? ''");

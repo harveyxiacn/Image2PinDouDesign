@@ -2,7 +2,8 @@
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { PatternEstimateCard, formatBuildMinutes } from "../components/PatternEstimateCard";
+import { PatternEstimateCard, ProjectEstimate, formatBuildMinutes } from "../components/PatternEstimateCard";
+import { aggregateCounts } from "../domain/projectStats";
 import { PatternHealthCard } from "../components/PatternHealthCard";
 import { ciede2000 } from "../domain/color";
 import { MARD_PALETTE } from "../domain/palette";
@@ -97,5 +98,47 @@ describe("pattern estimate card", () => {
     expect(formatBuildMinutes(42)).toBe("42 分钟");
     expect(formatBuildMinutes(60)).toBe("1 小时");
     expect(formatBuildMinutes(125)).toBe("2 小时 5 分");
+  });
+
+  it("groups the actual large and small packs for customer service and offers a manual copy on failure", async () => {
+    const design = { boardWidth: 125, boardHeight: 100, colorCounts: { A5: 11428, P1: 10 } };
+    const writeText = vi.fn().mockRejectedValueOnce(new Error("denied"));
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    try {
+      const { rerender } = render(<PatternEstimateCard design={design} pins={52} pitch={2.6} />);
+      fireEvent.click(screen.getByRole("button", { name: "复制客服下单文案" }));
+      const text = "4000颗包装：A5：3包；1200颗包装：P1：1包";
+      expect(writeText).toHaveBeenCalledWith(text);
+      expect(await screen.findByRole("textbox", { name: "客服下单文案" })).toHaveValue(text);
+      rerender(<PatternEstimateCard design={design} owned={{ A5: 13000, P1: 500 }} pins={52} pitch={2.6} />);
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(screen.queryByRole("button", { name: "复制客服下单文案" })).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("pools stock and the safety floor once for the selected designs, and switches back to raw CSV", async () => {
+    const designs = [{ id: "project", colorCounts: { A1: 1000 } }, { id: "draft", colorCounts: { A1: 1000 } }];
+    const draftIds = new Set(["draft"]);
+    const all = aggregateCounts(designs, draftIds, "all");
+    const owned = { A1: 1100 };
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    try {
+      const { rerender } = render(<ProjectEstimate counts={all} owned={owned} designCount={2} scope="全部图纸" />);
+      expect(screen.getByText("¥1.26")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "复制合单文案" }));
+      expect(writeText).toHaveBeenLastCalledWith("1200颗包装：A1：1包");
+      await screen.findByText(/已复制 1 色、1 包/);
+      fireEvent.click(screen.getByRole("button", { name: "复制合并用量" }));
+      expect(writeText).toHaveBeenLastCalledWith(expect.stringMatching(/A1,.*?,2000$/));
+      await screen.findByText(/已复制 1 色、2,000 颗/);
+      rerender(<ProjectEstimate counts={aggregateCounts(designs, draftIds, "drafts")} owned={owned} designCount={1} scope="本机草稿" />);
+      expect(screen.queryByText(/已复制/)).toBeNull();
+      expect(screen.getByText("整包多出 1,050 颗")).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
