@@ -1,7 +1,7 @@
 // 跨色精确 DP 阶梯套餐优化器（纯函数，不碰存储）。
 // 针对 4000 颗按整单总包数计价的阶梯套餐（3色 ¥11.88 / 9色 ¥28.98 / 14色 ¥41.33 / 19色 ¥54.15，同色多包算多色）
 // + 1200 颗单色补充包（¥1.26/包），求各合法档位下的精确跨色最优分配，并按预计 H 个月内可消化价值给出最优性价比推荐。
-import { compareCodes } from "./inventory";
+import { compareCodes } from "./beadDemand";
 import {
   formatTierBreakdown,
   isAM,
@@ -10,7 +10,7 @@ import {
   type Seller,
   type SellerPack,
   type TierBreakdownItem
-} from "./sellers";
+} from "./refillPricing";
 
 export const DEFAULT_VALUE_HORIZON_MONTHS = 3;
 
@@ -363,7 +363,15 @@ export function optimizeTierBundle(
     : maxTierPacks;
   // 按色数与包数乘积动态限制搜索规模，单色超大需求（如 500,000 颗需 126 包）也可精确求最优
   const dynamicCap = eligible.length <= 4 ? 400 : eligible.length <= 20 ? 220 : 140;
-  const desiredMaxP = Math.min(sumMaxK, Math.max(maxTierPacks, targetCeiling, reqNatural4000 + maxTierPacks, minLegalTotalP));
+  // 即使没有消耗样本，按需买 8、13 或 18 包也可能比多凑一包贵。
+  // 允许任一需求色补齐最便宜的合法套餐，但整单最多放宽到该档，避免按色重复扩档。
+  const padded = sumMaxK < dynamicCap ? resolveTierPricing(sumMaxK, tiers, stackable)?.actualPacks ?? sumMaxK : sumMaxK;
+  if (padded > sumMaxK) {
+    for (let i = 0; i < eligible.length; i++) {
+      if (eligible[i].requiredNeed > 0) maxKs[i] += padded - sumMaxK;
+    }
+  }
+  const desiredMaxP = Math.min(padded, Math.max(maxTierPacks, targetCeiling, reqNatural4000 + maxTierPacks, minLegalTotalP));
   const maxP = Math.min(desiredMaxP, dynamicCap);
   let narrowed = desiredMaxP > dynamicCap;
 

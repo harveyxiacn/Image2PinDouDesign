@@ -861,6 +861,42 @@ try {
   });
   // ---- 第 3 波：入库价格 / 补货预告 / 快捷键 ----
   const setInput = (selector, value) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, ${JSON.stringify(String(value))}); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  await step("manual: workshop CSV preview, replace, cancel, and unsaved leave", async () => {
+    const csv = "\uFEFF色号,颜色名称,HEX,数量\r\nA4,黑,#000000,150\r\nH7,白,#FFFFFF,80\r\n";
+    await go("#/add?mode=manual");
+    await waitFor(`document.querySelector('[data-workshop-usage-text]')`, 8000, "manual textarea");
+    if (!(await setInput("[data-workshop-usage-text]", csv))) throw new Error("manual textarea missing");
+    await clickText("预览工坊用量");
+    await waitFor(`document.querySelector('[data-workshop-usage-preview]')`, 5000, "workshop usage preview");
+    const preview = await evaluate(`document.querySelector('[data-workshop-usage-preview]')?.innerText ?? ''`);
+    if (!/2 个色号/.test(preview) || !/230 颗/.test(preview)) throw new Error("CSV preview total: " + preview);
+    await evaluate(`document.querySelector('[data-workshop-usage-cancel]')?.click()`);
+    await sleep(250);
+    if (await evaluate(`!!document.querySelector('[data-workshop-usage-preview]')`)) throw new Error("CSV cancel left a preview open");
+    if (await evaluate(`document.querySelectorAll('.pt-counts tbody .pt-evidence-count input').length`)) throw new Error("CSV cancel changed counts");
+
+    // 粘贴后再用同一份文件替换，两个入口都不得重复计数。
+    const csvPath = resolve(outDir, "workshop-usage.csv");
+    writeFileSync(csvPath, csv);
+    await clickText("预览工坊用量");
+    await waitFor(`document.querySelector('[data-workshop-usage-preview]')`, 5000, "preview after cancel");
+    await clickText("替换当前用量", "[data-workshop-usage-apply]");
+    await waitFor(`document.querySelectorAll('.pt-counts tbody .pt-evidence-count input').length === 2`, 5000, "paste applied");
+    await setFile(csvPath, "[data-workshop-usage-file]");
+    await waitFor(`document.querySelector('[data-workshop-usage-preview]')`, 5000, "file preview");
+    await clickText("替换当前用量", "[data-workshop-usage-apply]");
+    await waitFor(`!document.querySelector('[data-workshop-usage-preview]')`, 5000, "file applied");
+    const rows = await evaluate(`Object.fromEntries([...document.querySelectorAll('.pt-counts tbody input')].map((el) => [el.getAttribute('aria-label'), el.value]))`);
+    if (rows["A4 数量"] !== "150" || rows["H7 数量"] !== "80") throw new Error("CSV applied rows: " + JSON.stringify(rows));
+    const total = await evaluate(`document.querySelector('.pt-evidence-total .sr-only')?.textContent ?? document.querySelector('.pt-evidence-total')?.innerText ?? ''`);
+    if (!/230/.test(total)) throw new Error("CSV applied total: " + total);
+
+    await go("#/inventory");
+    await go("#/add?mode=manual");
+    await waitFor(`document.querySelector('[data-workshop-usage-text]')`, 8000, "manual textarea after leaving");
+    if (await evaluate(`!!document.querySelector('.pt-counts tbody input')`)) throw new Error("unsaved CSV draft survived leaving manual page");
+    return { rows, total };
+  });
   await step("price: batch stock-in with a row price in the text and an order total", async () => {
     await go("#/inventory");
     await clickText("批量入库");

@@ -18,7 +18,7 @@ import { CodeSheet } from "../components/stock/CodeSheet";
 import { FastMoversBar } from "../components/stock/FastMoversBar";
 import { normalizePrice1200, price1200Of } from "../lib/forecast";
 import { analyzeFastMovers } from "../lib/fastMovers";
-import { optimizeTierBundle, type BundleAllocationItem } from "../lib/bundleOptimizer";
+import { optimizeTierBundle, type BundleAllocationItem } from "@engine/bundleOptimizer";
 import {
   buildCompleteCopyText,
   buildScopeTierBundle,

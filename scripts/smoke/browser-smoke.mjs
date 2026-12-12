@@ -376,6 +376,22 @@ try {
     return healthVisible && estimateVisible && Number.isFinite(score) && score >= 0 && score <= 100 && /\d+\s*包/.test(packs) && minutes.length > 0;
   });
 
+  await step("copy raw chart counts without changing the system clipboard", async () => {
+    const label = process.env.VITE_HUB_LINK === "1" ? "复制用量到豆仓" : "复制本图用量";
+    await evaluate(`Object.defineProperty(navigator, "clipboard", { configurable: true,
+      value: { writeText: async (csv) => { window.__usageCsv = csv; } } })`);
+    try {
+      if (!(await click(label, ".pattern-copy button"))) return false;
+      await waitFor("!!window.__usageCsv && document.querySelector('.pattern-copy [role=status]')?.innerText.includes('已复制')", 5000);
+      const [header, ...rows] = (await evaluate("window.__usageCsv")).split("\n");
+      await shot("08c-usage", ".pattern-estimate");
+      return header === "色号,颜色名称,HEX,数量" && rows.length > 0 &&
+        rows.every((row) => /^[A-Z]+\d+,.*?,#[a-f\d]{6},[1-9]\d*$/i.test(row));
+    } finally {
+      await evaluate("delete navigator.clipboard; delete window.__usageCsv");
+    }
+  });
+
   await step("colour share bar in 用豆", async () => {
     const bars = await evaluate("document.querySelectorAll('[data-color-share]').length");
     const summary = await evaluate("document.querySelector('[data-color-share-summary]')?.textContent ?? ''");

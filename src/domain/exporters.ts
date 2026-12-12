@@ -1,4 +1,5 @@
 import { countMatrixColors } from "./conversion";
+import { USAGE_COLUMNS, USAGE_WITH_BRAND } from "./csv";
 import { findBrandEquivalent, getBeadBrand, type BeadBrandId } from "./paletteBrands";
 import { renderDesignToDataUrl } from "./rendering";
 import type { BeadDesign, PaletteColor } from "./types";
@@ -40,9 +41,7 @@ export function countsToCsv(
       ].join(",");
     });
 
-  const header = includeBrand
-    ? "色号,颜色名称,HEX,数量,对照品牌,对照色号,对照名称,对照HEX,色差ΔE"
-    : "色号,颜色名称,HEX,数量";
+  const header = (includeBrand ? USAGE_WITH_BRAND : USAGE_COLUMNS).join(",");
   return [header, ...rows].join("\n");
 }
 

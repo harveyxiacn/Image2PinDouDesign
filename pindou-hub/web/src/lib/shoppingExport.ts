@@ -5,7 +5,7 @@
 import type { Counts } from "./model";
 import { compareCodes, needAfterStock, withLoss } from "./inventory";
 import type { FastMoversResult } from "./fastMovers";
-import { formatBundleSellerText, optimizeTierBundle, type BundleColorInput, type BundleOptimizeResult, type BundleTierOption } from "./bundleOptimizer";
+import { formatBundleSellerText, optimizeTierBundle, type BundleColorInput, type BundleOptimizeResult, type BundleTierOption } from "@engine/bundleOptimizer";
 import { formatPurchaseText, type PurchasePlan } from "./purchase";
 import { shareText } from "./stockview";
 import type { Seller } from "./sellers";

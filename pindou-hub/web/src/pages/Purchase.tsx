@@ -7,7 +7,7 @@ import { putRecords, useData } from "../lib/db";
 import { PRICE_1200_CHOICES, normalizePrice1200, price1200Of } from "../lib/forecast";
 import { demandByCode, isActive, needAfterStock, stockByCode, withLoss as applyLoss } from "../lib/inventory";
 import { analyzeFastMovers } from "../lib/fastMovers";
-import { formatBundleSellerText } from "../lib/bundleOptimizer";
+import { formatBundleSellerText } from "@engine/bundleOptimizer";
 import { buildScopeTierBundle, customerServiceRowsFromBundle, customerServiceRowsFromPlan, formatCustomerServiceText } from "../lib/shoppingExport";
 import { subtractTransit } from "../lib/orders";
 import { totalOf } from "../lib/model";

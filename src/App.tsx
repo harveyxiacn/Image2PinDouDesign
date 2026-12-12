@@ -57,7 +57,7 @@ type UploadedImage = {
 
 const VALID_COLOR_CODES = new Set(MARD_PALETTE.map((color) => color.code));
 const ChartRecognition = lazy(() => import("./components/ChartRecognition"));
-// “从拼豆仓导入库存”入口：线上版本默认不显示；构建时设 VITE_HUB_LINK=1 才打开（自己局域网里配合拼豆仓用）。
+// 局域网构建开启库存导入和豆仓操作提示。公开版只提供通用的用量复制。
 const HUB_LINK_ENABLED = import.meta.env.VITE_HUB_LINK === "1";
 const STATS_SOURCE_LABELS: Record<StatsSourceFilter, string> = {
   all: "全部图纸",
@@ -1261,6 +1261,8 @@ export default function App() {
                 {activeDesign && (
                   <PatternEstimateCard
                     design={activeDesign}
+                    owned={inventory.owned}
+                    hubLink={HUB_LINK_ENABLED}
                     pins={resolveTilePins(settings)}
                     pitch={settings.beadPitchMm ?? 2.6}
                   />

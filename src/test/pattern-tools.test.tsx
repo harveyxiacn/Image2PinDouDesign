@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { PatternEstimateCard, formatBuildMinutes } from "../components/PatternEstimateCard";
 import { PatternHealthCard } from "../components/PatternHealthCard";
@@ -62,10 +62,33 @@ describe("pattern estimate card", () => {
 
     expect(screen.getByText("制作预估")).toBeInTheDocument();
     expect(screen.getByTestId("estimate-minutes")).toHaveTextContent(/小时|分钟/);
-    // 4000 颗用 1 个 4000 包，600 颗用 2 个 500 包，2 颗用 1 个 500 包：共 4 包。
-    expect(screen.getByTestId("estimate-packs")).toHaveTextContent("4 包");
-    expect(screen.getByTestId("estimate-overage")).toHaveTextContent("898 颗");
+    expect(screen.getByTestId("estimate-packs")).toHaveTextContent("6 包");
+    expect(screen.getByTestId("estimate-price")).toHaveTextContent("¥7.56");
+    expect(screen.getByTestId("estimate-overage")).toHaveTextContent("2,367 颗");
+    expect(screen.getByRole("button", { name: "复制本图用量" })).toBeInTheDocument();
     expect(screen.getByText(/1 块/)).toBeInTheDocument();
+  });
+
+  it("copies original counts even when stock covers the chart, with a manual fallback", async () => {
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("denied"));
+    const design = { boardWidth: 52, boardHeight: 52, colorCounts: { A4: 120, H7: 80 } };
+    const owned = { A4: 500, H7: 300 };
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    try {
+      const { rerender } = render(<PatternEstimateCard design={design} owned={owned} pins={52} pitch={2.6} hubLink />);
+      expect(screen.getByText("库存充足，无需购买")).toBeInTheDocument();
+      const copy = screen.getByRole("button", { name: "复制用量到豆仓" });
+      fireEvent.click(copy);
+      await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("已复制 2 色、200 颗"));
+      const csv = writeText.mock.calls[0][0];
+      expect(csv.split("\n")).toEqual(["色号,颜色名称,HEX,数量", expect.stringMatching(/^A4,.*?,120$/), expect.stringMatching(/^H7,.*?,80$/)]);
+      fireEvent.click(copy);
+      expect(await screen.findByRole("textbox")).toHaveValue(csv);
+      rerender(<PatternEstimateCard design={{ ...design, colorCounts: { A4: 100 } }} owned={owned} pins={52} pitch={2.6} />);
+      expect(screen.queryByRole("textbox")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("formats durations", () => {

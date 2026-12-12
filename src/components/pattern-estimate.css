@@ -18,6 +18,8 @@
 }
 
 .pattern-estimate-head small,
+.pattern-copy small,
+.pattern-quote small,
 .pattern-estimate-note {
   margin: 0;
   color: var(--muted);
@@ -64,6 +66,49 @@
 .pattern-estimate-note {
   padding-top: 4px;
   border-top: 1px dashed var(--line-strong, #d6d0c4);
+}
+
+.pattern-copy {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pattern-copy textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+}
+
+.pattern-quote {
+  min-width: 0;
+  color: var(--ink);
+  font-size: 0.8rem;
+}
+
+.pattern-quote summary {
+  padding-block: 6px;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.pattern-quote table {
+  width: 100%;
+  margin-bottom: 6px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.pattern-quote :is(td, th) {
+  border-bottom: 1px solid var(--line);
+  padding: 6px 2px;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.pattern-quote tr > :first-child {
+  text-align: left;
 }
 
 @media (max-width: 380px) {

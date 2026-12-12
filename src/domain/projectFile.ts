@@ -1,3 +1,4 @@
+import { splitCsvLine } from "./csv";
 import { deserializeDraft, serializeDraft } from "./drafts";
 import { csvCell } from "./exporters";
 import type { BeadDesign, PaletteColor } from "./types";
@@ -93,32 +94,4 @@ export function parseInventoryCsv(text: string, validCodes: ReadonlySet<string>)
     owned[code] = Math.min(99999, Number(countCell));
   }
   return { owned, unknown };
-}
-
-function splitCsvLine(line: string): string[] {
-  const cells: string[] = [];
-  let current = "";
-  let quoted = false;
-  for (let index = 0; index < line.length; index += 1) {
-    const char = line[index];
-    if (quoted) {
-      if (char === "\"" && line[index + 1] === "\"") {
-        current += "\"";
-        index += 1;
-      } else if (char === "\"") {
-        quoted = false;
-      } else {
-        current += char;
-      }
-    } else if (char === "\"") {
-      quoted = true;
-    } else if (char === "," || char === "\t" || char === "，") {
-      cells.push(current);
-      current = "";
-    } else {
-      current += char;
-    }
-  }
-  cells.push(current);
-  return cells;
 }

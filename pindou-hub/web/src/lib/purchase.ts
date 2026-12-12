@@ -17,7 +17,7 @@ import {
   type SellerPack,
   type TierBreakdownItem
 } from "./sellers";
-import { findSmallPack, findTierPack, optimizeTierBundle, type BundleTierOption } from "./bundleOptimizer";
+import { findSmallPack, findTierPack, optimizeTierBundle, type BundleTierOption } from "@engine/bundleOptimizer";
 
 export type PackId = "p4000" | "p1200" | "p500";
 export type PackCounts = Record<PackId, number>;

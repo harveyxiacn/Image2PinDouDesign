@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Bead, fmt } from "../ui";
 import { formatMoney } from "../../lib/purchase";
 import { compareCodes } from "../../lib/inventory";
-import type { BundleOptimizeResult, BundleTierOption } from "../../lib/bundleOptimizer";
+import type { BundleOptimizeResult, BundleTierOption } from "@engine/bundleOptimizer";
 
 function smallPackSummary(option: BundleTierOption) {
   const counts = new Map<number, number>();

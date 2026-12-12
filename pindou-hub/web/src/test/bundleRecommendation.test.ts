@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { optimizeTierBundle } from "../lib/bundleOptimizer";
+import { optimizeTierBundle } from "@engine/bundleOptimizer";
 import type { Seller } from "../lib/sellers";
 
 const seller: Seller = {

@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { countsToCsv } from "@engine/exporters";
+import { MARD_PALETTE } from "@engine/palette";
+import { estimatePattern } from "@engine/patternEstimate";
+import { parseWorkshopUsage } from "../lib/workshopUsage";
 import type { Counts, Pattern, Txn } from "../lib/model";
 import { DEFAULT_PREFS } from "../lib/model";
 import { needAfterStock, shoppingList } from "../lib/inventory";
@@ -11,7 +15,7 @@ import {
   formatTierBreakdown,
   resolveTierPricing
 } from "../lib/sellers";
-import { formatBundleSellerText, optimizeTierBundle, type BundleColorInput } from "../lib/bundleOptimizer";
+import { formatBundleSellerText, optimizeTierBundle, type BundleColorInput } from "@engine/bundleOptimizer";
 import { applyPlanToEdits, estimateCostForRows, formatPurchaseText, planAllSingles, planFromBundleOption, planWithSet, PURCHASE_OFFERS } from "../lib/purchase";
 import {
   buildCompleteCopyText,
@@ -27,6 +31,25 @@ import { VISIBLE_PALETTE_KITS, selectablePaletteKits, kitCodes } from "../lib/pa
 
 const NOW = Date.UTC(2026, 11, 11, 8, 0, 0);
 const DAY = 86_400_000;
+
+it("工坊原始 CSV 交给豆仓后，默认整单补货价与逐色分配一致", () => {
+  const counts = { A1: 3690, A2: 3800, A3: 3809, H7: 3000, P1: 4000 };
+  const stock = { A1: 200, A2: 200, A3: 200, H7: 800, P1: 1000 };
+  const estimate = estimatePattern(counts, { owned: stock });
+  for (const csv of [countsToCsv(counts, MARD_PALETTE), countsToCsv(counts, MARD_PALETTE, "artkal-s")]) {
+    const parsed = parseWorkshopUsage("\uFEFF" + csv.replaceAll("\n", "\r\n"));
+    if (!parsed.ok) throw new Error(parsed.errors.join("\n"));
+    expect(parsed.preview.counts).toEqual(counts);
+    expect(parsed.preview.total).toBe(estimate.totalBeads);
+    const { bundle } = buildScopeTierBundle({
+      demand: parsed.preview.counts, stock, lossRate: DEFAULT_PREFS.lossRate, includeLowStock: true,
+      floor: DEFAULT_PREFS.lowStock, minStock: {}, fastMovers: analyzeFastMovers([], [], stock),
+      seller: builtinSeller(), horizonMonths: 3
+    });
+    expect(bundle.cheapest?.deliveredCost).toBe(estimate.quote?.deliveredCost);
+    expect(bundle.cheapest?.items).toEqual(estimate.quote?.items);
+  }
+});
 
 let seq = 0;
 function txn(code: string, delta: number, extra: Partial<Txn> = {}): Txn {

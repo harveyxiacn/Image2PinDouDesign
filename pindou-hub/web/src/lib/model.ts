@@ -1,3 +1,4 @@
+import { DEFAULT_LOSS_RATE, DEFAULT_STOCK_FLOOR } from "@engine/beadDemand";
 // 拼豆仓的数据模型。所有记录都带 updatedAt / deleted，便于局域网多设备“后写者胜”合并。
 
 import type { BuildState } from "./build";
@@ -219,9 +220,9 @@ export type DeviceSettings = {
 
 export const DEFAULT_PREFS: SharedPrefs = {
   id: "shared",
-  lowStock: 200,
+  lowStock: DEFAULT_STOCK_FLOOR,
   packSize: 1200,
-  lossRate: 0.05,
+  lossRate: DEFAULT_LOSS_RATE,
   kitId: "mard-221",
   minStock: {},
   packSizes: {},
