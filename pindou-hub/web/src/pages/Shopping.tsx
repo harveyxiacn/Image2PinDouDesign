@@ -28,8 +28,8 @@ import {
   reconcileAppliedAfterReceipt,
   withCustomerServicePackSize
 } from "../lib/shoppingExport";
-import { PriceNote } from "../components/stock/PriceNote";
-import { allocatePrices, parseFen } from "../lib/pricing";
+import { ReceiptPrice, useReceiptPrice } from "../components/orders/ReceiptPrice";
+import { yuanText } from "../lib/pricing";
 import { quoteManualPacks } from "../lib/manualPackQuote";
 import { copyText, downloadText } from "../components/stock/download";
 import {
@@ -716,7 +716,7 @@ export default function Shopping() {
           <button type="button" className="btn" disabled={!items.length} onClick={() => void copy()}><Icon name="copy" />复制采购文本</button>
           <button type="button" className="btn" disabled={!items.length} onClick={() => void placeOrder()} data-shop-place-order><Icon name="cart" />记为在途订单</button>
           <button type="button" className="btn" disabled={!liveRows.length} onClick={csv}><Icon name="download" />导出 CSV</button>
-          <button type="button" className="btn btn-iron" disabled={!items.length} onClick={() => setReceive(true)}><Icon name="check" />买回来了 → 入库</button>
+          <button type="button" className="btn btn-iron" disabled={!orderItems.length} onClick={() => setReceive(true)}><Icon name="check" />买回来了 → 入库</button>
         </div>
       </section>
 
@@ -889,27 +889,26 @@ export default function Shopping() {
 
       <div className="sr-only" role="status" aria-live="polite">{say}</div>
       {openCode ? <CodeSheet code={openCode} onClose={() => setOpenCode(null)} /> : null}
-      {receive ? <ReceiveSheet items={items} openOrders={orders.filter((o) => isOpen(statusOf(o, live))).length} onClose={() => setReceive(false)} remaining={Math.max(0, liveRows.length)} onDone={handleReceived} /> : null}
+      {receive ? <ReceiveSheet items={orderItems} estimate={priceKnown ? grand : undefined} openOrders={orders.filter((o) => isOpen(statusOf(o, live))).length} onClose={() => setReceive(false)} remaining={Math.max(0, liveRows.length)} onDone={handleReceived} /> : null}
     </div>
   );
 }
 
-const receiveRows = (list: Array<{ code: string; qty: number }>) => list.map((i) => ({ ...i, on: true, q: String(i.qty), amt: "" }));
+const receiveRows = (list: Array<{ code: string; qty: number }>) => list.map((i) => ({ ...i, due: i.qty, on: true, q: String(i.qty), amt: "" }));
 
-function ReceiveSheet({ items, openOrders, onClose, onDone, remaining }: { items: Array<{ code: string; qty: number }>; openOrders: number; onClose: () => void; onDone: (received: Array<{ code: string; qty: number }>, displayed: Array<{ code: string; qty: number }>) => void; remaining: number }) {
+function ReceiveSheet({ items, estimate, openOrders, onClose, onDone, remaining }: { estimate?: number; items: Array<{ code: string; qty: number }>; openOrders: number; onClose: () => void; onDone: (received: Array<{ code: string; qty: number }>, displayed: Array<{ code: string; qty: number }>) => void; remaining: number }) {
   // 按当前清单入库；已下单的货请到“在途订单”里按订单入库，数量会对上订单
   const initialItems = useRef(items);
   const [rows, setRows] = useState(() => receiveRows(items));
-  const [total, setTotal] = useState("");
+  const initialEstimate = useRef(estimate);
   const [note, setNote] = useState("");
   const { prefs: sheetPrefs, txns: sheetTxns } = useData();
   const [pickedSeller, setPickedSeller] = useState<string | null>(null);
   const sellerId = pickedSeller ?? defaultSellerId(sheetPrefs, sheetTxns);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Array<{ code: string; qty: number }> | null>(null);
-  const chosen = rows.filter((r) => r.on).map((r) => ({ code: r.code, qty: Math.round(Number(r.q)) || 0, amount: parseFen(r.amt) !== undefined ? Number(r.amt) : undefined })).filter((r) => r.qty > 0);
-  const sum = chosen.reduce((a, r) => a + r.qty, 0);
-  const alloc = allocatePrices(chosen.map((r) => ({ qty: r.qty, fen: parseFen(r.amount) })), parseFen(total));
+  const payment = useReceiptPrice(rows);
+  const { chosen, beads: sum, error, totalYuan, bookedFen } = payment.price;
   const doneBtn = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (result) doneBtn.current?.focus(); }, [result]);
 
@@ -920,6 +919,7 @@ function ReceiveSheet({ items, openOrders, onClose, onDone, remaining }: { items
         <div className="shop-sum" role="status">
           <span className="shop-sum-ic"><Icon name="check" size={28} /></span>
           <h3>入库 {result.length} 色 · {fmt(beads)} 颗</h3>
+          {bookedFen > 0 && <p className="num">本次入账 {yuanText(bookedFen)}</p>}
           <p className="meta">{remaining ? `采购清单还剩 ${remaining} 个色号没买齐。` : "采购清单已清空，可以开工了。"} 操作可以在底部提示里撤销。</p>
           <div className="shop-chips" style={{ justifyContent: "center" }}>
             {result.map((r) => <span className="shop-chip" key={r.code}><Bead code={r.code} size={16} /><span className="code">{r.code}</span><span className="sk-pos">+{fmt(r.qty)}</span></span>)}
@@ -932,13 +932,14 @@ function ReceiveSheet({ items, openOrders, onClose, onDone, remaining }: { items
     <Sheet title="买回来了 → 入库" onClose={onClose} footer={
       <>
         <button className="btn" onClick={onClose}>取消</button>
-        <button className="btn btn-iron" disabled={!chosen.length || busy} onClick={async () => { setBusy(true); try { await commitPurchase(chosen, { note, totalPrice: parseFen(total) !== undefined ? Number(total) : undefined, sellerId: sellerId || undefined }); onDone(chosen.map(({ code, qty }) => ({ code, qty })), initialItems.current); setResult(chosen); } finally { setBusy(false); } }}>
+        <button className="btn btn-iron" disabled={!chosen.length || busy || !!error} onClick={async () => { setBusy(true); try { await commitPurchase(chosen, { note, totalPrice: totalYuan, sellerId: sellerId || undefined }); onDone(chosen.map(({ code, qty }) => ({ code, qty })), initialItems.current); setResult(chosen); } finally { setBusy(false); } }}>
           入库 {chosen.length} 色 · {fmt(sum)} 颗
         </button>
       </>
     }>
       <div className="stack">
         {openOrders ? <div className="notice" role="note" data-receive-orders-hint>有 {openOrders} 张在途订单。如果这批货是按订单买的，请关掉这里，在“在途订单”里点“到货入库”，数量会直接对上订单。</div> : null}
+        <ReceiptPrice payment={payment} estimate={initialEstimate.current} />
         <p className="meta">按实际收到的数量修改；没到货的色号取消勾选。</p>
         <div className="sk-rows">
           {rows.map((r, i) => (
@@ -946,16 +947,12 @@ function ReceiveSheet({ items, openOrders, onClose, onDone, remaining }: { items
               <input type="checkbox" checked={r.on} aria-label={`${r.code} 已到货`} onChange={(e) => setRows((cur) => cur.map((x, j) => (j === i ? { ...x, on: e.target.checked } : x)))} />
               <span className="bead-code sk-c-bead"><Bead code={r.code} /><span className="code">{r.code}</span><span className="meta">{colorOf(r.code)?.nameZh}</span></span>
               <input className="input num sk-c-qty" type="number" inputMode="numeric" min={0} aria-label={`${r.code} 数量`} value={r.q} disabled={!r.on} onChange={(e) => setRows((cur) => cur.map((x, j) => (j === i ? { ...x, q: e.target.value } : x)))} />
-              <input className="input num sk-c-amt" type="number" inputMode="decimal" min={0} step="0.01" aria-label={`${r.code} 这一行的金额（元，选填）`} placeholder="金额 元" data-row-amount value={r.amt} disabled={!r.on} onChange={(e) => setRows((cur) => cur.map((x, j) => (j === i ? { ...x, amt: e.target.value } : x)))} />
+              <input className="input num sk-c-amt" type="text" inputMode="decimal" aria-label={`${r.code} 这一行的金额（元，选填）`} placeholder="金额 元" data-row-amount value={r.amt} disabled={!r.on} onChange={(e) => setRows((cur) => cur.map((x, j) => (j === i ? { ...x, amt: e.target.value } : x)))} />
             </div>
           ))}
         </div>
-        <div className="grid-2" style={{ gap: 12 }}>
-          <label className="field"><span>订单总价（元，选填）</span><input className="input num" type="number" inputMode="decimal" min={0} step="0.01" value={total} onChange={(e) => setTotal(e.target.value)} placeholder="没填金额的行按颗数分" data-receive-total /></label>
-          <label className="field"><span>备注（选填）</span><input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="如：淘宝订单" /></label>
-        </div>
+        <label className="field"><span>备注（选填）</span><input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="如：淘宝订单" /></label>
         <SellerPick value={sellerId} onChange={setPickedSeller} label="从哪个卖家买的（选填）" />
-        <PriceNote alloc={alloc} beads={sum} />
       </div>
     </Sheet>
   );

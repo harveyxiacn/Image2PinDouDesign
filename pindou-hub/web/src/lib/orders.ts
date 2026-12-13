@@ -25,8 +25,10 @@ export type OrderReceipt = {
   batchId: string;
   at: number;
   lines: Array<{ code: string; qty: number }>;
-  /** 这次实付（分，选填，仅用于显示） */
+  /** 本批实际计入库存的金额（分）。流水改价后以有效流水为准。 */
   paidFen?: number;
+  /** 收货时确认的整单实付（分）。随有效批次保存，撤销该批时一并回退。 */
+  orderPaidFen?: number;
 };
 
 export type Order = {
@@ -244,11 +246,12 @@ export function cleanReceiveLines(order: Order, lines: ReceiveLine[]): ReceiveLi
 }
 
 /** 记一次到货：没有有效行则原样返回。 */
-export function applyReceipt(order: Order, receipt: { batchId: string; lines: ReceiveLine[]; paidFen?: number }, now: number, live?: LiveBatches): Order {
+export function applyReceipt(order: Order, receipt: Omit<OrderReceipt, "at">, now: number, live?: LiveBatches): Order {
   const lines = cleanReceiveLines(order, receipt.lines);
   if (!lines.length) return order;
   const rec: OrderReceipt = { batchId: receipt.batchId, at: now, lines };
   if (receipt.paidFen && receipt.paidFen > 0) rec.paidFen = receipt.paidFen;
+  if (receipt.orderPaidFen && receipt.orderPaidFen > 0) rec.orderPaidFen = receipt.orderPaidFen;
   // 同一批次重复记录时覆盖，保证幂等
   const receipts = [...(order.receipts ?? []).filter((r) => r.batchId !== receipt.batchId), rec];
   const liveWith = live ? new Set([...live, receipt.batchId]) : undefined;
@@ -380,7 +383,8 @@ export function normalizeOrder(raw: unknown): Order | null {
     const lines = rr.lines.map((l) => ({ code: String(l?.code ?? ""), qty: cleanQty(l?.qty) })).filter((l) => l.code && l.qty > 0);
     if (!lines.length) continue;
     const rec: OrderReceipt = { batchId: rr.batchId, at: Number(rr.at) || 0, lines };
-    if (typeof rr.paidFen === "number" && rr.paidFen > 0) rec.paidFen = rr.paidFen;
+    if (rr.paidFen && Number.isSafeInteger(rr.paidFen) && rr.paidFen > 0) rec.paidFen = rr.paidFen;
+    if (rr.orderPaidFen && Number.isSafeInteger(rr.orderPaidFen) && rr.orderPaidFen > 0) rec.orderPaidFen = rr.orderPaidFen;
     receipts.push(rec);
   }
   if (!items.length && !receipts.length) return null;

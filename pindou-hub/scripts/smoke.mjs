@@ -1803,6 +1803,57 @@ try {
     await waitFor(`location.hash.startsWith('#/pattern/') && location.hash !== ${JSON.stringify(first)}`, 8000, "intentional second copy");
     return "cancel preserved name/counts, explicit confirmation saved a new plan";
   });
+  await step("orders: actual paid price is split across partial receipts and retained after delivery", async () => {
+    const addLine = async (code) => {
+      await setInput('[data-order-edit-sheet] input[aria-label="搜索色号"]', code);
+      await waitFor(`document.querySelector('[data-order-edit-sheet] [data-code="${code}"]:not(:disabled)')`, 5000, `order picker ${code}`);
+      await evaluate(`document.querySelector('[data-order-edit-sheet] [data-code="${code}"]')?.click()`);
+      await waitFor(`document.querySelector('[data-order-edit-row="${code}"]')`, 5000, `order row ${code}`);
+      await setInput(`[data-order-edit-row="${code}"] input[aria-label="${code} 订购数量"]`, "1200");
+    };
+    await go("#/shopping");
+    await waitFor(`document.querySelector('[data-order-add]')`, 8000, "orders section for actual price");
+    await evaluate(`document.querySelector('[data-order-add]')?.click()`);
+    await waitFor(`document.querySelector('[data-order-edit-sheet]')`, 5000, "manual order editor");
+    await addLine("A4");
+    await addLine("H7");
+    await setInput('[data-order-edit-sheet] input[placeholder="如：订单号、预计几号到"]', "分批实付核对");
+    await setInput('[data-order-edit-sheet] .grid-2 input[type="number"]', "2.52");
+    await clickText("保存", "[data-order-save]");
+    await waitFor(`!document.querySelector('[data-order-edit-sheet]') && document.querySelectorAll('[data-order-receive]').length`, 5000, "saved actual-price order");
+
+    const openReceipt = async (label) => {
+      await evaluate(`[...document.querySelectorAll('[data-order-receive]')].find((b) => b.closest('[data-order-id]')?.innerText.includes("分批实付核对"))?.click()`);
+      await waitFor(`document.querySelector('[data-order-receive-total]')`, 5000, label);
+    };
+    await openReceipt("first receipt");
+    if (await evaluate(`document.querySelector('[data-order-receive-total]')?.value !== ""`)) {
+      throw new Error("actual paid field must start empty");
+    }
+    await setInput('[data-order-receive-total]', "2.31");
+    await evaluate(`document.querySelector('[data-order-receive-row="H7"] input[type="checkbox"]')?.click()`);
+    await waitFor(`document.querySelector('[data-receipt-booked]')?.innerText.includes("1.16")`, 5000, "first receipt allocation");
+    await evaluate(`document.querySelector('[data-order-receive-commit]')?.click()`);
+    await waitFor(`document.querySelector('[data-order-receive-done]')`, 5000, "first receipt committed");
+    await clickText("完成", "[data-order-receive-done]");
+    await waitFor(`!document.querySelector('[data-order-receive-done]')`, 5000, "first receipt closed");
+
+    await evaluate(`location.reload()`);
+    await sleep(700);
+    await waitFor(`[...document.querySelectorAll('[data-order-status="partial"]')].some((el) => el.innerText.includes("分批实付核对") && el.innerText.includes("已入账 ¥1.16"))`, 10000, "saved partial payment after reload");
+    await openReceipt("second receipt");
+    if (await evaluate(`document.querySelector('[data-order-receive-total]')?.value !== "2.31"`)) {
+      throw new Error("actual paid field did not retain the order total");
+    }
+    await waitFor(`document.querySelector('[data-receipt-booked]')?.innerText.includes("1.15")`, 5000, "second receipt allocation");
+    await evaluate(`document.querySelector('[data-order-receive-commit]')?.click()`);
+    await waitFor(`document.querySelector('[data-order-receive-done]')`, 5000, "second receipt committed");
+    await clickText("完成", "[data-order-receive-done]");
+    await waitFor(`document.querySelector('[data-order-closed-toggle]')`, 5000, "closed orders toggle");
+    await evaluate(`document.querySelector('[data-order-closed-toggle]')?.click()`);
+    await waitFor(`[...document.querySelectorAll('[data-order-paid]')].some((el) => el.innerText.includes("2.31") && el.innerText.includes("比预估少 ¥0.21"))`, 5000, "retained actual paid total");
+    return "actual ¥2.31 split as ¥1.16 + ¥1.15 across two receipts";
+  });
   checks.push({ check: "console/page errors = 0", ok: errors.length === 0, detail: errors.slice(0, 5).map((e) => e.text).join(" | ") });
 } catch (e) {
   checks.push({ check: "smoke harness", ok: false, detail: String(e.stack ?? e) });

@@ -3,7 +3,8 @@
 import { listSellers } from "../../lib/sellers";
 import { getSnapshot, putRecords, softDelete, useData } from "../../lib/db";
 import { uid, type SharedPrefs } from "../../lib/model";
-import { allocatePrices, parseFen } from "../../lib/pricing";
+import { toFen } from "../../lib/pricing";
+import { costsByBatch, orderPayments } from "../../lib/receiptPricing";
 import { purchaseTxns } from "../../lib/stockview";
 import {
   applyReceipt, cancelOrder, liveBatchesFor, makeOrder, orderTitle, pruneOrders, readOrders, recordOrder, reopenOrder, revertReceipt,
@@ -14,11 +15,11 @@ import { fmt, toast } from "../ui";
 import { useMemo, useState } from "react";
 
 /** 当前订单列表 + 仍然有效的入库批次（给页面渲染用）。 */
-export function useOrders(): { orders: Order[]; live: Set<string> } {
+export function useOrders() {
   const { prefs, txns } = useData();
   return useMemo(() => {
     const orders = readOrders(prefs);
-    return { orders, live: liveBatchesFor(orders, txns) };
+    return { orders, live: liveBatchesFor(orders, txns), costs: costsByBatch(txns) };
   }, [prefs, txns]);
 }
 
@@ -113,21 +114,30 @@ export type ReceivePick = { code: string; qty: number; amount?: number };
  * 到货入库：用现有入库路径（purchaseTxns：逐行金额 + 订单总价分摊）写库存流水，
  * 流水批次号记到订单上；撤销会冲掉这批流水并把数量还回订单。
  */
-export async function receiveIntoOrder(id: string, picks: ReceivePick[], opts: { note?: string; totalYuan?: number }): Promise<{ txns: number; beads: number; left: number } | null> {
+export async function receiveIntoOrder(id: string, picks: ReceivePick[], opts: {
+  note?: string; totalYuan?: number; orderPaidFen?: number; expectedUpdatedAt: number; previousFen: number;
+}) {
   const snap = getSnapshot();
   const order = find(readOrders(snap.prefs), id);
   if (!order) return null;
+  const live = liveBatchesFor([order], snap.txns);
+  if (order.updatedAt !== opts.expectedUpdatedAt || order.cancelledAt != null ||
+      orderPayments(order, live, costsByBatch(snap.txns)).bookedFen !== opts.previousFen) {
+    toast("订单或入库金额有变动，请重新打开到货入库核对");
+    return null;
+  }
   const rows = picks.filter((p) => p.qty > 0).map((p) => ({ code: p.code, qty: Math.round(p.qty), amount: p.amount }));
   if (!rows.length) return null;
   const batchId = uid("b");
   const note = opts.note?.trim() || `订单 ${orderTitle(order)}`;
   const txns = purchaseTxns(rows, { device: deviceId(), note, totalPrice: opts.totalYuan, batchId, sellerId: orderSellerId(order, snap.prefs) });
   if (!txns.length) return null;
-  const alloc = allocatePrices(rows.map((r) => ({ qty: r.qty, fen: parseFen(r.amount) })), parseFen(opts.totalYuan));
-  const paidFen = alloc.fen.reduce((a, b) => a + b, 0);
+  const paidFen = txns.reduce((sum, t) => sum + toFen((t.unitPrice ?? 0) * t.delta), 0);
   await putRecords("txns", txns);
   const now = Date.now();
-  await updateOrders((orders) => mapOne(id, (o) => applyReceipt(o, { batchId, lines: rows, paidFen }, now, liveBatchesFor([o], getSnapshot().txns)))(orders), now);
+  await updateOrders((orders) => mapOne(id, (o) => applyReceipt(o, {
+    batchId, lines: rows, paidFen, orderPaidFen: opts.orderPaidFen
+  }, now, liveBatchesFor([o], getSnapshot().txns)))(orders), now);
   const after = find(readOrders(getSnapshot().prefs), id);
   const beads = txns.reduce((a, t) => a + t.delta, 0);
   const ids = txns.map((t) => t.id);
@@ -140,5 +150,5 @@ export async function receiveIntoOrder(id: string, picks: ReceivePick[], opts: {
       })();
     }
   });
-  return { txns: txns.length, beads, left: after ? sumCounts(outstandingByCode(after, liveBatchesFor([after], getSnapshot().txns))) : 0 };
+  return { txns: txns.length, beads, paidFen, left: after ? sumCounts(outstandingByCode(after, liveBatchesFor([after], getSnapshot().txns))) : 0 };
 }

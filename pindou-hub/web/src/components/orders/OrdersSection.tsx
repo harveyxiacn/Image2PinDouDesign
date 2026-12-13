@@ -1,6 +1,8 @@
 // 在途订单：列出已下单还没到齐的订单，到货入库 / 改数量 / 取消 / 重新打开。
 import { useEffect, useState } from "react";
 import { Bead, Icon, fmt } from "../ui";
+import { parseFen, yuanText } from "../../lib/pricing";
+import { orderPayments, paymentDifference, type PaymentHistory } from "../../lib/receiptPricing";
 import { formatMoney } from "../../lib/purchase";
 import {
   ORDER_STATUS_LABEL, STALE_DAYS, ageDays, isOpen, orderTitle, orderTotals, outstandingByCode, statusOf, type Order
@@ -12,10 +14,13 @@ import "./orders.css";
 
 const MAX_VISIBLE_ORDER_CHIPS = 12;
 
-function OrderCard({ order, live, now, onReceive, onEdit }: { order: Order; live: Set<string>; now: number; onReceive: () => void; onEdit: () => void }) {
+function OrderCard({ order, live, payment, now, onReceive, onEdit }: { order: Order; live: Set<string>; payment: PaymentHistory; now: number; onReceive: () => void; onEdit: () => void }) {
   const [expanded, setExpanded] = useState(false);
   const status = statusOf(order, live);
   const open = isOpen(status);
+  const estimate = parseFen(order.cost);
+  const full = status === "received" && !payment.hasUnpriced;
+  const actual = full ? payment.bookedFen : open ? payment.orderPaidFen : undefined;
   const t = orderTotals(order, live);
   const left = Object.entries(outstandingByCode(order, live));
   const visibleLeft = expanded || left.length <= MAX_VISIBLE_ORDER_CHIPS ? left : left.slice(0, MAX_VISIBLE_ORDER_CHIPS);
@@ -33,6 +38,16 @@ function OrderCard({ order, live, now, onReceive, onEdit }: { order: Order; live
         {open ? <>，<b className="ord-left num" data-order-left>还差 {fmt(t.leftBeads)} 颗</b></> : status === "received" ? "，已全部到货" : t.gotBeads ? `，已到 ${fmt(t.gotBeads)} 颗` : ""}
         {order.cost !== undefined ? ` · 预计 ${formatMoney(order.cost)}` : ""}
       </p>
+      {payment.hasReceipts && (
+        <p className="meta num ord-paid" data-order-paid>
+          {actual ? <>
+            <b>{open ? "整单实付" : "实付"} {yuanText(actual)}</b>
+            {estimate && ` · ${paymentDifference(actual, estimate)}`}
+            {open && ` · 已入账 ${yuanText(payment.bookedFen)}`}
+          </> : payment.bookedFen > 0 ? `已入账 ${yuanText(payment.bookedFen)}` : "未记实付"}
+          {payment.hasUnpriced && payment.bookedFen > 0 && " · 部分色号未记价"}
+        </p>
+      )}
       {order.note ? <p className="meta ord-note">{order.note}</p> : null}
       {open && left.length ? (
         <div className="ord-chips" aria-label="还没到的色号">
@@ -60,7 +75,7 @@ function OrderCard({ order, live, now, onReceive, onEdit }: { order: Order; live
 }
 
 export function OrdersSection() {
-  const { orders, live } = useOrders();
+  const { orders, live, costs } = useOrders();
   const [receiveId, setReceiveId] = useState<string | null>(null);
   const [editId, setEditId] = useState<string | "new" | null>(null);
   const [showClosed, setShowClosed] = useState(false);
@@ -81,15 +96,15 @@ export function OrdersSection() {
         <button type="button" className="btn btn-sm" data-order-add onClick={() => setEditId("new")}><Icon name="plus" size={16} />记一张订单</button>
       </div>
       {open.length ? (
-        <ul className="ord-list">{open.map((o) => <OrderCard key={o.id} order={o} live={live} now={now} onReceive={() => setReceiveId(o.id)} onEdit={() => setEditId(o.id)} />)}</ul>
+        <ul className="ord-list">{open.map((o) => <OrderCard key={o.id} order={o} live={live} payment={orderPayments(o, live, costs)} now={now} onReceive={() => setReceiveId(o.id)} onEdit={() => setEditId(o.id)} />)}</ul>
       ) : <p className="meta ord-empty">下单后点“记为在途订单”或右上角“记一张订单”；买回来按“到货入库”，可以只收一部分。</p>}
       {closed.length ? (
         <>
           <button type="button" className="btn btn-sm btn-ghost ord-toggle" data-order-closed-toggle aria-expanded={showClosed} onClick={() => setShowClosed((v) => !v)}>{showClosed ? "收起" : "看看"}已到货 / 已取消的 {closed.length} 张</button>
-          {showClosed ? <ul className="ord-list ord-closed">{closed.map((o) => <OrderCard key={o.id} order={o} live={live} now={now} onReceive={() => undefined} onEdit={() => undefined} />)}</ul> : null}
+          {showClosed ? <ul className="ord-list ord-closed">{closed.map((o) => <OrderCard key={o.id} order={o} live={live} payment={orderPayments(o, live, costs)} now={now} onReceive={() => undefined} onEdit={() => undefined} />)}</ul> : null}
         </>
       ) : null}
-      {receiving ? <ReceiveOrderSheet order={receiving} live={live} onClose={() => setReceiveId(null)} /> : null}
+      {receiving ? <ReceiveOrderSheet order={receiving} live={live} history={orderPayments(receiving, live, costs)} onClose={() => setReceiveId(null)} /> : null}
       {editId === "new" || editing ? <EditOrderSheet order={editing} live={live} onClose={() => setEditId(null)} /> : null}
     </section>
   );

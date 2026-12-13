@@ -9,6 +9,21 @@
 .ord-title { overflow-wrap: anywhere; }
 .ord-sum, .ord-note { margin: 0; overflow-wrap: anywhere; }
 .ord-left { color: var(--iron-ink); font-weight: 600; }
+.ord-payment {
+  display: grid;
+  gap: 8px;
+  background: var(--paper-sunk);
+  border: 1px solid var(--rule-soft);
+  padding: 14px;
+  border-radius: 12px;
+}
+.ord-payment .field { gap: 6px; }
+.ord-payment .seg button { flex: 1; min-height: 40px; padding-inline: 6px; }
+.ord-payment p, .ord-payment .notice { margin: 0; }
+.ord-payment .row { justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.ord-payment .input { font-size: 1.06rem; background: var(--paper); }
+.ord-payment .input::placeholder { font-size: .88rem; }
+.ord-paid { margin: 0; color: var(--iron-ink); font-weight: 600; }
 .ord-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .ord-chip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px 0 4px; border-radius: 999px; background: var(--paper-sunk); font-size: var(--t-small); font-variant-numeric: tabular-nums; }
 .ord-chips-more { height: 24px; padding: 0 8px; font-size: var(--t-small); }
